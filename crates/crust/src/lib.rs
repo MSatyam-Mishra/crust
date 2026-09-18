@@ -34,6 +34,7 @@ pub mod decoration;
 pub mod dsl;
 pub mod framework;
 pub mod geometry;
+pub mod http;
 pub mod input;
 pub mod material;
 pub mod render;

@@ -83,6 +83,33 @@ impl Path {
             .close()
     }
 
+    /// Adds an arc of a circle as a new sub-path. Angles are in radians,
+    /// clockwise from the positive x axis (like Flutter's `addArc`).
+    pub fn add_arc(&mut self, center: Offset, radius: f32, start_angle: f32, sweep_angle: f32) -> &mut Self {
+        let segments = ((sweep_angle.abs() / std::f32::consts::FRAC_PI_2).ceil() as usize).max(1);
+        let step = sweep_angle / segments as f32;
+        // Cubic Bézier approximation of a circular arc of angle `step`.
+        let k = 4.0 / 3.0 * (step / 4.0).tan();
+        let point = |a: f32| (center.dx + radius * a.cos(), center.dy + radius * a.sin());
+        let (x0, y0) = point(start_angle);
+        self.move_to(x0, y0);
+        for i in 0..segments {
+            let a0 = start_angle + step * i as f32;
+            let a1 = a0 + step;
+            let (x1, y1) = point(a0);
+            let (x2, y2) = point(a1);
+            self.cubic_to(
+                x1 - k * radius * a0.sin(),
+                y1 + k * radius * a0.cos(),
+                x2 + k * radius * a1.sin(),
+                y2 - k * radius * a1.cos(),
+                x2,
+                y2,
+            );
+        }
+        self
+    }
+
     pub fn add_circle(&mut self, center: Offset, radius: f32) -> &mut Self {
         let r = Rect::from_ltwh(center.dx - radius, center.dy - radius, radius * 2.0, radius * 2.0);
         self.add_rrect(r, radius)
@@ -128,10 +155,64 @@ pub struct ImageData {
     pub(crate) pixmap: Pixmap,
 }
 
+impl std::fmt::Debug for ImageData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ImageData({}x{})", self.pixmap.width(), self.pixmap.height())
+    }
+}
+
+/// Images larger than this (in either dimension) are scaled down when decoded,
+/// so a 50-megapixel photo doesn't use hundreds of megabytes.
+pub const MAX_DECODED_DIMENSION: u32 = 4096;
+
 impl ImageData {
     /// Decodes PNG bytes.
     pub fn from_png(bytes: &[u8]) -> Option<ImageData> {
-        Pixmap::decode_png(bytes).ok().map(|pixmap| ImageData { pixmap })
+        Self::decode(bytes).ok()
+    }
+
+    /// Decodes a PNG, JPEG, GIF (first frame), WebP or BMP image, applying the
+    /// EXIF orientation of camera photos.
+    pub fn decode(bytes: &[u8]) -> Result<ImageData, String> {
+        Self::decode_sized(bytes, None, None)
+    }
+
+    /// Like [`ImageData::decode`], scaling the image down to fit within
+    /// `max_width` × `max_height` (Flutter's `cacheWidth` / `cacheHeight`).
+    pub fn decode_sized(bytes: &[u8], max_width: Option<u32>, max_height: Option<u32>) -> Result<ImageData, String> {
+        use image::ImageDecoder;
+        let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+        let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+        let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+        let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+        img.apply_orientation(orientation);
+        let limit_w = max_width.unwrap_or(MAX_DECODED_DIMENSION).min(MAX_DECODED_DIMENSION).max(1);
+        let limit_h = max_height.unwrap_or(MAX_DECODED_DIMENSION).min(MAX_DECODED_DIMENSION).max(1);
+        if img.width() > limit_w || img.height() > limit_h {
+            img = img.resize(limit_w, limit_h, image::imageops::FilterType::Triangle);
+        }
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        Self::from_rgba(w, h, rgba.into_raw()).ok_or_else(|| "invalid image size".to_string())
+    }
+
+    /// Wraps straight (non-premultiplied) RGBA pixels.
+    pub fn from_rgba(width: u32, height: u32, mut rgba: Vec<u8>) -> Option<ImageData> {
+        for px in rgba.chunks_exact_mut(4) {
+            let a = px[3] as u16;
+            if a < 255 {
+                for c in &mut px[..3] {
+                    *c = ((*c as u16 * a + 127) / 255) as u8;
+                }
+            }
+        }
+        let size = tiny_skia::IntSize::from_wh(width, height)?;
+        Pixmap::from_vec(rgba, size).map(|pixmap| ImageData { pixmap })
+    }
+
+    /// Width and height in pixels.
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.pixmap.width(), self.pixmap.height())
     }
 
     pub fn size(&self) -> Size {
