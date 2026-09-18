@@ -1,0 +1,17 @@
+[package]
+name = "crust_cli"
+description = "The `crust` command-line tool: create, run and build Crust apps from pubspec.yaml"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "crust"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"

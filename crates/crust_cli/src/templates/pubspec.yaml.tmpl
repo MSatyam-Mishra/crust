@@ -1,0 +1,27 @@
+name: {{name}}
+description: "{{description}}"
+
+# Prevent accidental publishing to crates.io.
+publish_to: 'none'
+
+# The version follows semver; the part after `+` is the build number.
+version: 1.0.0+1
+
+environment:
+  rust: '>=1.80'
+
+# Dependencies are Rust crates. Use Dart-style constraints (^1.2.3, any,
+# '>=1.0.0 <2.0.0'), or path:/git: entries. `crust pub add <crate>` edits
+# this section for you.
+dependencies:
+  crust:
+    sdk: crust
+
+dev_dependencies:
+
+# Crust-specific configuration.
+crust:
+  # Files bundled with your app. Load them with RootBundle::load_string(...)
+  # or Image::asset(...).
+  assets:
+    - assets/

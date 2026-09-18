@@ -1,0 +1,299 @@
+//! Parsing `pubspec.yaml` and turning it into a Cargo manifest.
+//!
+//! `pubspec.yaml` is the single source of truth for a Crust project. The CLI
+//! generates `Cargo.toml` from it (similar to how Flutter generates
+//! `.dart_tool/package_config.json`), so you never edit Cargo.toml by hand.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+use serde_yaml::Value;
+
+#[derive(Debug, Deserialize)]
+pub struct Pubspec {
+    pub name: String,
+    pub description: Option<String>,
+    pub version: Option<String>,
+    pub publish_to: Option<String>,
+    #[serde(default)]
+    pub environment: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub dependencies: Option<BTreeMap<String, Value>>,
+    #[serde(default)]
+    pub dev_dependencies: Option<BTreeMap<String, Value>>,
+    #[serde(default)]
+    pub crust: Option<CrustSection>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct CrustSection {
+    #[serde(default)]
+    pub assets: Vec<String>,
+}
+
+impl Pubspec {
+    pub fn load(project: &Path) -> Result<Pubspec> {
+        let path = project.join("pubspec.yaml");
+        let text = std::fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?;
+        let spec: Pubspec =
+            serde_yaml::from_str(&text).with_context(|| format!("{} is not a valid pubspec", path.display()))?;
+        if !is_valid_package_name(&spec.name) {
+            bail!("invalid package name '{}': use lowercase letters, digits and underscores", spec.name);
+        }
+        Ok(spec)
+    }
+
+    pub fn assets(&self) -> Vec<String> {
+        self.crust.as_ref().map(|c| c.assets.clone()).unwrap_or_default()
+    }
+}
+
+pub fn is_valid_package_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().next().map(|c| c.is_ascii_lowercase()).unwrap_or(false)
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Where the Crust framework itself lives, for `crust: { sdk: crust }` dependencies.
+pub fn sdk_path() -> Option<PathBuf> {
+    let candidate = match std::env::var("CRUST_SDK") {
+        Ok(p) => PathBuf::from(p),
+        Err(_) => Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("crust"),
+    };
+    let canonical = candidate.canonicalize().ok()?;
+    Some(strip_verbatim(canonical))
+}
+
+/// Windows `canonicalize` returns `\\?\C:\...`; Cargo prefers plain paths.
+fn strip_verbatim(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) => PathBuf::from(rest),
+        None => p,
+    }
+}
+
+fn toml_str(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn toml_path(p: &Path) -> String {
+    toml_str(&p.to_string_lossy().replace('\\', "/"))
+}
+
+/// Converts a Dart-style version constraint to a Cargo one.
+/// `^1.2.3` stays the same, `any` becomes `*`, `">=1.0.0 <2.0.0"` becomes `">=1.0.0, <2.0.0"`.
+pub fn convert_version(v: &str) -> String {
+    let v = v.trim();
+    if v.is_empty() || v == "any" {
+        return "*".to_string();
+    }
+    v.split_whitespace().collect::<Vec<_>>().join(", ")
+}
+
+fn scalar_to_string(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+fn dependency_to_toml(name: &str, value: &Value) -> Result<String> {
+    let map = match value {
+        Value::Null => return Ok("\"*\"".into()),
+        Value::Mapping(m) => m,
+        other => {
+            let v = scalar_to_string(other).with_context(|| format!("dependency '{name}' has an invalid version"))?;
+            return Ok(toml_str(&convert_version(&v)));
+        }
+    };
+
+    let get = |k: &str| map.get(Value::String(k.to_string()));
+    let mut fields: Vec<String> = Vec::new();
+
+    if let Some(sdk) = get("sdk") {
+        if sdk.as_str() != Some("crust") {
+            bail!("dependency '{name}': unknown sdk '{}' (only `sdk: crust` is supported)", scalar_to_string(sdk).unwrap_or_default());
+        }
+        match sdk_path() {
+            Some(p) => fields.push(format!("path = {}", toml_path(&p))),
+            None => fields.push(format!("version = {}", toml_str(concat!("^", env!("CARGO_PKG_VERSION"))))),
+        }
+    }
+    if let Some(v) = get("version").and_then(scalar_to_string) {
+        fields.push(format!("version = {}", toml_str(&convert_version(&v))));
+    }
+    if let Some(p) = get("path").and_then(scalar_to_string) {
+        fields.push(format!("path = {}", toml_path(Path::new(&p))));
+    }
+    match get("git") {
+        Some(Value::String(url)) => fields.push(format!("git = {}", toml_str(url))),
+        Some(Value::Mapping(g)) => {
+            let gget = |k: &str| g.get(Value::String(k.to_string())).and_then(scalar_to_string);
+            let url = gget("url").with_context(|| format!("dependency '{name}': git needs a `url`"))?;
+            fields.push(format!("git = {}", toml_str(&url)));
+            if let Some(r) = gget("ref") {
+                fields.push(format!("rev = {}", toml_str(&r)));
+            }
+        }
+        _ => {}
+    }
+    for key in ["branch", "tag", "rev", "package"] {
+        if let Some(v) = get(key).and_then(scalar_to_string) {
+            fields.push(format!("{key} = {}", toml_str(&v)));
+        }
+    }
+    if let Some(Value::Sequence(features)) = get("features") {
+        let list: Vec<String> = features.iter().filter_map(scalar_to_string).map(|f| toml_str(&f)).collect();
+        fields.push(format!("features = [{}]", list.join(", ")));
+    }
+    if let Some(Value::Bool(b)) = get("default_features").or_else(|| get("default-features")) {
+        fields.push(format!("default-features = {b}"));
+    }
+    if let Some(Value::Bool(b)) = get("optional") {
+        fields.push(format!("optional = {b}"));
+    }
+    if fields.is_empty() {
+        bail!("dependency '{name}' has no version, path, git or sdk");
+    }
+    Ok(format!("{{ {} }}", fields.join(", ")))
+}
+
+fn dependency_section(title: &str, deps: &Option<BTreeMap<String, Value>>) -> Result<String> {
+    let mut out = format!("[{title}]\n");
+    if let Some(deps) = deps {
+        for (name, value) in deps {
+            out.push_str(&format!("{name} = {}\n", dependency_to_toml(name, value)?));
+        }
+    }
+    Ok(out)
+}
+
+/// Produces the contents of the generated `Cargo.toml`.
+pub fn generate_manifest(spec: &Pubspec) -> Result<String> {
+    let mut out = String::new();
+    out.push_str("# GENERATED FILE - DO NOT EDIT.\n");
+    out.push_str("# Produced by `crust pub get` from pubspec.yaml. Edit pubspec.yaml instead.\n\n");
+    out.push_str("[package]\n");
+    out.push_str(&format!("name = {}\n", toml_str(&spec.name)));
+    out.push_str(&format!("version = {}\n", toml_str(spec.version.as_deref().unwrap_or("0.1.0"))));
+    out.push_str("edition = \"2021\"\n");
+    if let Some(d) = &spec.description {
+        out.push_str(&format!("description = {}\n", toml_str(d.trim())));
+    }
+    if spec.publish_to.as_deref() == Some("none") {
+        out.push_str("publish = false\n");
+    }
+    if let Some(rust) = spec.environment.as_ref().and_then(|e| e.get("rust")) {
+        let min = rust.trim().trim_start_matches(">=").trim_start_matches('^').trim();
+        if !min.is_empty() {
+            out.push_str(&format!("rust-version = {}\n", toml_str(min)));
+        }
+    }
+    out.push_str("\n[[bin]]\n");
+    out.push_str(&format!("name = {}\n", toml_str(&spec.name)));
+    out.push_str("path = \"lib/main.rs\"\n\n");
+    out.push_str(&dependency_section("dependencies", &spec.dependencies)?);
+    out.push('\n');
+    out.push_str(&dependency_section("dev-dependencies", &spec.dev_dependencies)?);
+    out.push_str("\n# Each Crust app is its own workspace root.\n[workspace]\n");
+    Ok(out)
+}
+
+/// Adds or replaces `name: constraint` under `dependencies:` (or `dev_dependencies:`)
+/// while keeping the rest of the file, including comments, untouched.
+pub fn add_dependency(yaml: &str, section: &str, name: &str, entry: &str) -> String {
+    let without = remove_dependency(yaml, section, name).0;
+    let mut lines: Vec<String> = without.lines().map(str::to_string).collect();
+    let header = format!("{section}:");
+    let new_line = format!("  {name}: {entry}");
+    match lines.iter().position(|l| l.trim_end() == header) {
+        Some(i) => lines.insert(i + 1, new_line),
+        None => {
+            if lines.last().map(|l| !l.trim().is_empty()).unwrap_or(false) {
+                lines.push(String::new());
+            }
+            lines.push(header);
+            lines.push(new_line);
+        }
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+/// Removes `name` from `section`. Returns the new text and whether anything was removed.
+pub fn remove_dependency(yaml: &str, section: &str, name: &str) -> (String, bool) {
+    let header = format!("{section}:");
+    let key = format!("{name}:");
+    let mut out = Vec::new();
+    let mut in_section = false;
+    let mut skipping = false;
+    let mut removed = false;
+    for line in yaml.lines() {
+        let indent = line.len() - line.trim_start().len();
+        let trimmed = line.trim();
+        if indent == 0 && !trimmed.is_empty() {
+            in_section = line.trim_end() == header;
+            skipping = false;
+        } else if in_section && indent == 2 {
+            skipping = trimmed.starts_with(&key) && !trimmed.starts_with('#');
+            if skipping {
+                removed = true;
+            }
+        }
+        if skipping && (indent >= 2 || trimmed.is_empty()) {
+            continue;
+        }
+        out.push(line);
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    (text, removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_versions() {
+        assert_eq!(convert_version("^1.2.3"), "^1.2.3");
+        assert_eq!(convert_version("any"), "*");
+        assert_eq!(convert_version(">=1.0.0 <2.0.0"), ">=1.0.0, <2.0.0");
+    }
+
+    #[test]
+    fn generates_manifest() {
+        let spec: Pubspec = serde_yaml::from_str(
+            "name: demo\nversion: 1.0.0+1\nenvironment:\n  rust: '>=1.80'\ndependencies:\n  rand: ^0.8.5\n  serde:\n    version: ^1.0\n    features: [derive]\n  local:\n    path: ../local\ndev_dependencies:\n",
+        )
+        .unwrap();
+        let m = generate_manifest(&spec).unwrap();
+        assert!(m.contains("name = \"demo\""));
+        assert!(m.contains("version = \"1.0.0+1\""));
+        assert!(m.contains("rust-version = \"1.80\""));
+        assert!(m.contains("rand = \"^0.8.5\""));
+        assert!(m.contains("serde = { version = \"^1.0\", features = [\"derive\"] }"));
+        assert!(m.contains("local = { path = \"../local\" }"));
+        assert!(m.contains("path = \"lib/main.rs\""));
+    }
+
+    #[test]
+    fn adds_and_removes_dependencies() {
+        let yaml = "name: demo\n\n# deps\ndependencies:\n  crust:\n    sdk: crust\n  rand: ^0.8.0\n\ndev_dependencies:\n";
+        let added = add_dependency(yaml, "dependencies", "rand", "^0.9.0");
+        assert!(added.contains("  rand: ^0.9.0"));
+        assert!(!added.contains("^0.8.0"));
+        assert!(added.contains("# deps"));
+        assert!(added.contains("    sdk: crust"));
+        let (removed, ok) = remove_dependency(&added, "dependencies", "crust");
+        assert!(ok);
+        assert!(!removed.contains("sdk: crust"));
+        assert!(removed.contains("  rand: ^0.9.0"));
+    }
+}

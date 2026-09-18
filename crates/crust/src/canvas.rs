@@ -1,0 +1,448 @@
+//! The painting surface. Everything Crust draws goes through [`Canvas`], which
+//! rasterizes vector shapes and text into a pixel buffer (Crust's engine does not
+//! use a webview or native widgets — it owns every pixel, like Flutter).
+//!
+//! The current backend is a CPU rasterizer (tiny-skia). A GPU backend can be
+//! added behind the same API without touching any widget code.
+
+use tiny_skia::{FillRule, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
+
+use crate::color::Color;
+use crate::geometry::{Offset, Rect, Size};
+use crate::text::{self, TextAlign, TextLayout, TextStyle};
+
+/// A vector path in logical pixels.
+#[derive(Clone, Debug, Default)]
+pub struct Path {
+    cmds: Vec<PathCmd>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum PathCmd {
+    MoveTo(f32, f32),
+    LineTo(f32, f32),
+    QuadTo(f32, f32, f32, f32),
+    CubicTo(f32, f32, f32, f32, f32, f32),
+    Close,
+}
+
+impl Path {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn move_to(&mut self, x: f32, y: f32) -> &mut Self {
+        self.cmds.push(PathCmd::MoveTo(x, y));
+        self
+    }
+
+    pub fn line_to(&mut self, x: f32, y: f32) -> &mut Self {
+        self.cmds.push(PathCmd::LineTo(x, y));
+        self
+    }
+
+    pub fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) -> &mut Self {
+        self.cmds.push(PathCmd::QuadTo(x1, y1, x, y));
+        self
+    }
+
+    pub fn cubic_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) -> &mut Self {
+        self.cmds.push(PathCmd::CubicTo(x1, y1, x2, y2, x, y));
+        self
+    }
+
+    pub fn close(&mut self) -> &mut Self {
+        self.cmds.push(PathCmd::Close);
+        self
+    }
+
+    pub fn add_rect(&mut self, r: Rect) -> &mut Self {
+        self.move_to(r.left, r.top)
+            .line_to(r.right(), r.top)
+            .line_to(r.right(), r.bottom())
+            .line_to(r.left, r.bottom())
+            .close()
+    }
+
+    pub fn add_rrect(&mut self, r: Rect, radius: f32) -> &mut Self {
+        let rad = radius.min(r.width / 2.0).min(r.height / 2.0).max(0.0);
+        if rad <= 0.0 {
+            return self.add_rect(r);
+        }
+        let k = rad * 0.552_284_8;
+        let (l, t, rr, b) = (r.left, r.top, r.right(), r.bottom());
+        self.move_to(l + rad, t)
+            .line_to(rr - rad, t)
+            .cubic_to(rr - rad + k, t, rr, t + rad - k, rr, t + rad)
+            .line_to(rr, b - rad)
+            .cubic_to(rr, b - rad + k, rr - rad + k, b, rr - rad, b)
+            .line_to(l + rad, b)
+            .cubic_to(l + rad - k, b, l, b - rad + k, l, b - rad)
+            .line_to(l, t + rad)
+            .cubic_to(l, t + rad - k, l + rad - k, t, l + rad, t)
+            .close()
+    }
+
+    pub fn add_circle(&mut self, center: Offset, radius: f32) -> &mut Self {
+        let r = Rect::from_ltwh(center.dx - radius, center.dy - radius, radius * 2.0, radius * 2.0);
+        self.add_rrect(r, radius)
+    }
+
+    /// Returns a copy of this path scaled by `scale` and then translated by `offset`.
+    pub fn transformed(&self, offset: Offset, scale: f32) -> Path {
+        let tx = |x: f32| x * scale + offset.dx;
+        let ty = |y: f32| y * scale + offset.dy;
+        let cmds = self
+            .cmds
+            .iter()
+            .map(|c| match *c {
+                PathCmd::MoveTo(x, y) => PathCmd::MoveTo(tx(x), ty(y)),
+                PathCmd::LineTo(x, y) => PathCmd::LineTo(tx(x), ty(y)),
+                PathCmd::QuadTo(x1, y1, x, y) => PathCmd::QuadTo(tx(x1), ty(y1), tx(x), ty(y)),
+                PathCmd::CubicTo(x1, y1, x2, y2, x, y) => {
+                    PathCmd::CubicTo(tx(x1), ty(y1), tx(x2), ty(y2), tx(x), ty(y))
+                }
+                PathCmd::Close => PathCmd::Close,
+            })
+            .collect();
+        Path { cmds }
+    }
+
+    fn to_skia(&self) -> Option<tiny_skia::Path> {
+        let mut pb = PathBuilder::new();
+        for c in &self.cmds {
+            match *c {
+                PathCmd::MoveTo(x, y) => pb.move_to(x, y),
+                PathCmd::LineTo(x, y) => pb.line_to(x, y),
+                PathCmd::QuadTo(x1, y1, x, y) => pb.quad_to(x1, y1, x, y),
+                PathCmd::CubicTo(x1, y1, x2, y2, x, y) => pb.cubic_to(x1, y1, x2, y2, x, y),
+                PathCmd::Close => pb.close(),
+            }
+        }
+        pb.finish()
+    }
+}
+
+/// A decoded image that can be drawn onto a [`Canvas`].
+pub struct ImageData {
+    pub(crate) pixmap: Pixmap,
+}
+
+impl ImageData {
+    /// Decodes PNG bytes.
+    pub fn from_png(bytes: &[u8]) -> Option<ImageData> {
+        Pixmap::decode_png(bytes).ok().map(|pixmap| ImageData { pixmap })
+    }
+
+    pub fn size(&self) -> Size {
+        Size::new(self.pixmap.width() as f32, self.pixmap.height() as f32)
+    }
+}
+
+pub struct Canvas {
+    pixmap: Pixmap,
+    scale: f32,
+    /// Stack of clip rects in logical coordinates; the last one is active.
+    clips: Vec<Rect>,
+    mask: Option<Mask>,
+    opacity: Vec<f32>,
+    /// When enabled (by the widget tester), records every text run painted.
+    text_log: Option<Vec<(String, Rect)>>,
+}
+
+fn sk_color(c: Color, opacity: f32) -> tiny_skia::Color {
+    let a = (c.alpha() as f32 * opacity).round().clamp(0.0, 255.0) as u8;
+    tiny_skia::Color::from_rgba8(c.red(), c.green(), c.blue(), a)
+}
+
+impl Canvas {
+    pub(crate) fn new(width: u32, height: u32, scale: f32) -> Canvas {
+        Canvas {
+            pixmap: Pixmap::new(width.max(1), height.max(1)).expect("invalid canvas size"),
+            scale,
+            clips: Vec::new(),
+            mask: None,
+            opacity: Vec::new(),
+            text_log: None,
+        }
+    }
+
+    pub(crate) fn record_text(&mut self) {
+        self.text_log = Some(Vec::new());
+    }
+
+    pub(crate) fn take_text_log(&mut self) -> Vec<(String, Rect)> {
+        self.text_log.take().unwrap_or_default()
+    }
+
+    /// Encodes the current pixels as a PNG file.
+    pub fn save_png(&self, path: impl AsRef<std::path::Path>) -> Result<(), String> {
+        self.pixmap.save_png(path).map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn physical_size(&self) -> (u32, u32) {
+        (self.pixmap.width(), self.pixmap.height())
+    }
+
+    pub(crate) fn pixels(&self) -> &[u8] {
+        self.pixmap.data()
+    }
+
+    /// Device pixel ratio.
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    pub fn clear(&mut self, color: Color) {
+        self.pixmap.fill(sk_color(color, 1.0));
+    }
+
+    fn transform(&self) -> Transform {
+        Transform::from_scale(self.scale, self.scale)
+    }
+
+    fn global_opacity(&self) -> f32 {
+        self.opacity.iter().product()
+    }
+
+    fn paint(&self, color: Color) -> Paint<'static> {
+        let mut p = Paint::default();
+        p.set_color(sk_color(color, self.global_opacity()));
+        p.anti_alias = true;
+        p
+    }
+
+    pub fn draw_rect(&mut self, rect: Rect, color: Color) {
+        if color.is_transparent() || rect.is_empty() {
+            return;
+        }
+        if let Some(r) = tiny_skia::Rect::from_xywh(rect.left, rect.top, rect.width, rect.height) {
+            let paint = self.paint(color);
+            let t = self.transform();
+            self.pixmap.fill_rect(r, &paint, t, self.mask.as_ref());
+        }
+    }
+
+    pub fn draw_rrect(&mut self, rect: Rect, radius: f32, color: Color) {
+        if radius <= 0.0 {
+            return self.draw_rect(rect, color);
+        }
+        let mut p = Path::new();
+        p.add_rrect(rect, radius);
+        self.fill_path(&p, color);
+    }
+
+    pub fn stroke_rrect(&mut self, rect: Rect, radius: f32, color: Color, width: f32) {
+        let mut p = Path::new();
+        p.add_rrect(rect.deflate(width / 2.0), (radius - width / 2.0).max(0.0));
+        self.stroke_path(&p, color, width);
+    }
+
+    pub fn draw_circle(&mut self, center: Offset, radius: f32, color: Color) {
+        let mut p = Path::new();
+        p.add_circle(center, radius);
+        self.fill_path(&p, color);
+    }
+
+    pub fn stroke_circle(&mut self, center: Offset, radius: f32, color: Color, width: f32) {
+        let mut p = Path::new();
+        p.add_circle(center, radius);
+        self.stroke_path(&p, color, width);
+    }
+
+    pub fn draw_line(&mut self, from: Offset, to: Offset, color: Color, width: f32) {
+        let mut p = Path::new();
+        p.move_to(from.dx, from.dy).line_to(to.dx, to.dy);
+        self.stroke_path(&p, color, width);
+    }
+
+    pub fn fill_path(&mut self, path: &Path, color: Color) {
+        if color.is_transparent() {
+            return;
+        }
+        if let Some(p) = path.to_skia() {
+            let paint = self.paint(color);
+            let t = self.transform();
+            self.pixmap.fill_path(&p, &paint, FillRule::Winding, t, self.mask.as_ref());
+        }
+    }
+
+    pub fn stroke_path(&mut self, path: &Path, color: Color, width: f32) {
+        if color.is_transparent() {
+            return;
+        }
+        if let Some(p) = path.to_skia() {
+            let paint = self.paint(color);
+            let stroke = Stroke {
+                width,
+                line_cap: tiny_skia::LineCap::Round,
+                line_join: tiny_skia::LineJoin::Round,
+                ..Stroke::default()
+            };
+            let t = self.transform();
+            self.pixmap.stroke_path(&p, &paint, &stroke, t, self.mask.as_ref());
+        }
+    }
+
+    /// Approximates a Material elevation shadow under a rounded rect.
+    pub fn draw_shadow(&mut self, rect: Rect, radius: f32, elevation: f32, color: Color) {
+        if elevation <= 0.0 {
+            return;
+        }
+        let steps = 6;
+        let base = rect.translate(Offset::new(0.0, elevation * 0.5));
+        for i in 0..steps {
+            let t = (i + 1) as f32 / steps as f32;
+            let spread = elevation * 0.6 * (1.0 - t);
+            let alpha = 0.22 / steps as f32 * (0.5 + t);
+            self.draw_rrect(base.inflate(spread), radius + spread, color.with_opacity(color.opacity() * alpha));
+        }
+    }
+
+    pub fn draw_image(&mut self, image: &ImageData, dst: Rect) {
+        let (iw, ih) = (image.pixmap.width() as f32, image.pixmap.height() as f32);
+        if iw == 0.0 || ih == 0.0 || dst.is_empty() {
+            return;
+        }
+        let sx = self.scale * dst.width / iw;
+        let sy = self.scale * dst.height / ih;
+        let t = Transform::from_row(sx, 0.0, 0.0, sy, dst.left * self.scale, dst.top * self.scale);
+        let paint = PixmapPaint {
+            opacity: self.global_opacity(),
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..PixmapPaint::default()
+        };
+        self.pixmap.draw_pixmap(0, 0, image.pixmap.as_ref(), &paint, t, self.mask.as_ref());
+    }
+
+    /// Draws a laid-out paragraph. `box_width` is used for alignment.
+    pub fn draw_text(&mut self, layout: &TextLayout, offset: Offset, align: TextAlign, box_width: f32) {
+        let color = layout.style.resolved_color();
+        for (i, line) in layout.lines.iter().enumerate() {
+            let dx = match align {
+                TextAlign::Center => (box_width - line.width) / 2.0,
+                TextAlign::Right | TextAlign::End => box_width - line.width,
+                _ => 0.0,
+            };
+            let baseline = offset.dy + i as f32 * layout.line_height + layout.baseline;
+            self.draw_text_run(&line.text, offset.dx + dx.max(0.0), baseline, &layout.style, color);
+        }
+    }
+
+    /// Draws a single line of text with its baseline at `baseline`.
+    pub fn draw_text_run(&mut self, text: &str, x: f32, baseline: f32, style: &TextStyle, color: Color) {
+        if let Some(log) = self.text_log.as_mut() {
+            let size = style.resolved_size();
+            let width = text::measure_text(text, style);
+            log.push((text.to_string(), Rect::from_ltwh(x, baseline - size * 0.8, width, size)));
+        }
+        let px = style.resolved_size() * self.scale;
+        let bold = style.is_bold();
+        let spacing = style.letter_spacing.unwrap_or(0.0) * self.scale;
+        let mut pen = x * self.scale;
+        let base = baseline * self.scale;
+        let opacity = self.global_opacity() * color.opacity();
+        let clip = self.physical_clip();
+        for c in text.chars() {
+            let g = text::glyph(c, px, bold);
+            let gx = (pen + g.metrics.xmin as f32).round() as i32;
+            let gy = (base - g.metrics.height as f32 - g.metrics.ymin as f32).round() as i32;
+            self.blend_coverage(gx, gy, g.metrics.width, g.metrics.height, &g.bitmap, color, opacity, clip);
+            pen += g.metrics.advance_width + spacing;
+        }
+    }
+
+    fn physical_clip(&self) -> (i32, i32, i32, i32) {
+        let (w, h) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
+        match self.clips.last() {
+            Some(r) => (
+                ((r.left * self.scale).floor() as i32).max(0),
+                ((r.top * self.scale).floor() as i32).max(0),
+                ((r.right() * self.scale).ceil() as i32).min(w),
+                ((r.bottom() * self.scale).ceil() as i32).min(h),
+            ),
+            None => (0, 0, w, h),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn blend_coverage(
+        &mut self,
+        x0: i32,
+        y0: i32,
+        w: usize,
+        h: usize,
+        coverage: &[u8],
+        color: Color,
+        opacity: f32,
+        clip: (i32, i32, i32, i32),
+    ) {
+        let stride = self.pixmap.width() as usize;
+        let data = self.pixmap.data_mut();
+        let (cr, cg, cb) = (color.red() as f32, color.green() as f32, color.blue() as f32);
+        for row in 0..h as i32 {
+            let py = y0 + row;
+            if py < clip.1 || py >= clip.3 {
+                continue;
+            }
+            for col in 0..w as i32 {
+                let px = x0 + col;
+                if px < clip.0 || px >= clip.2 {
+                    continue;
+                }
+                let cov = coverage[(row as usize) * w + col as usize];
+                if cov == 0 {
+                    continue;
+                }
+                let a = cov as f32 / 255.0 * opacity;
+                let i = (py as usize * stride + px as usize) * 4;
+                let inv = 1.0 - a;
+                data[i] = (cr * a + data[i] as f32 * inv).round() as u8;
+                data[i + 1] = (cg * a + data[i + 1] as f32 * inv).round() as u8;
+                data[i + 2] = (cb * a + data[i + 2] as f32 * inv).round() as u8;
+                data[i + 3] = (255.0 * a + data[i + 3] as f32 * inv).round() as u8;
+            }
+        }
+    }
+
+    /// Restricts painting to `rect` (intersected with the current clip) until [`Canvas::pop_clip`].
+    pub fn push_clip(&mut self, rect: Rect) {
+        let r = match self.clips.last() {
+            Some(prev) => prev.intersect(&rect),
+            None => rect,
+        };
+        self.clips.push(r);
+        self.rebuild_mask();
+    }
+
+    pub fn pop_clip(&mut self) {
+        self.clips.pop();
+        self.rebuild_mask();
+    }
+
+    fn rebuild_mask(&mut self) {
+        self.mask = self.clips.last().and_then(|r| {
+            let mut mask = Mask::new(self.pixmap.width(), self.pixmap.height())?;
+            let rect = tiny_skia::Rect::from_xywh(
+                r.left * self.scale,
+                r.top * self.scale,
+                (r.width * self.scale).max(0.0),
+                (r.height * self.scale).max(0.0),
+            );
+            if let Some(rect) = rect {
+                let path = PathBuilder::from_rect(rect);
+                mask.fill_path(&path, FillRule::Winding, false, Transform::identity());
+            }
+            Some(mask)
+        });
+    }
+
+    /// Multiplies the opacity of everything painted until [`Canvas::pop_opacity`].
+    pub fn push_opacity(&mut self, opacity: f32) {
+        self.opacity.push(opacity.clamp(0.0, 1.0));
+    }
+
+    pub fn pop_opacity(&mut self) {
+        self.opacity.pop();
+    }
+}
