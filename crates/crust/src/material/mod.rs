@@ -7,6 +7,7 @@ mod buttons;
 mod components;
 mod scaffold;
 mod theme;
+mod tooltip;
 
 pub use self::app::{MaterialApp, MaterialPageRoute, Navigator, NavigatorState};
 pub use self::buttons::{
@@ -16,4 +17,5 @@ pub use self::buttons::{
 pub use self::components::{Card, Checkbox, CircleAvatar, Divider, InputDecoration, ListTile, Switch, TextField};
 pub use self::scaffold::{AppBar, Scaffold};
 pub use self::theme::{Brightness, ColorScheme, TextTheme, Theme, ThemeData};
+pub use self::tooltip::Tooltip;
 pub use crate::widgets::*;

@@ -1,65 +1,143 @@
 # Crust 🦀
 
-**A Flutter-style UI framework for Rust.** Widgets, `StatefulWidget`/`set_state`,
-`MaterialApp`, `Scaffold`, `pubspec.yaml`, `crust run` — if you know Flutter,
-you already know Crust.
+**A Flutter-style UI framework for Rust.** Widgets, `StatefulWidget`/`setState`,
+`MaterialApp`, `Scaffold`, `pubspec.yaml`, `crust run`: if you know Flutter,
+you already know Crust. You can also write UI in **SwiftUI** syntax or in plain Rust.
 
 Crust has **its own rendering engine**. It does not use a webview, HTML or
 native OS widgets: like Flutter, it lays out and paints every pixel itself, so
 apps look identical on every platform.
 
+## Write UI in the syntax you like
+
+The same engine and widgets can be written three ways, and you can mix them
+freely, even within one file.
+
+**Flutter syntax** (`flutter!`), the default:
+
 ```rust
 use crust::material::*;
-
-fn main() {
-    run_app(MyApp);
-}
-
-struct MyApp;
-
-impl StatelessWidget for MyApp {
-    fn build(&self, _context: &mut BuildContext) -> Widget {
-        MaterialApp::new()
-            .title("Crust Demo")
-            .theme(ThemeData::new().color_scheme(ColorScheme::from_seed(Colors::DEEP_PURPLE)))
-            .home(MyHomePage { title: "Crust Demo Home Page".into() })
-            .into_widget()
-    }
-}
-
-struct MyHomePage { title: String }
-
-impl StatefulWidget for MyHomePage {
-    type State = MyHomePageState;
-    fn create_state(&self) -> MyHomePageState { MyHomePageState { counter: 0 } }
-}
-
-struct MyHomePageState { counter: i32 }
 
 impl State for MyHomePageState {
     type Widget = MyHomePage;
 
     fn build(&self, context: &mut StateContext<Self>) -> Widget {
-        let theme = Theme::of(context);
-        Scaffold::new()
-            .app_bar(AppBar::new()
-                .background_color(theme.color_scheme.inverse_primary)
-                .title(Text::new(&context.widget().title)))
-            .body(Center::new(
-                Column::new(children![
-                    Text::new("You have pushed the button this many times:"),
-                    Text::new(self.counter.to_string()).style(theme.text_theme.headline_medium),
-                ])
-                .main_axis_alignment(MainAxisAlignment::Center),
-            ))
-            .floating_action_button(
-                FloatingActionButton::new(Icon::new(Icons::ADD))
-                    .on_pressed(context.set_state(|state| state.counter += 1)),
-            )
-            .into_widget()
+        flutter! {
+            return Scaffold(
+                appBar: AppBar(
+                    backgroundColor: Theme.of(context).colorScheme.inversePrimary,
+                    title: Text(widget.title),
+                ),
+                body: Center(
+                    child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: <Widget>[
+                            const Text("You have pushed the button this many times:"),
+                            Text("${self.counter}", style: Theme.of(context).textTheme.headlineMedium),
+                        ],
+                    ),
+                ),
+                floatingActionButton: FloatingActionButton(
+                    onPressed: () {
+                        setState(() {
+                            self.counter++;
+                        });
+                    },
+                    tooltip: "Increment",
+                    child: const Icon(Icons.add),
+                ),
+            );
+        }
     }
 }
 ```
+
+**SwiftUI syntax** (`swift!`):
+
+```rust
+use crust::swiftui::*;
+
+impl State for ContentViewState {
+    type Widget = ContentView;
+
+    fn build(&self, context: &mut StateContext<Self>) -> Widget {
+        swift! {
+            NavigationStack {
+                List {
+                    Section("Profile") {
+                        TextField("Your name", text: $self.name)
+                        Toggle("Notifications", isOn: $self.notify)
+                    }
+                    ForEach(self.items) { item in
+                        NavigationLink(item) { Text("Details for {item}").font(.title2) }
+                    }
+                    Button("Add") { self.items.append("New".to_string()) }
+                }
+                .navigationTitle("Settings")
+            }
+        }
+    }
+}
+```
+
+**Plain Rust** (builders, no macros):
+
+```rust
+use crust::material::*;
+
+Scaffold::new()
+    .app_bar(AppBar::new().title(Text::new(&context.widget().title)))
+    .body(Center::new(Column::new(children![
+        Text::new("You have pushed the button this many times:"),
+        Text::new(self.counter.to_string()).style(theme.text_theme.headline_medium),
+    ])))
+    .floating_action_button(
+        FloatingActionButton::new(Icon::new(Icons::ADD))
+            .on_pressed(context.set_state(|s| s.counter += 1)),
+    )
+    .into_widget()
+```
+
+The macros run at compile time and expand to the plain-Rust calls, so every
+style is fully type-checked and has zero runtime cost. Pick a syntax per
+project with `crust create my_app --syntax flutter|swift|rust`.
+
+### Flutter syntax rules
+
+| You write (Dart style)                          | Crust generates                                          |
+|-------------------------------------------------|----------------------------------------------------------|
+| `Center(child: Text("Hi"))`                     | `Center::new(Text::new("Hi"))`                           |
+| `SizedBox(height: 16)`                          | `SizedBox::new().height(16.0)` (ints become `f32`)       |
+| `Colors.deepPurple`, `MainAxisAlignment.center` | `Colors::DEEP_PURPLE`, `MainAxisAlignment::CENTER`       |
+| `EdgeInsets.symmetric(horizontal: 8)`           | `EdgeInsets::symmetric(0.0, 8.0)`                        |
+| `onPressed: null`                               | builder omitted, so the button is disabled               |
+| `[a, if (x) b, for (t in items) c, ...more]`    | a `Vec<Widget>` (collection if/for, spread)              |
+| `() { ... }`, `(context) => Page()`             | `move` closures                                          |
+| `setState(() { self.count++; })`                | `state.set_state(\|s\| s.count += 1)`                    |
+| `widget.title`                                  | the widget's field (cloned)                              |
+| `"Hi $name, ${self.count} items"`               | `format!(...)`                                           |
+| `cond ? a : b`                                  | `if cond { a } else { b }`                               |
+| `ListView.builder(itemCount:, itemBuilder:)`    | an item list (the builder can use `self` and `context`)  |
+| `Navigator.of(context).push(...)` in a callback | works: `context` is captured as a `ContextHandle`        |
+
+State fields are `self.field` (Dart's `this.field`). The build method's
+parameter must be named `context`. Anything that isn't Dart-style, such as a
+Rust expression, `vec![]` or `format!`, passes through unchanged.
+
+### SwiftUI syntax rules
+
+* Views in a `{ }` block need no separators, just like a view builder.
+* `.member` shorthand is resolved from context: `.font(.title)`,
+  `.foregroundColor(.blue)`, `VStack(alignment: .leading)`, `.padding(.horizontal, 8)`,
+  `.frame(maxWidth: .infinity)`, `.buttonStyle(.borderedProminent)`.
+* `$self.field` is a two-way `Binding` to a state field (`TextField`, `Toggle`).
+* Closures that touch `self` (button actions, `.onTapGesture`) update the state
+  and rebuild, like `@State`.
+* String interpolation uses `{expr}`, because Rust's tokenizer cannot read Swift's `\(expr)`.
+* Views: `VStack` `HStack` `ZStack` `List` `Section` `Form` `ScrollView` `Group`
+  `NavigationStack` `NavigationLink` `Text` `Button` `Toggle` `TextField`
+  `SecureField` `Image(systemName:)` `Label` `Spacer` `Divider` `Circle`
+  `Rectangle` `RoundedRectangle` `Capsule` `Ellipse` `Color.x` `ForEach` `WindowGroup`.
 
 ## Getting started
 
@@ -70,8 +148,8 @@ cargo install --path crates/crust_cli
 # 2. Check your setup
 crust doctor
 
-# 3. Create and run an app
-crust create my_app
+# 3. Create and run an app (Flutter syntax by default)
+crust create my_app            # or: --syntax swift / --syntax rust
 cd my_app
 crust run
 ```
@@ -124,7 +202,7 @@ crust:
 
 | Flutter                    | Crust                        | What it does                                       |
 |----------------------------|------------------------------|----------------------------------------------------|
-| `flutter create app`       | `crust create app`           | New project from the counter template              |
+| `flutter create app`       | `crust create app [--syntax]`| New project (flutter / swift / rust syntax)        |
 | `flutter run`              | `crust run [--release]`      | Build and run                                      |
 | `flutter build windows`    | `crust build [windows]`      | Bundle exe + assets into `build/<platform>/`       |
 | `flutter pub get`          | `crust pub get`              | Regenerate `Cargo.toml`, fetch dependencies        |
@@ -167,14 +245,19 @@ with `.into_widget()`; the `children![]` macro does it for lists.
 
 **Painting:** `Text`, `DefaultTextStyle`, `Icon` (vector icons, no font
 needed), `Image::asset` / `Image::memory` (PNG), `DecoratedBox`, `ColoredBox`,
-`Opacity`, `ClipRect`, `CustomPaint`
+`Opacity`, `ClipRect`, `ClipRRect`, `CustomPaint`
 
-**Interaction:** `GestureDetector`, `MouseRegion`, `EditableText`
+**Interaction:** `GestureDetector`, `MouseRegion`, `IgnorePointer`, `EditableText`
+
+**SwiftUI (`crust::swiftui`):** `VStack`, `HStack`, `ZStack`, `List`, `Section`,
+`NavigationStack`, `NavigationLink`, `Button`, `Toggle`, `TextField`, `Image(systemName:)`,
+`Label`, shapes, `WindowGroup`, and the `View` modifiers (`.padding()`, `.font()`,
+`.frame()`, `.foregroundColor()`, `.background()`, `.cornerRadius()`, `.tint()`, …)
 
 **Material 3:** `MaterialApp`, `Scaffold`, `AppBar`, `ElevatedButton`,
 `FilledButton`, `OutlinedButton`, `TextButton`, `IconButton`,
 `FloatingActionButton`, `InkWell`, `Material`, `Card`, `ListTile`, `Divider`,
-`CircleAvatar`, `Checkbox`, `Switch`, `TextField`, `Theme`/`ThemeData`/
+`CircleAvatar`, `Checkbox`, `Switch`, `TextField`, `Tooltip`, `Theme`/`ThemeData`/
 `ColorScheme::from_seed`, `Navigator` (push, pop, named routes)
 
 **State and data:** `StatefulWidget`, `Provider<T>` (inherited data),
@@ -233,11 +316,14 @@ crates/
 │   ├── canvas.rs       the painting engine
 │   ├── widgets/        core widgets
 │   ├── material/       Material 3 widgets and theming
+│   ├── swiftui.rs      SwiftUI-style views and modifiers
 │   └── testing.rs      WidgetTester
+├── crust_macros/   the flutter! and swift! syntax front-ends (compile time)
 └── crust_cli/      the `crust` tool (flutter tool)
 examples/
-├── counter/        the classic Flutter counter, ported line by line
-└── todo/           TextField, ListView, Checkbox, Switch, dark mode, named routes
+├── counter/        the Flutter counter template, in flutter! syntax
+├── todo/           plain-Rust syntax: TextField, ListView, Checkbox, dark mode, routes
+└── settings/       swift! syntax: NavigationStack, List, Toggle, bindings
 ```
 
 ## Status and roadmap

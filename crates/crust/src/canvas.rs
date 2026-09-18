@@ -142,8 +142,8 @@ impl ImageData {
 pub struct Canvas {
     pixmap: Pixmap,
     scale: f32,
-    /// Stack of clip rects in logical coordinates; the last one is active.
-    clips: Vec<Rect>,
+    /// Stack of clips in logical coordinates: (bounds intersected with parents, shape rect, corner radius).
+    clips: Vec<(Rect, Rect, f32)>,
     mask: Option<Mask>,
     opacity: Vec<f32>,
     /// When enabled (by the widget tester), records every text run painted.
@@ -354,7 +354,7 @@ impl Canvas {
 
     fn physical_clip(&self) -> (i32, i32, i32, i32) {
         let (w, h) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
-        match self.clips.last() {
+        match self.clips.last().map(|c| c.0) {
             Some(r) => (
                 ((r.left * self.scale).floor() as i32).max(0),
                 ((r.top * self.scale).floor() as i32).max(0),
@@ -407,11 +407,16 @@ impl Canvas {
 
     /// Restricts painting to `rect` (intersected with the current clip) until [`Canvas::pop_clip`].
     pub fn push_clip(&mut self, rect: Rect) {
-        let r = match self.clips.last() {
-            Some(prev) => prev.intersect(&rect),
+        self.push_clip_rrect(rect, 0.0);
+    }
+
+    /// Like [`Canvas::push_clip`] with rounded corners. (Text is clipped to the bounding rect.)
+    pub fn push_clip_rrect(&mut self, rect: Rect, radius: f32) {
+        let bounds = match self.clips.last() {
+            Some(prev) => prev.0.intersect(&rect),
             None => rect,
         };
-        self.clips.push(r);
+        self.clips.push((bounds, rect, radius));
         self.rebuild_mask();
     }
 
@@ -421,20 +426,26 @@ impl Canvas {
     }
 
     fn rebuild_mask(&mut self) {
-        self.mask = self.clips.last().and_then(|r| {
-            let mut mask = Mask::new(self.pixmap.width(), self.pixmap.height())?;
-            let rect = tiny_skia::Rect::from_xywh(
-                r.left * self.scale,
-                r.top * self.scale,
-                (r.width * self.scale).max(0.0),
-                (r.height * self.scale).max(0.0),
-            );
-            if let Some(rect) = rect {
-                let path = PathBuilder::from_rect(rect);
-                mask.fill_path(&path, FillRule::Winding, false, Transform::identity());
+        if self.clips.is_empty() {
+            self.mask = None;
+            return;
+        }
+        let Some(mut mask) = Mask::new(self.pixmap.width(), self.pixmap.height()) else { return };
+        let t = self.transform();
+        for (i, (_, shape, radius)) in self.clips.iter().enumerate() {
+            let mut p = Path::new();
+            p.add_rrect(*shape, *radius);
+            let Some(path) = p.to_skia() else {
+                mask.clear();
+                break;
+            };
+            if i == 0 {
+                mask.fill_path(&path, FillRule::Winding, *radius > 0.0, t);
+            } else {
+                mask.intersect_path(&path, FillRule::Winding, *radius > 0.0, t);
             }
-            Some(mask)
-        });
+        }
+        self.mask = Some(mask);
     }
 
     /// Multiplies the opacity of everything painted until [`Canvas::pop_opacity`].

@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+crust_macros = { path = "../crust_macros", version = "0.1.0" }
 winit = "0.30"
 softbuffer = "0.4"
 tiny-skia = "0.11"

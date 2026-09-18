@@ -11,12 +11,17 @@ struct MyApp;
 
 impl StatelessWidget for MyApp {
     // This widget is the root of your application.
-    fn build(&self, _context: &mut BuildContext) -> Widget {
-        MaterialApp::new()
-            .title("Crust Demo")
-            .theme(ThemeData::new().color_scheme(ColorScheme::from_seed(Colors::DEEP_PURPLE)))
-            .home(MyHomePage { title: "Crust Demo Home Page".into() })
-            .into_widget()
+    fn build(&self, context: &mut BuildContext) -> Widget {
+        flutter! {
+            MaterialApp(
+                title: "Crust Demo",
+                theme: ThemeData(
+                    colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
+                    useMaterial3: true,
+                ),
+                home: const MyHomePage(title: "Crust Demo Home Page"),
+            )
+        }
     }
 }
 
@@ -42,29 +47,38 @@ struct MyHomePageState {
 impl State for MyHomePageState {
     type Widget = MyHomePage;
 
+    // This method is rerun every time setState is called.
     fn build(&self, context: &mut StateContext<Self>) -> Widget {
-        // This method is rerun every time set_state is called.
-        let theme = Theme::of(context);
-
-        Scaffold::new()
-            .app_bar(
-                AppBar::new()
-                    .background_color(theme.color_scheme.inverse_primary)
-                    .title(Text::new(&context.widget().title)),
-            )
-            .body(Center::new(
-                Column::new(children![
-                    Text::new("You have pushed the button this many times:"),
-                    Text::new(self.counter.to_string()).style(theme.text_theme.headline_medium),
-                ])
-                .main_axis_alignment(MainAxisAlignment::Center),
-            ))
-            .floating_action_button(
-                FloatingActionButton::new(Icon::new(Icons::ADD))
-                    // set_state tells the framework that something changed in
-                    // this State, which causes build to run again.
-                    .on_pressed(context.set_state(|state| state.counter += 1)),
-            )
-            .into_widget()
+        flutter! {
+            return Scaffold(
+                appBar: AppBar(
+                    backgroundColor: Theme.of(context).colorScheme.inversePrimary,
+                    title: Text(widget.title),
+                ),
+                body: Center(
+                    child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: <Widget>[
+                            const Text("You have pushed the button this many times:"),
+                            Text(
+                                "${self.counter}",
+                                style: Theme.of(context).textTheme.headlineMedium,
+                            ),
+                        ],
+                    ),
+                ),
+                floatingActionButton: FloatingActionButton(
+                    onPressed: () {
+                        // setState tells the framework that something changed in
+                        // this State, which causes build to run again.
+                        setState(() {
+                            self.counter++;
+                        });
+                    },
+                    tooltip: "Increment",
+                    child: const Icon(Icons.add),
+                ),
+            );
+        }
     }
 }

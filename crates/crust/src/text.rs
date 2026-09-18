@@ -22,6 +22,15 @@ impl FontWeight {
     pub const W900: FontWeight = FontWeight(900);
     pub const NORMAL: FontWeight = FontWeight::W400;
     pub const BOLD: FontWeight = FontWeight::W700;
+    // SwiftUI names.
+    pub const ULTRA_LIGHT: FontWeight = FontWeight::W200;
+    pub const THIN: FontWeight = FontWeight::W100;
+    pub const LIGHT: FontWeight = FontWeight::W300;
+    pub const REGULAR: FontWeight = FontWeight::W400;
+    pub const MEDIUM: FontWeight = FontWeight::W500;
+    pub const SEMIBOLD: FontWeight = FontWeight::W600;
+    pub const HEAVY: FontWeight = FontWeight::W800;
+    pub const BLACK: FontWeight = FontWeight::W900;
 
     pub fn is_bold(&self) -> bool {
         self.0 >= 600
@@ -108,9 +117,10 @@ impl TextStyle {
         }
     }
 
-    /// Flutter's `copyWith`.
-    pub fn copy_with(&self, other: TextStyle) -> TextStyle {
-        self.merge(&other)
+    /// Flutter's `copyWith`: a copy to chain overrides onto,
+    /// e.g. `style.copy_with().font_size(20.0)`.
+    pub fn copy_with(&self) -> TextStyle {
+        *self
     }
 
     pub(crate) fn resolved_size(&self) -> f32 {

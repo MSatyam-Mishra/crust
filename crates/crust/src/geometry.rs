@@ -235,6 +235,15 @@ impl Alignment {
     pub const BOTTOM_LEFT: Alignment = Alignment::new(-1.0, 1.0);
     pub const BOTTOM_CENTER: Alignment = Alignment::new(0.0, 1.0);
     pub const BOTTOM_RIGHT: Alignment = Alignment::new(1.0, 1.0);
+    // SwiftUI names.
+    pub const TOP_LEADING: Alignment = Alignment::TOP_LEFT;
+    pub const TOP: Alignment = Alignment::TOP_CENTER;
+    pub const TOP_TRAILING: Alignment = Alignment::TOP_RIGHT;
+    pub const LEADING: Alignment = Alignment::CENTER_LEFT;
+    pub const TRAILING: Alignment = Alignment::CENTER_RIGHT;
+    pub const BOTTOM_LEADING: Alignment = Alignment::BOTTOM_LEFT;
+    pub const BOTTOM: Alignment = Alignment::BOTTOM_CENTER;
+    pub const BOTTOM_TRAILING: Alignment = Alignment::BOTTOM_RIGHT;
 
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }

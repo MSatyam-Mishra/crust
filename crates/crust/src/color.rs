@@ -95,6 +95,23 @@ impl Color {
         )
     }
 
+    /// A Material-style shade of this color: 50 (lightest) … 500 (this color) … 900 (darkest).
+    pub fn shade(self, shade: u16) -> Color {
+        let (target, t) = match shade {
+            50 => (Colors::WHITE, 0.90),
+            100 => (Colors::WHITE, 0.75),
+            200 => (Colors::WHITE, 0.55),
+            300 => (Colors::WHITE, 0.35),
+            400 => (Colors::WHITE, 0.18),
+            600 => (Colors::BLACK, 0.12),
+            700 => (Colors::BLACK, 0.25),
+            800 => (Colors::BLACK, 0.38),
+            900 => (Colors::BLACK, 0.52),
+            _ => return self,
+        };
+        Color::lerp(self, target, t).with_alpha(self.alpha())
+    }
+
     /// Returns (hue in degrees, saturation 0..1, lightness 0..1).
     pub fn to_hsl(&self) -> (f32, f32, f32) {
         let r = self.red() as f32 / 255.0;
@@ -188,6 +205,8 @@ impl Colors {
     pub const BROWN: Color = Color(0xFF79_5548);
     pub const GREY: Color = Color(0xFF9E_9E9E);
     pub const BLUE_GREY: Color = Color(0xFF60_7D8B);
+    pub const GRAY: Color = Colors::GREY;
+    pub const CLEAR: Color = Colors::TRANSPARENT;
 
     pub const GREY_50: Color = Color(0xFFFA_FAFA);
     pub const GREY_100: Color = Color(0xFFF5_F5F5);

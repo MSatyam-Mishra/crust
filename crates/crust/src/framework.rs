@@ -117,6 +117,7 @@ trait ErasedWidget: 'static {
     fn widget_type(&self) -> TypeId;
     fn type_name(&self) -> &'static str;
     fn build_render(self: Rc<Self>, cx: &mut BuildContext) -> Box<dyn RenderObject>;
+    fn as_any(&self) -> &dyn Any;
 }
 
 struct StatelessElement<T>(T);
@@ -130,6 +131,9 @@ impl<T: StatelessWidget> ErasedWidget for StatelessElement<T> {
     fn type_name(&self) -> &'static str {
         std::any::type_name::<T>()
     }
+    fn as_any(&self) -> &dyn Any {
+        &self.0
+    }
     fn build_render(self: Rc<Self>, cx: &mut BuildContext) -> Box<dyn RenderObject> {
         let child = self.0.build(cx);
         cx.build_child(0, &child)
@@ -142,6 +146,9 @@ impl<T: StatefulWidget> ErasedWidget for StatefulElement<T> {
     }
     fn type_name(&self) -> &'static str {
         std::any::type_name::<T>()
+    }
+    fn as_any(&self) -> &dyn Any {
+        &self.0
     }
     fn build_render(self: Rc<Self>, cx: &mut BuildContext) -> Box<dyn RenderObject> {
         let cell = cx.shared.clone().obtain_state(cx.id, cx.frame, &self);
@@ -160,6 +167,9 @@ impl<T: RenderObjectWidget> ErasedWidget for RenderElement<T> {
     }
     fn type_name(&self) -> &'static str {
         std::any::type_name::<T>()
+    }
+    fn as_any(&self) -> &dyn Any {
+        &self.0
     }
     fn build_render(self: Rc<Self>, cx: &mut BuildContext) -> Box<dyn RenderObject> {
         self.0.create_render_object(cx)
@@ -186,6 +196,11 @@ impl Widget {
 
     pub fn key(&self) -> Option<Key> {
         self.key
+    }
+
+    /// The concrete widget, if it is a `T`.
+    pub fn downcast_ref<T: 'static>(&self) -> Option<&T> {
+        self.inner.as_any().downcast_ref::<T>()
     }
 }
 
@@ -360,15 +375,46 @@ pub struct MediaQueryData {
 pub struct MediaQuery;
 
 impl MediaQuery {
-    pub fn of(context: &BuildContext) -> MediaQueryData {
+    pub fn of(context: &impl ReadContext) -> MediaQueryData {
         context
             .read::<MediaQueryData>()
             .map(|m| *m)
             .unwrap_or(MediaQueryData { size: Size::ZERO, device_pixel_ratio: 1.0 })
     }
 
-    pub fn size_of(context: &BuildContext) -> Size {
+    pub fn size_of(context: &impl ReadContext) -> Size {
         Self::of(context).size
+    }
+}
+
+/// Anything inherited values (theme, navigator, ...) can be read from:
+/// a [`BuildContext`], a [`StateContext`] or a [`ContextHandle`] captured by a callback.
+pub trait ReadContext {
+    fn read<T: Any>(&self) -> Option<Rc<T>>;
+}
+
+/// A cheap, `'static` snapshot of a [`BuildContext`] that callbacks can capture,
+/// so code like `Navigator::of(&handle)` works after `build` has returned.
+#[derive(Clone)]
+pub struct ContextHandle {
+    values: Rc<HashMap<TypeId, Rc<dyn Any>>>,
+}
+
+impl ReadContext for ContextHandle {
+    fn read<T: Any>(&self) -> Option<Rc<T>> {
+        self.values.get(&TypeId::of::<T>()).and_then(|v| v.clone().downcast::<T>().ok())
+    }
+}
+
+impl ReadContext for BuildContext {
+    fn read<T: Any>(&self) -> Option<Rc<T>> {
+        BuildContext::read(self)
+    }
+}
+
+impl<S: State> ReadContext for StateContext<'_, S> {
+    fn read<T: Any>(&self) -> Option<Rc<T>> {
+        self.context.read::<T>()
     }
 }
 
@@ -423,6 +469,16 @@ impl BuildContext {
             .get(&TypeId::of::<T>())
             .and_then(|stack| stack.last())
             .and_then(|v| v.clone().downcast::<T>().ok())
+    }
+
+    /// A `'static` snapshot of the inherited values visible here, for use in callbacks.
+    pub fn handle(&self) -> ContextHandle {
+        let values = self
+            .inherited
+            .iter()
+            .filter_map(|(tid, stack)| stack.last().map(|v| (*tid, v.clone())))
+            .collect();
+        ContextHandle { values: Rc::new(values) }
     }
 
     /// Whether the current element holds keyboard focus.

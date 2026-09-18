@@ -384,6 +384,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 name = "crust"
 version = "0.1.0"
 dependencies = [
+ "crust_macros",
  "fontdue",
  "softbuffer",
  "tiny-skia",
@@ -398,6 +399,14 @@ dependencies = [
  "clap",
  "serde",
  "serde_yaml",
+]
+
+[[package]]
+name = "crust_macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
 ]
 
 [[package]]

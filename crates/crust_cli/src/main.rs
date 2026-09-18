@@ -26,6 +26,9 @@ enum Cmd {
         /// Project description written to pubspec.yaml.
         #[arg(long, default_value = "A new Crust project.")]
         description: String,
+        /// UI syntax for the starter code (all three can be mixed in one app).
+        #[arg(long, value_enum, default_value_t = Syntax::Flutter)]
+        syntax: Syntax,
     },
     /// Manage dependencies declared in pubspec.yaml.
     Pub {
@@ -83,6 +86,16 @@ enum PubCmd {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Syntax {
+    /// `flutter! { Scaffold(appBar: AppBar(...), body: ...) }`
+    Flutter,
+    /// `swift! { VStack { Text("Hi").font(.title) } }`
+    Swift,
+    /// Plain Rust builders: `Scaffold::new().app_bar(...)`
+    Rust,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Platform {
     Windows,
     Macos,
@@ -118,7 +131,7 @@ impl Platform {
 fn main() {
     let cli = Cli::parse();
     let result = match cli.command {
-        Cmd::Create { name, description } => create(&name, &description),
+        Cmd::Create { name, description, syntax } => create(&name, &description, syntax),
         Cmd::Pub { command } => match command {
             PubCmd::Get => project_root().and_then(|root| pub_get(&root, true)),
             PubCmd::Add { package, dev, path, git } => pub_add(&package, dev, path, git),
@@ -350,11 +363,13 @@ fn doctor() -> Result<()> {
 // ---------------------------------------------------------------------------
 
 const PUBSPEC_TEMPLATE: &str = include_str!("templates/pubspec.yaml.tmpl");
-const MAIN_TEMPLATE: &str = include_str!("templates/main.rs.tmpl");
+const MAIN_FLUTTER_TEMPLATE: &str = include_str!("templates/main_flutter.rs.tmpl");
+const MAIN_SWIFT_TEMPLATE: &str = include_str!("templates/main_swift.rs.tmpl");
+const MAIN_RUST_TEMPLATE: &str = include_str!("templates/main_rust.rs.tmpl");
 const GITIGNORE_TEMPLATE: &str = include_str!("templates/gitignore.tmpl");
 const README_TEMPLATE: &str = include_str!("templates/README.md.tmpl");
 
-fn create(name: &str, description: &str) -> Result<()> {
+fn create(name: &str, description: &str, syntax: Syntax) -> Result<()> {
     if !pubspec::is_valid_package_name(name) {
         bail!("'{name}' is not a valid project name: use lowercase_with_underscores, starting with a letter");
     }
@@ -366,7 +381,12 @@ fn create(name: &str, description: &str) -> Result<()> {
     std::fs::create_dir_all(root.join("lib"))?;
     std::fs::create_dir_all(root.join("assets"))?;
     std::fs::write(root.join("pubspec.yaml"), fill(PUBSPEC_TEMPLATE))?;
-    std::fs::write(root.join("lib").join("main.rs"), fill(MAIN_TEMPLATE))?;
+    let main_template = match syntax {
+        Syntax::Flutter => MAIN_FLUTTER_TEMPLATE,
+        Syntax::Swift => MAIN_SWIFT_TEMPLATE,
+        Syntax::Rust => MAIN_RUST_TEMPLATE,
+    };
+    std::fs::write(root.join("lib").join("main.rs"), fill(main_template))?;
     std::fs::write(root.join(".gitignore"), fill(GITIGNORE_TEMPLATE))?;
     std::fs::write(root.join("README.md"), fill(README_TEMPLATE))?;
     std::fs::write(root.join("assets").join(".gitkeep"), "")?;

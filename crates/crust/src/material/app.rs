@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::framework::{
-    mark_needs_build, BuildContext, IntoWidget, State, StateContext, StatefulWidget, StatelessWidget, Widget,
+    mark_needs_build, ReadContext, BuildContext, IntoWidget, State, StateContext, StatefulWidget, StatelessWidget, Widget,
     WidgetBuilder,
 };
 use crate::material::theme::{Theme, ThemeData};
@@ -60,6 +60,11 @@ impl MaterialApp {
 
     pub fn initial_route(mut self, name: impl Into<String>) -> Self {
         self.initial_route = Some(name.into());
+        self
+    }
+
+    /// Accepted for Flutter compatibility; Crust never shows a debug banner.
+    pub fn debug_show_checked_mode_banner(self, _show: bool) -> Self {
         self
     }
 }
@@ -134,13 +139,32 @@ impl Navigator {
     /// The nearest navigator — Flutter's `Navigator.of(context)`.
     ///
     /// Panics if there is no navigator above `context`.
-    pub fn of(context: &BuildContext) -> NavigatorState {
+    pub fn of(context: &impl ReadContext) -> NavigatorState {
         Self::maybe_of(context)
             .expect("Navigator::of() was called with a context that does not contain a Navigator")
     }
 
-    pub fn maybe_of(context: &BuildContext) -> Option<NavigatorState> {
+    pub fn maybe_of(context: &impl ReadContext) -> Option<NavigatorState> {
         context.read::<NavigatorState>().map(|n| (*n).clone())
+    }
+
+    /// `Navigator.push(context, route)`.
+    pub fn push(context: &impl ReadContext, route: MaterialPageRoute) {
+        Self::of(context).push(route)
+    }
+
+    /// `Navigator.pushNamed(context, name)`.
+    pub fn push_named(context: &impl ReadContext, name: &str) {
+        Self::of(context).push_named(name)
+    }
+
+    /// `Navigator.pop(context)`.
+    pub fn pop(context: &impl ReadContext) -> bool {
+        Self::of(context).pop()
+    }
+
+    pub fn can_pop(context: &impl ReadContext) -> bool {
+        Self::maybe_of(context).map(|n| n.can_pop()).unwrap_or(false)
     }
 }
 

@@ -1,0 +1,14 @@
+[package]
+name = "crust_macros"
+description = "Flutter-style (`flutter!`) and SwiftUI-style (`swift!`) syntax for Crust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+syn = { version = "2", default-features = false, features = ["parsing", "printing", "proc-macro"] }

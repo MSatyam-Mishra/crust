@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use crate::color::{Color, Colors};
-use crate::framework::{BuildContext, IntoWidget, RenderObjectWidget, Widget};
+use crate::framework::{BuildContext, ReadContext, IntoWidget, RenderObjectWidget, Widget};
 use crate::render::RenderObject;
 use crate::text::{FontWeight, TextStyle};
 
@@ -241,7 +241,7 @@ impl Theme {
         Theme { data: Rc::new(data), child: child.into_widget() }
     }
 
-    pub fn of(context: &BuildContext) -> Rc<ThemeData> {
+    pub fn of(context: &impl ReadContext) -> Rc<ThemeData> {
         context.read::<ThemeData>().unwrap_or_else(|| Rc::new(ThemeData::new()))
     }
 }

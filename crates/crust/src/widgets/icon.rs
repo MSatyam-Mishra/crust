@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use crate::canvas::{Canvas, Path};
 use crate::color::Color;
-use crate::framework::{BuildContext, IntoWidget, RenderObjectWidget, Widget};
+use crate::framework::{BuildContext, ReadContext, IntoWidget, RenderObjectWidget, Widget};
 use crate::geometry::{BoxConstraints, Offset, Rect, Size};
 use crate::render::{HitTestResult, RenderObject};
 
@@ -189,7 +189,7 @@ impl IconTheme {
         IconTheme { data, child: child.into_widget() }
     }
 
-    pub fn of(context: &BuildContext) -> IconThemeData {
+    pub fn of(context: &impl ReadContext) -> IconThemeData {
         context.read::<IconThemeData>().map(|d| *d).unwrap_or_default()
     }
 }

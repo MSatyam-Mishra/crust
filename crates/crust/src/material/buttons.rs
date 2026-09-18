@@ -297,11 +297,12 @@ macro_rules! button {
             child: Widget,
             on_pressed: Option<VoidCallback>,
             style: ButtonStyle,
+            tooltip: Option<String>,
         }
 
         impl $name {
             pub fn new<M>(child: impl IntoWidget<M>) -> Self {
-                $name { child: child.into_widget(), on_pressed: None, style: ButtonStyle::default() }
+                $name { child: child.into_widget(), on_pressed: None, style: ButtonStyle::default(), tooltip: None }
             }
 
             /// Called when the button is tapped. A button without `on_pressed` is disabled.
@@ -314,6 +315,12 @@ macro_rules! button {
                 self.style = style;
                 self
             }
+
+            /// Text shown while hovering the button.
+            pub fn tooltip(mut self, message: impl Into<String>) -> Self {
+                self.tooltip = Some(message.into());
+                self
+            }
         }
 
         impl StatelessWidget for $name {
@@ -321,7 +328,11 @@ macro_rules! button {
                 let $theme = Theme::of(context);
                 let $enabled = self.on_pressed.is_some();
                 let spec: ButtonSpec = $spec;
-                build_button(spec.apply(&self.style), self.on_pressed.clone(), self.child.clone())
+                let button = build_button(spec.apply(&self.style), self.on_pressed.clone(), self.child.clone());
+                match &self.tooltip {
+                    Some(message) => crate::material::Tooltip::new(message.clone(), button).into_widget(),
+                    None => button,
+                }
             }
         }
     };

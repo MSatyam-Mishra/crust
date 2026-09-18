@@ -10,7 +10,7 @@ mod layout;
 mod scroll;
 
 pub use self::basic::{
-    Align, BoxFit, Builder, Center, ClipRect, ColoredBox, ConstrainedBox, Container, CustomPaint, DecoratedBox,
+    Align, BoxFit, Builder, Center, ClipRRect, ClipRect, IgnorePointer, ColoredBox, ConstrainedBox, Container, CustomPaint, DecoratedBox,
     DecorationPosition, DefaultTextStyle, Image, Opacity, Padding, Provider, SizedBox, Text,
 };
 pub use self::editable_text::{EditableText, TextEditingController};
@@ -26,10 +26,12 @@ pub use crate::app::{run_app, run_app_with, WindowOptions};
 pub use crate::assets::RootBundle;
 pub use crate::canvas::{Canvas, ImageData, Path};
 pub use crate::children;
+pub use crust_macros::{flutter, swift};
 pub use crate::color::{Color, Colors};
+pub use crate::dsl::DartListExt;
 pub use crate::decoration::{Border, BorderSide, BoxDecoration, BoxShadow, BoxShape};
 pub use crate::framework::{
-    mark_needs_build, BuildContext, ElementId, IntoWidget, Key, MediaQuery, MediaQueryData, RenderObjectWidget, State,
+    mark_needs_build, BuildContext, ContextHandle, ElementId, ReadContext, IntoWidget, Key, MediaQuery, MediaQueryData, RenderObjectWidget, State,
     StateContext, StateHandle, StatefulWidget, StatelessWidget, ValueChanged, ValueKey, VoidCallback, Widget,
     WidgetBuilder,
 };

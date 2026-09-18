@@ -1,0 +1,44 @@
+// Hide the console window on Windows in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use crust::swiftui::*;
+
+fn main() {
+    run_app(WindowGroup::new(ContentView).title("{{name}}"));
+}
+
+struct ContentView;
+
+impl StatefulWidget for ContentView {
+    type State = ContentViewState;
+
+    fn create_state(&self) -> ContentViewState {
+        ContentViewState { count: 0 }
+    }
+}
+
+// Like SwiftUI's @State: fields here survive rebuilds.
+struct ContentViewState {
+    count: i32,
+}
+
+impl State for ContentViewState {
+    type Widget = ContentView;
+
+    fn build(&self, context: &mut StateContext<Self>) -> Widget {
+        swift! {
+            VStack(spacing: 16) {
+                Image(systemName: "star.fill")
+                    .font(.largeTitle)
+                    .foregroundColor(.yellow)
+                Text("You tapped {self.count} times")
+                    .font(.title2)
+                Button("Tap me") {
+                    self.count += 1
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding()
+        }
+    }
+}

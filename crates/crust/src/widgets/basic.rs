@@ -8,7 +8,7 @@ use crate::assets::RootBundle;
 use crate::canvas::{Canvas, ImageData};
 use crate::color::Color;
 use crate::decoration::BoxDecoration;
-use crate::framework::{BuildContext, IntoWidget, RenderObjectWidget, StatelessWidget, Widget};
+use crate::framework::{BuildContext, ReadContext, IntoWidget, RenderObjectWidget, StatelessWidget, Widget};
 use crate::geometry::{Alignment, BoxConstraints, EdgeInsets, Offset, Rect, Size};
 use crate::render::{hit_test_child, HitTestResult, RenderObject};
 use crate::text::{TextAlign, TextLayout, TextStyle};
@@ -124,7 +124,7 @@ impl DefaultTextStyle {
         DefaultTextStyle { style, child: child.into_widget() }
     }
 
-    pub fn of(context: &BuildContext) -> TextStyle {
+    pub fn of(context: &impl ReadContext) -> TextStyle {
         context.read::<DefaultTextStyleData>().map(|d| d.0).unwrap_or_else(TextStyle::fallback)
     }
 }
@@ -156,7 +156,7 @@ impl<T: 'static> Provider<T> {
         Provider { value, child: child.into_widget() }
     }
 
-    pub fn of(context: &BuildContext) -> Option<Rc<T>> {
+    pub fn of(context: &impl ReadContext) -> Option<Rc<T>> {
         context.read::<T>()
     }
 }
@@ -708,9 +708,62 @@ impl RenderObjectWidget for ClipRect {
     }
 }
 
+/// Clips its child to a rounded rectangle.
+pub struct ClipRRect {
+    radius: f32,
+    child: Widget,
+}
+
+impl ClipRRect {
+    pub fn new<M>(child: impl IntoWidget<M>) -> Self {
+        ClipRRect { radius: 0.0, child: child.into_widget() }
+    }
+
+    pub fn border_radius(mut self, radius: crate::geometry::BorderRadius) -> Self {
+        self.radius = radius.radius;
+        self
+    }
+}
+
+impl RenderObjectWidget for ClipRRect {
+    fn create_render_object(&self, cx: &mut BuildContext) -> Box<dyn RenderObject> {
+        Box::new(RenderEffect { effect: Effect::ClipRRect(self.radius), child: cx.build_child(0, &self.child) })
+    }
+}
+
+/// Makes its subtree invisible to pointer events while `ignoring` is true.
+pub struct IgnorePointer {
+    ignoring: bool,
+    child: Widget,
+}
+
+impl IgnorePointer {
+    pub fn new<M>(child: impl IntoWidget<M>) -> Self {
+        IgnorePointer { ignoring: true, child: child.into_widget() }
+    }
+
+    pub fn ignoring(mut self, ignoring: bool) -> Self {
+        self.ignoring = ignoring;
+        self
+    }
+}
+
+impl RenderObjectWidget for IgnorePointer {
+    fn create_render_object(&self, cx: &mut BuildContext) -> Box<dyn RenderObject> {
+        let child = cx.build_child(0, &self.child);
+        if self.ignoring {
+            Box::new(RenderEffect { effect: Effect::IgnorePointer, child })
+        } else {
+            child
+        }
+    }
+}
+
 enum Effect {
     Opacity(f32),
     Clip,
+    ClipRRect(f32),
+    IgnorePointer,
 }
 
 struct RenderEffect {
@@ -740,11 +793,19 @@ impl RenderObject for RenderEffect {
                 self.child.paint(canvas, offset);
                 canvas.pop_clip();
             }
+            Effect::ClipRRect(radius) => {
+                canvas.push_clip_rrect(Rect::from_offset_size(offset, self.child.size()), radius);
+                self.child.paint(canvas, offset);
+                canvas.pop_clip();
+            }
+            Effect::IgnorePointer => self.child.paint(canvas, offset),
         }
     }
     fn hit_test(&self, position: Offset, result: &mut HitTestResult) -> bool {
-        if matches!(self.effect, Effect::Clip) && !self.child.size().contains(position) {
-            return false;
+        match self.effect {
+            Effect::IgnorePointer => return false,
+            Effect::Clip | Effect::ClipRRect(_) if !self.child.size().contains(position) => return false,
+            _ => {}
         }
         self.child.hit_test(position, result)
     }
