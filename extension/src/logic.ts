@@ -99,6 +99,35 @@ export function pickDefaultDevice(devices: Device[], previous?: string): Device 
   return devices.find((d) => d.id === previous) ?? devices.find((d) => d.category === 'desktop') ?? devices[0];
 }
 
+const DESKTOP_DEVICES = ['desktop', 'windows', 'macos', 'linux'];
+
+/** Whether a device id means "run on this computer". */
+export function isDesktopDevice(id: string | undefined): boolean {
+  return id === undefined || DESKTOP_DEVICES.includes(id);
+}
+
+export interface LaunchOptions {
+  deviceId?: string;
+  release?: boolean;
+  split?: boolean;
+  args?: string[];
+}
+
+/** Arguments for `crust run` from a launch configuration. */
+export function launchArgs(o: LaunchOptions): string[] {
+  const args = ['run', '-d', o.deviceId ?? 'desktop'];
+  if (o.release) {
+    args.push('--release');
+  }
+  if (o.split && !isDesktopDevice(o.deviceId)) {
+    args.push('--split');
+  }
+  if (o.args && o.args.length > 0) {
+    args.push('--', ...o.args);
+  }
+  return args;
+}
+
 export interface AnalyzerDiagnostic {
   severity: string;
   message: string;

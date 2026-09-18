@@ -58,6 +58,7 @@ function makeVscode(options) {
       onDidChangeWorkspaceFolders: event,
       onDidChangeConfiguration: event,
       saveAll: async () => true,
+      getWorkspaceFolder: () => undefined,
     },
     window: {
       activeTextEditor: undefined,
@@ -124,6 +125,28 @@ function makeVscode(options) {
       registerCodeLensProvider: () => disposable,
     },
     extensions: { getExtension: () => undefined },
+    DebugAdapterInlineImplementation: class {
+      constructor(adapter) {
+        this.adapter = adapter;
+      }
+    },
+    DebugConfigurationProviderTriggerKind: { Initial: 1, Dynamic: 2 },
+    debug: {
+      activeDebugSession: undefined,
+      providers: [],
+      registerDebugConfigurationProvider(type, provider, trigger) {
+        this.providers.push({ type, provider, trigger });
+        return disposable;
+      },
+      registerDebugAdapterDescriptorFactory: (type, factory) => {
+        vscode.debug.factory = { type, factory };
+        return disposable;
+      },
+      startDebugging: async (folder, config, opts) => {
+        executed.push(['startDebugging', config, opts]);
+        return true;
+      },
+    },
   };
   return { vscode, registered, executed, context, shown };
 }
@@ -177,8 +200,35 @@ test('activation registers every contributed command', async () => {
     assert.ok(contributed.includes(id), `${id} is registered but not in package.json`);
   }
   assert.equal(mock.context.get('crust:projectLoaded'), true);
+  // The crust debug type is registered, so F5 on a .rs file runs the app.
+  assert.equal(mock.vscode.debug.factory.type, 'crust');
+  const resolver = mock.vscode.debug.providers.find((p) => p.trigger === undefined).provider;
+  const resolved = await resolver.resolveDebugConfiguration(undefined, {});
+  assert.equal(resolved.type, 'crust');
+  assert.equal(resolved.request, 'launch');
+  assert.equal(resolved.cwd, project);
+  assert.equal(resolved.deviceId, 'desktop');
   // The CLI path doesn't exist, so the user is told how to install it.
   assert.ok(mock.shown.errors.some((e) => /crust CLI was not found/.test(e)));
+  ext.deactivate();
+  fs.rmSync(project, { recursive: true, force: true });
+});
+
+test('Run starts a crust debug session on the selected device', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'crust-ext-'));
+  fs.writeFileSync(path.join(project, 'pubspec.yaml'), 'name: demo\ndependencies:\n  crust:\n    sdk: crust\n');
+  fs.writeFileSync(path.join(project, 'Cargo.toml'), '');
+  // Any existing executable stands in for the CLI (its output is ignored here).
+  const mock = makeVscode({ cliPath: process.execPath, pubspecs: [path.join(project, 'pubspec.yaml')], answers: {} });
+  const ext = loadExtension(mock);
+  await ext.activate(fakeContext());
+  await mock.registered.get('crust.run')();
+  const started = mock.executed.find(([id]) => id === 'startDebugging');
+  assert.ok(started, 'no debug session started');
+  assert.equal(started[1].type, 'crust');
+  assert.equal(started[1].cwd, project);
+  assert.equal(started[1].release, false);
+  assert.deepEqual(started[2], { noDebug: true });
   ext.deactivate();
   fs.rmSync(project, { recursive: true, force: true });
 });

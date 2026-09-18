@@ -274,6 +274,86 @@ impl<T> Future for Receiver<T> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Progress channel: many progress events, then one result
+// ---------------------------------------------------------------------------
+
+struct ChannelState<P, T> {
+    events: Vec<P>,
+    result: Option<T>,
+    closed: bool,
+    waker: Option<Waker>,
+}
+
+/// Receives progress events and a final result from a background thread.
+pub(crate) struct ProgressReceiver<P, T> {
+    shared: Arc<Mutex<ChannelState<P, T>>>,
+}
+
+/// Sends progress events and then the result, from any thread.
+pub(crate) struct ProgressSender<P, T> {
+    shared: Arc<Mutex<ChannelState<P, T>>>,
+}
+
+pub(crate) fn progress_channel<P, T>() -> (ProgressSender<P, T>, ProgressReceiver<P, T>) {
+    let shared = Arc::new(Mutex::new(ChannelState { events: Vec::new(), result: None, closed: false, waker: None }));
+    (ProgressSender { shared: shared.clone() }, ProgressReceiver { shared })
+}
+
+impl<P, T> ProgressSender<P, T> {
+    fn wake(&self, f: impl FnOnce(&mut ChannelState<P, T>)) {
+        let waker = {
+            let mut s = self.shared.lock().unwrap();
+            f(&mut s);
+            s.waker.take()
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
+    }
+
+    pub fn progress(&self, event: P) {
+        self.wake(|s| s.events.push(event));
+    }
+
+    pub fn finish(self, result: T) {
+        self.wake(|s| {
+            s.result = Some(result);
+            s.closed = true;
+        });
+    }
+}
+
+impl<P, T> Drop for ProgressSender<P, T> {
+    fn drop(&mut self) {
+        self.wake(|s| s.closed = true);
+    }
+}
+
+/// What a [`ProgressReceiver`] produced.
+pub(crate) enum ProgressEvent<P, T> {
+    Progress(Vec<P>),
+    /// The result (`None` if the worker stopped without one).
+    Done(Option<T>),
+}
+
+impl<P, T> ProgressReceiver<P, T> {
+    /// Waits for the next batch of progress events or the result.
+    pub fn next(&mut self) -> impl Future<Output = ProgressEvent<P, T>> + '_ {
+        std::future::poll_fn(move |cx| {
+            let mut s = self.shared.lock().unwrap();
+            if !s.events.is_empty() {
+                return Poll::Ready(ProgressEvent::Progress(std::mem::take(&mut s.events)));
+            }
+            if s.closed {
+                return Poll::Ready(ProgressEvent::Done(s.result.take()));
+            }
+            s.waker = Some(cx.waker().clone());
+            Poll::Pending
+        })
+    }
+}
+
 /// Runs `work` on a background thread and completes with its result, like
 /// Flutter's `compute`. Use it for anything that would block the UI.
 pub fn compute<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> impl Future<Output = T> {

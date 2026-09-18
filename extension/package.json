@@ -15,6 +15,7 @@
   },
   "categories": [
     "Programming Languages",
+    "Debuggers",
     "Linters",
     "Snippets",
     "Other"
@@ -29,59 +30,245 @@
   ],
   "activationEvents": [
     "workspaceContains:pubspec.yaml",
-    "onLanguage:rust"
+    "onLanguage:rust",
+    "onDebugResolve:crust",
+    "onDebugDynamicConfigurations:crust",
+    "onDebugInitialConfigurations"
   ],
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
-      { "command": "crust.newProject", "title": "New Project", "category": "Crust" },
-      { "command": "crust.addPlatforms", "title": "Add Platforms to Project", "category": "Crust" },
-      { "command": "crust.run", "title": "Run App", "category": "Crust", "icon": "$(play)" },
-      { "command": "crust.runRelease", "title": "Run App (Release)", "category": "Crust" },
-      { "command": "crust.selectDevice", "title": "Select Device", "category": "Crust" },
-      { "command": "crust.launchEmulator", "title": "Launch Emulator", "category": "Crust" },
-      { "command": "crust.build", "title": "Build...", "category": "Crust" },
-      { "command": "crust.test", "title": "Run Tests", "category": "Crust" },
-      { "command": "crust.analyze", "title": "Analyze Project", "category": "Crust" },
-      { "command": "crust.format", "title": "Format Project", "category": "Crust" },
-      { "command": "crust.getPackages", "title": "Get Packages", "category": "Crust", "icon": "$(cloud-download)" },
-      { "command": "crust.upgradePackages", "title": "Upgrade Packages", "category": "Crust" },
-      { "command": "crust.upgradePackagesMajor", "title": "Upgrade Packages (Major Versions)", "category": "Crust" },
-      { "command": "crust.outdatedPackages", "title": "List Outdated Packages", "category": "Crust" },
-      { "command": "crust.addDependency", "title": "Add Dependency", "category": "Crust" },
-      { "command": "crust.addDevDependency", "title": "Add Dev Dependency", "category": "Crust" },
-      { "command": "crust.removeDependency", "title": "Remove Dependency", "category": "Crust" },
-      { "command": "crust.icons", "title": "Generate App Icons from Image...", "category": "Crust" },
-      { "command": "crust.clean", "title": "Clean Project", "category": "Crust" },
-      { "command": "crust.doctor", "title": "Run Crust Doctor", "category": "Crust" },
-      { "command": "crust.upgradeSdk", "title": "Upgrade Crust SDK", "category": "Crust" }
+      {
+        "command": "crust.newProject",
+        "title": "New Project",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.addPlatforms",
+        "title": "Add Platforms to Project",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.run",
+        "title": "Run App",
+        "category": "Crust",
+        "icon": "$(play)"
+      },
+      {
+        "command": "crust.runRelease",
+        "title": "Run App (Release)",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.runInTerminal",
+        "title": "Run App in Terminal",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.hotRestart",
+        "title": "Hot Restart",
+        "category": "Crust",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "crust.selectDevice",
+        "title": "Select Device",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.launchEmulator",
+        "title": "Launch Emulator",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.build",
+        "title": "Build...",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.test",
+        "title": "Run Tests",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.analyze",
+        "title": "Analyze Project",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.format",
+        "title": "Format Project",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.getPackages",
+        "title": "Get Packages",
+        "category": "Crust",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "crust.upgradePackages",
+        "title": "Upgrade Packages",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.upgradePackagesMajor",
+        "title": "Upgrade Packages (Major Versions)",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.outdatedPackages",
+        "title": "List Outdated Packages",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.addDependency",
+        "title": "Add Dependency",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.addDevDependency",
+        "title": "Add Dev Dependency",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.removeDependency",
+        "title": "Remove Dependency",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.icons",
+        "title": "Generate App Icons from Image...",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.clean",
+        "title": "Clean Project",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.doctor",
+        "title": "Run Crust Doctor",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.upgradeSdk",
+        "title": "Upgrade Crust SDK",
+        "category": "Crust"
+      }
     ],
     "menus": {
       "commandPalette": [
-        { "command": "crust.run", "when": "crust:projectLoaded" },
-        { "command": "crust.runRelease", "when": "crust:projectLoaded" },
-        { "command": "crust.build", "when": "crust:projectLoaded" },
-        { "command": "crust.test", "when": "crust:projectLoaded" },
-        { "command": "crust.analyze", "when": "crust:projectLoaded" },
-        { "command": "crust.format", "when": "crust:projectLoaded" },
-        { "command": "crust.getPackages", "when": "crust:projectLoaded" },
-        { "command": "crust.upgradePackages", "when": "crust:projectLoaded" },
-        { "command": "crust.upgradePackagesMajor", "when": "crust:projectLoaded" },
-        { "command": "crust.outdatedPackages", "when": "crust:projectLoaded" },
-        { "command": "crust.addDependency", "when": "crust:projectLoaded" },
-        { "command": "crust.addDevDependency", "when": "crust:projectLoaded" },
-        { "command": "crust.removeDependency", "when": "crust:projectLoaded" },
-        { "command": "crust.icons", "when": "crust:projectLoaded" },
-        { "command": "crust.clean", "when": "crust:projectLoaded" },
-        { "command": "crust.addPlatforms", "when": "crust:projectLoaded" }
+        {
+          "command": "crust.run",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.runRelease",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.build",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.test",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.analyze",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.format",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.getPackages",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.upgradePackages",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.upgradePackagesMajor",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.outdatedPackages",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.addDependency",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.addDevDependency",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.removeDependency",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.icons",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.clean",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.addPlatforms",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.hotRestart",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.runInTerminal",
+          "when": "crust:projectLoaded"
+        }
       ],
       "editor/title": [
-        { "command": "crust.run", "when": "crust:projectLoaded && resourceLangId == rust", "group": "navigation" },
-        { "command": "crust.getPackages", "when": "resourceFilename == pubspec.yaml && crust:projectLoaded", "group": "navigation" }
+        {
+          "command": "crust.getPackages",
+          "when": "resourceFilename == pubspec.yaml && crust:projectLoaded",
+          "group": "navigation"
+        }
       ],
       "explorer/context": [
-        { "command": "crust.getPackages", "when": "resourceFilename == pubspec.yaml && crust:projectLoaded", "group": "crust" },
-        { "command": "crust.upgradePackages", "when": "resourceFilename == pubspec.yaml && crust:projectLoaded", "group": "crust" }
+        {
+          "command": "crust.getPackages",
+          "when": "resourceFilename == pubspec.yaml && crust:projectLoaded",
+          "group": "crust"
+        },
+        {
+          "command": "crust.upgradePackages",
+          "when": "resourceFilename == pubspec.yaml && crust:projectLoaded",
+          "group": "crust"
+        }
+      ],
+      "debug/toolBar": [
+        {
+          "command": "crust.hotRestart",
+          "when": "debugType == crust",
+          "group": "navigation@1"
+        }
+      ],
+      "editor/title/run": [
+        {
+          "command": "crust.run",
+          "when": "crust:projectLoaded && resourceLangId == rust",
+          "group": "navigation@0"
+        },
+        {
+          "command": "crust.runRelease",
+          "when": "crust:projectLoaded && resourceLangId == rust",
+          "group": "navigation@1"
+        }
       ]
     },
     "configuration": {
@@ -99,7 +286,11 @@
         },
         "crust.analyzer.rustDiagnostics": {
           "type": "string",
-          "enum": ["auto", "always", "never"],
+          "enum": [
+            "auto",
+            "always",
+            "never"
+          ],
           "default": "auto",
           "markdownEnumDescriptions": [
             "Show rustc/clippy problems unless rust-analyzer is installed (it reports them already).",
@@ -127,6 +318,11 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Show Run / Run (release) above `#[crust::main]`."
+        },
+        "crust.hotRestartOnSave": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Restart the running app when a Rust file is saved. Crust apps are compiled, so this rebuilds and relaunches the app (state is not kept, unlike Flutter's hot reload)."
         }
       }
     },
@@ -134,19 +330,115 @@
       {
         "scopeName": "source.rust.crust-flutter",
         "path": "./syntaxes/crust-flutter.injection.tmLanguage.json",
-        "injectTo": ["source.rust"]
+        "injectTo": [
+          "source.rust"
+        ]
       },
       {
         "scopeName": "source.rust.crust-swift",
         "path": "./syntaxes/crust-swift.injection.tmLanguage.json",
-        "injectTo": ["source.rust"]
+        "injectTo": [
+          "source.rust"
+        ]
       }
     ],
     "snippets": [
-      { "language": "rust", "path": "./snippets/crust.code-snippets" }
+      {
+        "language": "rust",
+        "path": "./snippets/crust.code-snippets"
+      }
     ],
     "yamlValidation": [
-      { "fileMatch": "pubspec.yaml", "url": "./schemas/pubspec.schema.json" }
+      {
+        "fileMatch": "pubspec.yaml",
+        "url": "./schemas/pubspec.schema.json"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "crust",
+        "label": "Crust",
+        "languages": [
+          "rust"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "cwd": {
+                "type": "string",
+                "description": "The project folder (containing pubspec.yaml). Defaults to the project of the active file.",
+                "default": "${workspaceFolder}"
+              },
+              "deviceId": {
+                "type": "string",
+                "description": "Device id from `crust devices` (windows, macos, linux, android, or an Android serial). Defaults to the device selected in the status bar."
+              },
+              "release": {
+                "type": "boolean",
+                "description": "Build in release mode.",
+                "default": false
+              },
+              "split": {
+                "type": "boolean",
+                "description": "Android: install split APKs generated from an App Bundle.",
+                "default": false
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Extra arguments passed to the app.",
+                "default": []
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "name": "Crust",
+            "type": "crust",
+            "request": "launch"
+          },
+          {
+            "name": "Crust (release mode)",
+            "type": "crust",
+            "request": "launch",
+            "release": true
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Crust: Launch",
+            "description": "Run a Crust app on the selected device",
+            "body": {
+              "name": "Crust",
+              "type": "crust",
+              "request": "launch"
+            }
+          },
+          {
+            "label": "Crust: Launch on Android",
+            "description": "Run on the first connected Android device",
+            "body": {
+              "name": "Crust (Android)",
+              "type": "crust",
+              "request": "launch",
+              "deviceId": "android"
+            }
+          },
+          {
+            "label": "Crust: Launch (release mode)",
+            "description": "Run a release build",
+            "body": {
+              "name": "Crust (release mode)",
+              "type": "crust",
+              "request": "launch",
+              "release": true
+            }
+          }
+        ]
+      }
     ]
   },
   "scripts": {
@@ -162,5 +454,8 @@
     "typescript": "^5.5.0",
     "vscode-oniguruma": "^2.0.1",
     "vscode-textmate": "^9.0.0"
-  }
+  },
+  "extensionDependencies": [
+    "rust-lang.rust-analyzer"
+  ]
 }

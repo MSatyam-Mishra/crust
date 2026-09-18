@@ -96,6 +96,18 @@ test('findMainAttribute', () => {
   assert.equal(logic.findMainAttribute('fn main() {}'), undefined);
 });
 
+test('launchArgs builds crust run arguments', () => {
+  assert.deepEqual(logic.launchArgs({}), ['run', '-d', 'desktop']);
+  assert.deepEqual(logic.launchArgs({ deviceId: 'android', release: true, split: true }), [
+    'run', '-d', 'android', '--release', '--split',
+  ]);
+  // --split only applies to Android.
+  assert.deepEqual(logic.launchArgs({ deviceId: 'windows', split: true, args: ['a b'] }), ['run', '-d', 'windows', '--', 'a b']);
+  assert.ok(logic.isDesktopDevice(undefined));
+  assert.ok(logic.isDesktopDevice('linux'));
+  assert.ok(!logic.isDesktopDevice('emulator-5554'));
+});
+
 test('buildTargets offers the host desktop plus Android', () => {
   const labels = (p) => logic.buildTargets(p).map((t) => t.args.join(' '));
   assert.deepEqual(labels('win32').slice(0, 2), ['build windows', 'build apk']);

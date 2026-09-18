@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { crustExecutable, crustInstalled, disposeTerminals, runCli, runInTerminal } from './cli';
+import { CrustDebugAdapterFactory, CrustDebugConfigurationProvider, CrustLaunchConfig, DEBUG_TYPE } from './debug';
 import {
   AnalyzerDiagnostic,
   buildTargets,
@@ -375,6 +376,7 @@ async function selectDevice(): Promise<void> {
   }
 }
 
+/** Starts the app in a Crust debug session (Debug Console output, toolbar with Restart / Stop). */
 async function runApp(release: boolean): Promise<void> {
   const project = await currentProject();
   if (!project || !ensureCli()) {
@@ -383,12 +385,51 @@ async function runApp(release: boolean): Promise<void> {
   if (!selectedDevice) {
     await refreshDevices();
   }
-  const args = ['run', '-d', selectedDevice?.id ?? 'desktop'];
-  if (release) {
-    args.push('--release');
-  }
   await vscode.workspace.saveAll(false);
-  runInTerminal(args, project);
+  const config: CrustLaunchConfig = {
+    name: release ? 'Crust (release mode)' : 'Crust',
+    type: DEBUG_TYPE,
+    request: 'launch',
+    cwd: project,
+    deviceId: selectedDevice?.id ?? 'desktop',
+    release,
+  };
+  await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(vscode.Uri.file(project)), config, { noDebug: true });
+}
+
+let restarting = false;
+
+/** Saves everything and relaunches the running app (or starts it). */
+async function hotRestart(): Promise<void> {
+  const session = vscode.debug.activeDebugSession;
+  if (session?.type !== DEBUG_TYPE) {
+    return runApp(false);
+  }
+  restarting = true;
+  try {
+    await vscode.workspace.saveAll(false);
+  } finally {
+    restarting = false;
+  }
+  await vscode.commands.executeCommand('workbench.action.debug.restart');
+}
+
+/** rust-analyzer needs the Cargo.toml that `crust pub get` generates from pubspec.yaml. */
+async function prepareRustProjects(): Promise<void> {
+  if (!crustInstalled()) {
+    return;
+  }
+  for (const project of await findProjects()) {
+    const cargo = path.join(project, 'Cargo.toml');
+    const pubspec = path.join(project, 'pubspec.yaml');
+    const stale = !fs.existsSync(cargo) || fs.statSync(pubspec).mtimeMs > fs.statSync(cargo).mtimeMs;
+    if (stale) {
+      await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Window, title: '$(sync~spin) crust pub get' },
+        () => runCli(['pub', 'get'], project),
+      );
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -539,6 +580,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     codeLens.refresh();
   });
   register('crust.launchEmulator', () => launchEmulator());
+  register('crust.hotRestart', hotRestart);
+  register('crust.runInTerminal', projectCommand((project) => runInTerminal(['run', '-d', selectedDevice?.id ?? 'desktop'], project)));
   register(
     'crust.build',
     projectCommand(async (project) => {
@@ -611,6 +654,20 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   register('crust.upgradeSdk', () => runInTerminal(['upgrade'], process.cwd()));
 
   ctx.subscriptions.push(
+    vscode.debug.registerDebugConfigurationProvider(
+      DEBUG_TYPE,
+      new CrustDebugConfigurationProvider(currentProject, () => selectedDevice?.id),
+    ),
+    // "Run and Debug" dropdown entries for every connected device, without a launch.json.
+    vscode.debug.registerDebugConfigurationProvider(
+      DEBUG_TYPE,
+      {
+        provideDebugConfigurations: () =>
+          devices.map((d) => ({ name: `Crust: ${d.name}`, type: DEBUG_TYPE, request: 'launch', deviceId: d.id })),
+      },
+      vscode.DebugConfigurationProviderTriggerKind.Dynamic,
+    ),
+    vscode.debug.registerDebugAdapterDescriptorFactory(DEBUG_TYPE, new CrustDebugAdapterFactory(crustExecutable)),
     output,
     diagnostics,
     deviceStatus,
@@ -637,6 +694,14 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       if (config.get<boolean>('analyzeOnSave', true) && (doc.languageId === 'rust' || path.basename(doc.uri.fsPath) === 'pubspec.yaml' || doc.uri.fsPath.endsWith('AndroidManifest.xml'))) {
         void analyze(project, false);
       }
+      if (
+        !restarting &&
+        doc.languageId === 'rust' &&
+        config.get<boolean>('hotRestartOnSave', false) &&
+        vscode.debug.activeDebugSession?.type === DEBUG_TYPE
+      ) {
+        void vscode.commands.executeCommand('workbench.action.debug.restart');
+      }
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => refreshProjectContext()),
     vscode.workspace.onDidChangeConfiguration((e) => {
@@ -649,6 +714,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
 
   await refreshProjectContext();
   void refreshDevices().then(() => codeLens.refresh());
+  void prepareRustProjects();
 
   // Open lib/main.rs of a project we just created (the window reloaded).
   const justCreated = ctx.globalState.get<string>(OPEN_MAIN_KEY);
