@@ -1,0 +1,129 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Crust pubspec.yaml",
+  "type": "object",
+  "required": ["name"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "The package name: lowercase letters, digits and underscores."
+    },
+    "description": { "type": "string", "description": "A short description of the app." },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+([-+][0-9A-Za-z.+-]*)?$",
+      "description": "Semver version; the part after `+` is the build number (Android versionCode, Windows file version)."
+    },
+    "publish_to": { "type": "string", "description": "Use 'none' to prevent accidental publishing to crates.io." },
+    "environment": {
+      "type": "object",
+      "properties": {
+        "rust": { "type": "string", "description": "Minimum Rust version, e.g. '>=1.80'." }
+      },
+      "additionalProperties": { "type": "string" }
+    },
+    "dependencies": { "$ref": "#/definitions/dependencies" },
+    "dev_dependencies": { "$ref": "#/definitions/dependencies" },
+    "crust": {
+      "type": "object",
+      "description": "Crust-specific configuration.",
+      "additionalProperties": false,
+      "properties": {
+        "assets": {
+          "type": "array",
+          "description": "Files or folders (ending in /) bundled with the app. Load them with RootBundle::load_string(...) or Image::asset(...).",
+          "items": { "type": "string" }
+        },
+        "fonts": {
+          "type": "array",
+          "description": "Custom font families, used with TextStyle(fontFamily: \"MyFont\").",
+          "items": {
+            "type": "object",
+            "required": ["family", "fonts"],
+            "additionalProperties": false,
+            "properties": {
+              "family": { "type": "string" },
+              "fonts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["asset"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "asset": { "type": "string", "description": "Path to a .ttf/.otf file, relative to the project." },
+                    "weight": { "type": "integer", "enum": [100, 200, 300, 400, 500, 600, 700, 800, 900] },
+                    "style": { "type": "string", "enum": ["normal", "italic"] }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "android": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Android settings. Most configuration lives in android/app/src/main/AndroidManifest.xml.",
+          "properties": {
+            "package": { "type": "string", "pattern": "^[a-zA-Z][\\w]*(\\.[a-zA-Z][\\w]*)+$", "description": "Application id, e.g. com.example.my_app." },
+            "label": { "type": "string", "description": "Name shown under the launcher icon." },
+            "system_bar_icons": {
+              "type": "string",
+              "enum": ["dark", "light"],
+              "description": "Status/navigation bar icon color: dark (for light backgrounds) or light (for dark backgrounds)."
+            },
+            "signing": {
+              "type": "object",
+              "required": ["keystore", "alias"],
+              "additionalProperties": false,
+              "description": "Release signing key. Passwords come from CRUST_KEYSTORE_PASSWORD / CRUST_KEY_PASSWORD, never from this file.",
+              "properties": {
+                "keystore": { "type": "string", "description": "Path to the keystore, relative to the project." },
+                "alias": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "dependencies": {
+      "type": ["object", "null"],
+      "description": "Rust crates. Use Dart-style constraints (^1.2.3, any, '>=1.0.0 <2.0.0') or path:/git: entries.",
+      "additionalProperties": {
+        "anyOf": [
+          { "type": "string" },
+          { "type": "null" },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sdk": { "type": "string", "enum": ["crust"] },
+              "version": { "type": "string" },
+              "path": { "type": "string" },
+              "git": {
+                "anyOf": [
+                  { "type": "string" },
+                  {
+                    "type": "object",
+                    "properties": { "url": { "type": "string" }, "ref": { "type": "string" } },
+                    "required": ["url"]
+                  }
+                ]
+              },
+              "branch": { "type": "string" },
+              "tag": { "type": "string" },
+              "rev": { "type": "string" },
+              "package": { "type": "string", "description": "The crate's real name, when renaming it." },
+              "features": { "type": "array", "items": { "type": "string" } },
+              "default_features": { "type": "boolean" },
+              "default-features": { "type": "boolean" },
+              "optional": { "type": "boolean" }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -25,3 +25,9 @@ crust:
   # or Image::asset(...).
   assets:
     - assets/
+
+  # Custom fonts, used with TextStyle(fontFamily: "Pacifico").
+  fonts:
+    - family: Pacifico
+      fonts:
+        - asset: assets/fonts/Pacifico-Regular.ttf

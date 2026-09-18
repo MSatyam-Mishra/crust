@@ -1,0 +1,33 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="{{org}}.{{name}}">
+    <!-- versionCode and versionName come from `version:` in pubspec.yaml. -->
+
+    <!-- Add permissions your app needs here, for example:
+    <uses-permission android:name="android.permission.INTERNET" />
+    -->
+
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+
+    <application
+        android:label="{{name}}"
+        android:icon="@mipmap/ic_launcher"
+        android:hasCode="false"
+        android:extractNativeLibs="true">
+        <!-- Crust apps run in a NativeActivity: the UI is drawn by Crust's engine. -->
+        <activity
+            android:name="android.app.NativeActivity"
+            android:exported="true"
+            android:theme="@style/LaunchTheme"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density">
+            <!-- To lock orientation, add e.g. android:screenOrientation="portrait" above. -->
+
+            <!-- The native library to load: must match `name` in pubspec.yaml. -->
+            <meta-data android:name="android.app.lib_name" android:value="{{name}}" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

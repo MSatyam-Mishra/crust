@@ -1,0 +1,439 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "scopeName": "source.rust.crust-swift",
+  "comment": "Highlights the swift! { ... } widget DSL of the Crust UI framework inside Rust files.",
+  "injectionSelector": "L:source.rust -comment -string",
+  "patterns": [
+    {
+      "begin": "\\b(swift)(!)\\s*(\\{)",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.function.macro.crust"
+        },
+        "2": {
+          "name": "entity.name.function.macro.crust"
+        },
+        "3": {
+          "name": "punctuation.brackets.crust"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.brackets.crust"
+        }
+      },
+      "contentName": "meta.embedded.block.crust-swift",
+      "patterns": [
+        {
+          "include": "#body"
+        }
+      ]
+    },
+    {
+      "begin": "\\b(swift)(!)\\s*(\\()",
+      "end": "\\)",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.function.macro.crust"
+        },
+        "2": {
+          "name": "entity.name.function.macro.crust"
+        },
+        "3": {
+          "name": "punctuation.brackets.crust"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.brackets.crust"
+        }
+      },
+      "contentName": "meta.embedded.block.crust-swift",
+      "patterns": [
+        {
+          "include": "#body"
+        }
+      ]
+    },
+    {
+      "begin": "\\b(swift)(!)\\s*(\\[)",
+      "end": "\\]",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.function.macro.crust"
+        },
+        "2": {
+          "name": "entity.name.function.macro.crust"
+        },
+        "3": {
+          "name": "punctuation.brackets.crust"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.brackets.crust"
+        }
+      },
+      "contentName": "meta.embedded.block.crust-swift",
+      "patterns": [
+        {
+          "include": "#body"
+        }
+      ]
+    }
+  ],
+  "repository": {
+    "line-comment": {
+      "name": "comment.line.double-slash.rust",
+      "match": "//.*$"
+    },
+    "block-comment": {
+      "name": "comment.block.rust",
+      "begin": "/\\*",
+      "end": "\\*/"
+    },
+    "string": {
+      "name": "string.quoted.double.rust",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.rust",
+          "match": "\\\\(x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f]{1,6}\\}|.)"
+        },
+        {
+          "include": "#interpolation"
+        }
+      ]
+    },
+    "raw-string": {
+      "name": "string.quoted.double.raw.rust",
+      "begin": "r(#*)\"",
+      "end": "\"\\1"
+    },
+    "char": {
+      "name": "string.quoted.single.char.rust",
+      "match": "'(\\\\.|[^'\\\\])'"
+    },
+    "interpolation": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.rust",
+          "match": "\\{\\{|\\}\\}"
+        },
+        {
+          "name": "meta.interpolation.crust",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.template-expression.begin.crust"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.template-expression.end.crust"
+            }
+          },
+          "contentName": "meta.embedded.line.crust",
+          "patterns": [
+            {
+              "include": "#body"
+            }
+          ]
+        }
+      ]
+    },
+    "number": {
+      "name": "constant.numeric.decimal.rust",
+      "match": "\\b(0x[0-9A-Fa-f_]+|[0-9][0-9_]*(\\.[0-9_]+)?([eE][+-]?[0-9_]+)?)(f32|f64|i32|i64|u8|u32|usize)?\\b"
+    },
+    "keyword": {
+      "name": "keyword.control.crust",
+      "match": "\\b(if|else|for|in|while|match|return|let|mut|const|new|final|var|move|async|await|break|continue)\\b"
+    },
+    "constant": {
+      "name": "constant.language.crust",
+      "match": "\\b(true|false|null|None|Some|nil)\\b"
+    },
+    "self": {
+      "name": "variable.language.self.crust",
+      "match": "\\b(self|widget|context|Self)\\b"
+    },
+    "rust-macro": {
+      "comment": "format!(...), vec![...] inside widget code",
+      "match": "\\b([a-z_][A-Za-z0-9_]*)(!)(?=\\s*[\\(\\[\\{])",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.macro.rust"
+        },
+        "2": {
+          "name": "entity.name.function.macro.rust"
+        }
+      }
+    },
+    "path": {
+      "comment": "Rust paths like Color::from_rgb or EdgeInsets::all",
+      "match": "\\b([A-Z][A-Za-z0-9_]*)(::)([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "entity.name.type.crust"
+        },
+        "2": {
+          "name": "keyword.operator.namespace.rust"
+        },
+        "3": {
+          "name": "entity.name.function.crust"
+        }
+      }
+    },
+    "static-member": {
+      "comment": "Colors.blue, MainAxisAlignment.center, Theme.of(...), Image.asset(...)",
+      "match": "\\b([A-Z][A-Za-z0-9_]*)(\\.)([A-Za-z_][A-Za-z0-9_]*)(\\s*(?=\\())?",
+      "captures": {
+        "1": {
+          "name": "entity.name.type.crust"
+        },
+        "2": {
+          "name": "punctuation.accessor.dot.crust"
+        },
+        "3": {
+          "name": "variable.other.enummember.crust"
+        }
+      }
+    },
+    "widget": {
+      "comment": "Constructor calls: Text(...), Scaffold(...), VStack { ... }",
+      "match": "\\b([A-Z][A-Za-z0-9_]*)\\b(?=\\s*[\\(\\{<])",
+      "captures": {
+        "1": {
+          "name": "entity.name.type.class.widget.crust"
+        }
+      }
+    },
+    "type": {
+      "name": "entity.name.type.crust",
+      "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+    },
+    "method": {
+      "match": "(?<=\\.)([a-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.method.crust"
+        }
+      }
+    },
+    "call": {
+      "match": "\\b([a-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.crust"
+        }
+      }
+    },
+    "named-argument": {
+      "comment": "label: value (but not paths a::b)",
+      "match": "\\b([a-z_][A-Za-z0-9_]*)\\s*(:)(?!:)",
+      "captures": {
+        "1": {
+          "name": "variable.parameter.named-argument.crust"
+        },
+        "2": {
+          "name": "punctuation.separator.colon.crust"
+        }
+      }
+    },
+    "operator": {
+      "name": "keyword.operator.crust",
+      "match": "=>|==|!=|<=|>=|&&|\\|\\||\\+\\+|--|\\+=|-=|\\*=|/=|[-+*/%<>!=?&|]"
+    },
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.brackets.curly.crust"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.brackets.curly.crust"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#body"
+        }
+      ]
+    },
+    "parens": {
+      "begin": "\\(",
+      "end": "\\)",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.brackets.round.crust"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.brackets.round.crust"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#body"
+        }
+      ]
+    },
+    "brackets": {
+      "begin": "\\[",
+      "end": "\\]",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.brackets.square.crust"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.brackets.square.crust"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#body"
+        }
+      ]
+    },
+    "binding": {
+      "comment": "$self.name \u2014 a two-way Binding",
+      "match": "(\\$)(self|[A-Za-z_][A-Za-z0-9_]*)((?:\\.[A-Za-z_][A-Za-z0-9_]*)*)",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.binding.crust"
+        },
+        "2": {
+          "name": "variable.language.self.crust"
+        },
+        "3": {
+          "name": "variable.other.property.crust"
+        }
+      }
+    },
+    "implicit-member": {
+      "comment": ".title, .orange, .center after ( , : or ?",
+      "match": "(?<=[\\(,:?]|[\\(,:?]\\s|[\\(,:?]\\s\\s)(\\.)([a-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "punctuation.accessor.dot.crust"
+        },
+        "2": {
+          "name": "variable.other.enummember.crust"
+        }
+      }
+    },
+    "modifier": {
+      "comment": ".padding(), .font(.title), .navigationTitle(...)",
+      "match": "(\\.)([a-z_][A-Za-z0-9_]*)(?=\\s*[\\(\\{])",
+      "captures": {
+        "1": {
+          "name": "punctuation.accessor.dot.crust"
+        },
+        "2": {
+          "name": "support.function.modifier.crust"
+        }
+      }
+    },
+    "closure-params": {
+      "comment": "{ item in ... }",
+      "match": "(?<=\\{)\\s*([a-z_][A-Za-z0-9_]*(?:\\s*,\\s*[a-z_][A-Za-z0-9_]*)*)\\s+(in)\\b",
+      "captures": {
+        "1": {
+          "name": "variable.parameter.crust"
+        },
+        "2": {
+          "name": "keyword.control.in.crust"
+        }
+      }
+    },
+    "body": {
+      "patterns": [
+        {
+          "include": "#line-comment"
+        },
+        {
+          "include": "#block-comment"
+        },
+        {
+          "include": "#raw-string"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "include": "#char"
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "include": "#closure-params"
+        },
+        {
+          "include": "#keyword"
+        },
+        {
+          "include": "#constant"
+        },
+        {
+          "include": "#binding"
+        },
+        {
+          "include": "#self"
+        },
+        {
+          "include": "#rust-macro"
+        },
+        {
+          "include": "#path"
+        },
+        {
+          "include": "#static-member"
+        },
+        {
+          "include": "#widget"
+        },
+        {
+          "include": "#type"
+        },
+        {
+          "include": "#named-argument"
+        },
+        {
+          "include": "#implicit-member"
+        },
+        {
+          "include": "#modifier"
+        },
+        {
+          "include": "#method"
+        },
+        {
+          "include": "#call"
+        },
+        {
+          "include": "#operator"
+        },
+        {
+          "include": "#braces"
+        },
+        {
+          "include": "#parens"
+        },
+        {
+          "include": "#brackets"
+        }
+      ]
+    }
+  }
+}

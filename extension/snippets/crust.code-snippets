@@ -1,0 +1,161 @@
+{
+  "Stateless widget": {
+    "prefix": "stless",
+    "description": "A StatelessWidget written with flutter! syntax",
+    "body": [
+      "pub struct ${1:MyWidget};",
+      "",
+      "impl StatelessWidget for $1 {",
+      "    fn build(&self, context: &mut BuildContext) -> Widget {",
+      "        flutter! {",
+      "            ${2:Container()}$0",
+      "        }",
+      "    }",
+      "}"
+    ]
+  },
+  "Stateful widget": {
+    "prefix": "stful",
+    "description": "A StatefulWidget and its State, written with flutter! syntax",
+    "body": [
+      "pub struct ${1:MyWidget};",
+      "",
+      "impl StatefulWidget for $1 {",
+      "    type State = ${1}State;",
+      "",
+      "    fn create_state(&self) -> ${1}State {",
+      "        ${1}State { ${2:counter: 0} }",
+      "    }",
+      "}",
+      "",
+      "pub struct ${1}State {",
+      "    ${3:counter: i32},",
+      "}",
+      "",
+      "impl State for ${1}State {",
+      "    type Widget = $1;",
+      "",
+      "    fn build(&self, context: &mut StateContext<Self>) -> Widget {",
+      "        flutter! {",
+      "            ${4:Container()}$0",
+      "        }",
+      "    }",
+      "}"
+    ]
+  },
+  "Stateless widget (Rust builders)": {
+    "prefix": "stlessrs",
+    "description": "A StatelessWidget using plain Rust builder syntax",
+    "body": [
+      "pub struct ${1:MyWidget};",
+      "",
+      "impl StatelessWidget for $1 {",
+      "    fn build(&self, _context: &mut BuildContext) -> Widget {",
+      "        ${2:Container::new()}$0.into_widget()",
+      "    }",
+      "}"
+    ]
+  },
+  "SwiftUI view": {
+    "prefix": "swiftview",
+    "description": "A SwiftUI-style view with @State fields",
+    "body": [
+      "pub struct ${1:ContentView};",
+      "",
+      "impl StatefulWidget for $1 {",
+      "    type State = ${1}State;",
+      "",
+      "    fn create_state(&self) -> ${1}State {",
+      "        ${1}State { ${2:count: 0} }",
+      "    }",
+      "}",
+      "",
+      "pub struct ${1}State {",
+      "    ${3:count: i32},",
+      "}",
+      "",
+      "impl State for ${1}State {",
+      "    type Widget = $1;",
+      "",
+      "    fn build(&self, context: &mut StateContext<Self>) -> Widget {",
+      "        swift! {",
+      "            VStack(spacing: 16) {",
+      "                ${4:Text(\"Hello, world!\")}$0",
+      "            }",
+      "            .padding()",
+      "        }",
+      "    }",
+      "}"
+    ]
+  },
+  "Crust main": {
+    "prefix": "crustmain",
+    "description": "The app entry point (desktop and Android)",
+    "body": [
+      "#[crust::main]",
+      "fn main() {",
+      "    run_app(${1:MyApp});",
+      "}"
+    ]
+  },
+  "setState": {
+    "prefix": "setstate",
+    "description": "Update state and rebuild (flutter! syntax)",
+    "body": ["setState(() {", "    $0", "});"]
+  },
+  "set_state (Rust)": {
+    "prefix": "set_state",
+    "description": "A callback that updates state and rebuilds (Rust syntax)",
+    "body": ["context.set_state(|s| ${1:s.counter += 1})$0"]
+  },
+  "Widget test": {
+    "prefix": "widgettest",
+    "description": "A widget test using WidgetTester",
+    "body": [
+      "#[test]",
+      "fn ${1:my_widget_test}() {",
+      "    let mut tester = WidgetTester::new(${2:app::MyApp});",
+      "    assert!(tester.has_text(\"${3:Hello}\"));$0",
+      "}"
+    ]
+  },
+  "Scaffold": {
+    "prefix": "scaffold",
+    "description": "A Material page with an app bar (flutter! syntax)",
+    "body": [
+      "Scaffold(",
+      "    appBar: AppBar(title: const Text(\"${1:Title}\")),",
+      "    body: ${2:Center(child: Text(\"Hello\"))},$0",
+      ")"
+    ]
+  },
+  "Column": {
+    "prefix": "column",
+    "description": "A Column with children (flutter! syntax)",
+    "body": [
+      "Column(",
+      "    mainAxisAlignment: MainAxisAlignment.${1:center},",
+      "    children: <Widget>[",
+      "        $0",
+      "    ],",
+      ")"
+    ]
+  },
+  "Row": {
+    "prefix": "row",
+    "description": "A Row with children (flutter! syntax)",
+    "body": [
+      "Row(",
+      "    mainAxisAlignment: MainAxisAlignment.${1:start},",
+      "    children: <Widget>[",
+      "        $0",
+      "    ],",
+      ")"
+    ]
+  },
+  "Padding": {
+    "prefix": "padding",
+    "description": "Padding around a child (flutter! syntax)",
+    "body": ["Padding(", "    padding: EdgeInsets.all(${1:16}),", "    child: $0,", ")"]
+  }
+}

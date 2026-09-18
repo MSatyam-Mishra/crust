@@ -165,7 +165,7 @@ impl RenderObject for RenderViewport {
             return false;
         }
         self.child.hit_test(position + self.scroll_offset(), result);
-        result.add(self.id, HitTarget::Scroll(self.on_scroll.clone()));
+        result.add(self.id, HitTarget::Scroll(self.axis, self.on_scroll.clone()));
         true
     }
 }

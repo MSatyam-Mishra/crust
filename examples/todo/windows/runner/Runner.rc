@@ -1,0 +1,39 @@
+// Windows resources compiled into todo.exe: the app icon and the version
+// information shown in the file's Properties -> Details tab.
+//
+// @VERSION_NUMBER@ and @VERSION_STRING@ are filled in from `version:` in
+// pubspec.yaml when the app is built.
+
+#pragma code_page(65001)
+
+// App icon (also used for the window and taskbar).
+101 ICON "resources\\app_icon.ico"
+
+1 VERSIONINFO
+ FILEVERSION @VERSION_NUMBER@
+ PRODUCTVERSION @VERSION_NUMBER@
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904e4"
+        BEGIN
+            VALUE "CompanyName", "com.crust" "\0"
+            VALUE "FileDescription", "todo" "\0"
+            VALUE "FileVersion", "@VERSION_STRING@" "\0"
+            VALUE "InternalName", "todo" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 com.crust. All rights reserved." "\0"
+            VALUE "OriginalFilename", "todo.exe" "\0"
+            VALUE "ProductName", "todo" "\0"
+            VALUE "ProductVersion", "@VERSION_STRING@" "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END

@@ -1,13 +1,14 @@
 // Hide the console window on Windows in release builds.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use crust::swiftui::*;
 
+#[crust::main]
 fn main() {
     run_app(WindowGroup::new(ContentView).title("{{name}}"));
 }
 
-struct ContentView;
+pub struct ContentView;
 
 impl StatefulWidget for ContentView {
     type State = ContentViewState;
@@ -18,7 +19,7 @@ impl StatefulWidget for ContentView {
 }
 
 // Like SwiftUI's @State: fields here survive rebuilds.
-struct ContentViewState {
+pub struct ContentViewState {
     count: i32,
 }
 

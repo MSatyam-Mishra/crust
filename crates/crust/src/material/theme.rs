@@ -209,8 +209,42 @@ impl ThemeData {
     }
 
     /// Replaces the color scheme (and everything derived from it).
+    /// Replaces the color scheme and updates everything derived from it (text
+    /// colors, primary color, background), keeping fonts and sizes.
     pub fn color_scheme(self, scheme: ColorScheme) -> Self {
-        ThemeData { use_material3: self.use_material3, ..Self::from_color_scheme(scheme) }
+        let old_text = self.color_scheme.on_surface;
+        let recolor = |s: TextStyle| if s.color.is_none() || s.color == Some(old_text) { s.color(scheme.on_surface) } else { s };
+        let t = self.text_theme;
+        let text_theme = TextTheme {
+            display_large: recolor(t.display_large),
+            display_medium: recolor(t.display_medium),
+            display_small: recolor(t.display_small),
+            headline_large: recolor(t.headline_large),
+            headline_medium: recolor(t.headline_medium),
+            headline_small: recolor(t.headline_small),
+            title_large: recolor(t.title_large),
+            title_medium: recolor(t.title_medium),
+            title_small: recolor(t.title_small),
+            body_large: recolor(t.body_large),
+            body_medium: recolor(t.body_medium),
+            body_small: recolor(t.body_small),
+            label_large: recolor(t.label_large),
+            label_medium: recolor(t.label_medium),
+            label_small: recolor(t.label_small),
+        };
+        let background = if self.scaffold_background_color == self.color_scheme.surface {
+            scheme.surface
+        } else {
+            self.scaffold_background_color
+        };
+        ThemeData {
+            brightness: scheme.brightness,
+            color_scheme: scheme,
+            text_theme,
+            primary_color: scheme.primary,
+            scaffold_background_color: background,
+            use_material3: self.use_material3,
+        }
     }
 
     pub fn scaffold_background_color(mut self, color: Color) -> Self {
@@ -220,6 +254,22 @@ impl ThemeData {
 
     pub fn use_material3(mut self, value: bool) -> Self {
         self.use_material3 = value;
+        self
+    }
+
+    /// Uses a custom font family for every style in the text theme.
+    pub fn font_family(mut self, family: impl Into<crate::text::FontFamily>) -> Self {
+        let family = family.into();
+        let t = &mut self.text_theme;
+        for style in [
+            &mut t.display_large, &mut t.display_medium, &mut t.display_small,
+            &mut t.headline_large, &mut t.headline_medium, &mut t.headline_small,
+            &mut t.title_large, &mut t.title_medium, &mut t.title_small,
+            &mut t.body_large, &mut t.body_medium, &mut t.body_small,
+            &mut t.label_large, &mut t.label_medium, &mut t.label_small,
+        ] {
+            *style = style.font_family(family);
+        }
         self
     }
 }

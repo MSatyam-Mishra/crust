@@ -1,0 +1,19 @@
+//! A basic widget test. The WidgetTester builds your app without opening a
+//! window, so you can tap views and check what is on screen. Run it with `crust test`.
+
+#[path = "../lib/main.rs"]
+#[allow(dead_code, unused_attributes)]
+mod app;
+
+use crust::swiftui::*;
+use crust::testing::WidgetTester;
+
+#[test]
+fn tapping_the_button_counts() {
+    let mut tester = WidgetTester::new(WindowGroup::new(app::ContentView));
+    assert!(tester.has_text("You tapped 0 times"));
+
+    tester.tap_text("Tap me");
+
+    assert!(tester.has_text("You tapped 1 times"));
+}

@@ -1,0 +1,166 @@
+{
+  "name": "crust",
+  "displayName": "Crust",
+  "description": "Crust support for VS Code: create projects, run on devices, lint, and highlight flutter!/swift! widget code.",
+  "version": "0.1.0",
+  "publisher": "crust-dev",
+  "license": "MIT",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-org/crust"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Snippets",
+    "Other"
+  ],
+  "keywords": [
+    "crust",
+    "flutter",
+    "rust",
+    "swiftui",
+    "ui",
+    "widgets"
+  ],
+  "activationEvents": [
+    "workspaceContains:pubspec.yaml",
+    "onLanguage:rust"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "crust.newProject", "title": "New Project", "category": "Crust" },
+      { "command": "crust.addPlatforms", "title": "Add Platforms to Project", "category": "Crust" },
+      { "command": "crust.run", "title": "Run App", "category": "Crust", "icon": "$(play)" },
+      { "command": "crust.runRelease", "title": "Run App (Release)", "category": "Crust" },
+      { "command": "crust.selectDevice", "title": "Select Device", "category": "Crust" },
+      { "command": "crust.launchEmulator", "title": "Launch Emulator", "category": "Crust" },
+      { "command": "crust.build", "title": "Build...", "category": "Crust" },
+      { "command": "crust.test", "title": "Run Tests", "category": "Crust" },
+      { "command": "crust.analyze", "title": "Analyze Project", "category": "Crust" },
+      { "command": "crust.format", "title": "Format Project", "category": "Crust" },
+      { "command": "crust.getPackages", "title": "Get Packages", "category": "Crust", "icon": "$(cloud-download)" },
+      { "command": "crust.upgradePackages", "title": "Upgrade Packages", "category": "Crust" },
+      { "command": "crust.upgradePackagesMajor", "title": "Upgrade Packages (Major Versions)", "category": "Crust" },
+      { "command": "crust.outdatedPackages", "title": "List Outdated Packages", "category": "Crust" },
+      { "command": "crust.addDependency", "title": "Add Dependency", "category": "Crust" },
+      { "command": "crust.addDevDependency", "title": "Add Dev Dependency", "category": "Crust" },
+      { "command": "crust.removeDependency", "title": "Remove Dependency", "category": "Crust" },
+      { "command": "crust.icons", "title": "Generate App Icons from Image...", "category": "Crust" },
+      { "command": "crust.clean", "title": "Clean Project", "category": "Crust" },
+      { "command": "crust.doctor", "title": "Run Crust Doctor", "category": "Crust" },
+      { "command": "crust.upgradeSdk", "title": "Upgrade Crust SDK", "category": "Crust" }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "crust.run", "when": "crust:projectLoaded" },
+        { "command": "crust.runRelease", "when": "crust:projectLoaded" },
+        { "command": "crust.build", "when": "crust:projectLoaded" },
+        { "command": "crust.test", "when": "crust:projectLoaded" },
+        { "command": "crust.analyze", "when": "crust:projectLoaded" },
+        { "command": "crust.format", "when": "crust:projectLoaded" },
+        { "command": "crust.getPackages", "when": "crust:projectLoaded" },
+        { "command": "crust.upgradePackages", "when": "crust:projectLoaded" },
+        { "command": "crust.upgradePackagesMajor", "when": "crust:projectLoaded" },
+        { "command": "crust.outdatedPackages", "when": "crust:projectLoaded" },
+        { "command": "crust.addDependency", "when": "crust:projectLoaded" },
+        { "command": "crust.addDevDependency", "when": "crust:projectLoaded" },
+        { "command": "crust.removeDependency", "when": "crust:projectLoaded" },
+        { "command": "crust.icons", "when": "crust:projectLoaded" },
+        { "command": "crust.clean", "when": "crust:projectLoaded" },
+        { "command": "crust.addPlatforms", "when": "crust:projectLoaded" }
+      ],
+      "editor/title": [
+        { "command": "crust.run", "when": "crust:projectLoaded && resourceLangId == rust", "group": "navigation" },
+        { "command": "crust.getPackages", "when": "resourceFilename == pubspec.yaml && crust:projectLoaded", "group": "navigation" }
+      ],
+      "explorer/context": [
+        { "command": "crust.getPackages", "when": "resourceFilename == pubspec.yaml && crust:projectLoaded", "group": "crust" },
+        { "command": "crust.upgradePackages", "when": "resourceFilename == pubspec.yaml && crust:projectLoaded", "group": "crust" }
+      ]
+    },
+    "configuration": {
+      "title": "Crust",
+      "properties": {
+        "crust.cliPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to the `crust` executable. Leave empty to use `crust` from PATH or `~/.cargo/bin`."
+        },
+        "crust.analyzeOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run `crust analyze` when a Rust file or pubspec.yaml is saved, and show problems in the Problems panel."
+        },
+        "crust.analyzer.rustDiagnostics": {
+          "type": "string",
+          "enum": ["auto", "always", "never"],
+          "default": "auto",
+          "markdownEnumDescriptions": [
+            "Show rustc/clippy problems unless rust-analyzer is installed (it reports them already).",
+            "Always show rustc/clippy problems from `crust analyze`.",
+            "Only show Crust's own checks (pubspec.yaml, platform folders)."
+          ],
+          "description": "Whether `crust analyze` reports Rust compiler and clippy problems."
+        },
+        "crust.runPubGetOnPubspecChanges": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run `crust pub get` when pubspec.yaml is saved."
+        },
+        "crust.newProjectOrganization": {
+          "type": "string",
+          "default": "com.example",
+          "description": "Default organization (reverse domain) for new projects."
+        },
+        "crust.openProjectInNewWindow": {
+          "type": "boolean",
+          "default": false,
+          "description": "Open newly created projects in a new window even when this window has no folder open."
+        },
+        "crust.showRunCodeLens": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show Run / Run (release) above `#[crust::main]`."
+        }
+      }
+    },
+    "grammars": [
+      {
+        "scopeName": "source.rust.crust-flutter",
+        "path": "./syntaxes/crust-flutter.injection.tmLanguage.json",
+        "injectTo": ["source.rust"]
+      },
+      {
+        "scopeName": "source.rust.crust-swift",
+        "path": "./syntaxes/crust-swift.injection.tmLanguage.json",
+        "injectTo": ["source.rust"]
+      }
+    ],
+    "snippets": [
+      { "language": "rust", "path": "./snippets/crust.code-snippets" }
+    ],
+    "yamlValidation": [
+      { "fileMatch": "pubspec.yaml", "url": "./schemas/pubspec.schema.json" }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test \"test/*.test.js\"",
+    "package": "npm run compile && vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.5.0",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.0.0"
+  }
+}

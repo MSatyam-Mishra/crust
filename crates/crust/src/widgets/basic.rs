@@ -11,7 +11,7 @@ use crate::decoration::BoxDecoration;
 use crate::framework::{BuildContext, ReadContext, IntoWidget, RenderObjectWidget, StatelessWidget, Widget};
 use crate::geometry::{Alignment, BoxConstraints, EdgeInsets, Offset, Rect, Size};
 use crate::render::{hit_test_child, HitTestResult, RenderObject};
-use crate::text::{TextAlign, TextLayout, TextStyle};
+use crate::text::{TextAlign, TextLayout, TextOverflow, TextStyle};
 
 pub(crate) fn build_opt(
     cx: &mut BuildContext,
@@ -32,11 +32,19 @@ pub struct Text {
     text_align: TextAlign,
     max_lines: Option<usize>,
     soft_wrap: bool,
+    overflow: TextOverflow,
 }
 
 impl Text {
     pub fn new(data: impl Into<String>) -> Self {
-        Text { data: data.into(), style: None, text_align: TextAlign::Start, max_lines: None, soft_wrap: true }
+        Text {
+            data: data.into(),
+            style: None,
+            text_align: TextAlign::Start,
+            max_lines: None,
+            soft_wrap: true,
+            overflow: TextOverflow::Clip,
+        }
     }
 
     pub fn style(mut self, style: TextStyle) -> Self {
@@ -58,6 +66,12 @@ impl Text {
         self.soft_wrap = wrap;
         self
     }
+
+    /// What to do with text that doesn't fit: clip it, end with "…", or let it overflow.
+    pub fn overflow(mut self, overflow: TextOverflow) -> Self {
+        self.overflow = overflow;
+        self
+    }
 }
 
 impl RenderObjectWidget for Text {
@@ -73,6 +87,7 @@ impl RenderObjectWidget for Text {
             align: self.text_align,
             max_lines: self.max_lines,
             soft_wrap: self.soft_wrap,
+            overflow: self.overflow,
             layout: None,
             size: Size::ZERO,
         })
@@ -85,14 +100,16 @@ struct RenderParagraph {
     align: TextAlign,
     max_lines: Option<usize>,
     soft_wrap: bool,
+    overflow: TextOverflow,
     layout: Option<TextLayout>,
     size: Size,
 }
 
 impl RenderObject for RenderParagraph {
     fn layout(&mut self, c: BoxConstraints) -> Size {
-        let max_w = if self.soft_wrap { c.max_width } else { f32::INFINITY };
-        let layout = TextLayout::new(&self.text, &self.style, max_w, self.max_lines);
+        let max_w = if self.soft_wrap || self.overflow == TextOverflow::Ellipsis { c.max_width } else { f32::INFINITY };
+        let lines = if self.soft_wrap { self.max_lines } else { Some(1) };
+        let layout = TextLayout::with_overflow(&self.text, &self.style, max_w, lines, self.overflow);
         self.size = c.constrain(layout.size);
         self.layout = Some(layout);
         self.size
@@ -102,7 +119,14 @@ impl RenderObject for RenderParagraph {
     }
     fn paint(&self, canvas: &mut Canvas, offset: Offset) {
         if let Some(layout) = &self.layout {
+            let clip = self.overflow == TextOverflow::Clip && layout.size.width > self.size.width + 0.5;
+            if clip {
+                canvas.push_clip(Rect::from_offset_size(offset, self.size));
+            }
             canvas.draw_text(layout, offset, self.align, self.size.width);
+            if clip {
+                canvas.pop_clip();
+            }
         }
     }
     fn hit_test(&self, position: Offset, _result: &mut HitTestResult) -> bool {
@@ -667,6 +691,56 @@ impl StatelessWidget for Container {
             current = Padding { padding: m, child: Some(current) }.into_widget();
         }
         current
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SafeArea
+// ---------------------------------------------------------------------------
+
+/// Insets its child so it avoids system UI (status bar, gesture bar, notch).
+pub struct SafeArea {
+    child: Widget,
+    top: bool,
+    bottom: bool,
+    left: bool,
+    right: bool,
+}
+
+impl SafeArea {
+    pub fn new<M>(child: impl IntoWidget<M>) -> Self {
+        SafeArea { child: child.into_widget(), top: true, bottom: true, left: true, right: true }
+    }
+
+    pub fn top(mut self, v: bool) -> Self {
+        self.top = v;
+        self
+    }
+
+    pub fn bottom(mut self, v: bool) -> Self {
+        self.bottom = v;
+        self
+    }
+
+    pub fn left(mut self, v: bool) -> Self {
+        self.left = v;
+        self
+    }
+
+    pub fn right(mut self, v: bool) -> Self {
+        self.right = v;
+        self
+    }
+}
+
+impl RenderObjectWidget for SafeArea {
+    fn create_render_object(&self, cx: &mut BuildContext) -> Box<dyn RenderObject> {
+        let media = crate::framework::MediaQuery::of(cx);
+        let p = media.padding;
+        let pick = |on: bool, v: f32| if on { v } else { 0.0 };
+        let insets = EdgeInsets::from_ltrb(pick(self.left, p.left), pick(self.top, p.top), pick(self.right, p.right), pick(self.bottom, p.bottom));
+        let child = cx.provide(Rc::new(media.remove_padding()), |cx| cx.build_child(0, &self.child));
+        Box::new(RenderPadding { padding: insets, child: Some(child), size: Size::ZERO })
     }
 }
 

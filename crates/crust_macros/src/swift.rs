@@ -517,7 +517,7 @@ fn modifier(acc: TokenStream, name: &str, args: Vec<Arg>, trailing: Option<Vec<T
             let width = find_arg(&args, "width").map(|a| value(&a.tokens, None, true, cx, u)).unwrap_or_else(|| code("1.0"));
             call(&mut out, "border", vec![value(&arg0.unwrap_or_default(), Some(&colors), false, cx, u), width]);
         }
-        "cornerRadius" | "opacity" => call(&mut out, &snake(name), vec![value(&arg0.unwrap_or_default(), None, true, cx, u)]),
+        "cornerRadius" | "opacity" | "kerning" | "tracking" => call(&mut out, &snake(name), vec![value(&arg0.unwrap_or_default(), None, true, cx, u)]),
         "shadow" => {
             let r = find_arg(&args, "radius").map(|a| value(&a.tokens, None, true, cx, u)).unwrap_or_else(|| code("4.0"));
             call(&mut out, "shadow", vec![r]);

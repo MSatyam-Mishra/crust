@@ -4,3 +4,4 @@
 examples/*/Cargo.toml
 examples/*/Cargo.lock
 examples/*/build/
+examples/*/.crust/

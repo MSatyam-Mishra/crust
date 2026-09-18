@@ -204,3 +204,12 @@ fn swift_style_in_plain_rust() {
     assert!(tester.has_text("Plain Rust"));
     assert!(tester.has_text("with SwiftUI modifiers"));
 }
+
+#[test]
+fn navigation_stack_respects_safe_area() {
+    let mut tester = WidgetTester::new(WindowGroup::new(SettingsView));
+    let before = tester.find_text("Settings").unwrap();
+    tester.set_safe_area(EdgeInsets::from_ltrb(0.0, 30.0, 0.0, 20.0));
+    let after = tester.find_text("Settings").unwrap();
+    assert!((after.top - before.top - 30.0).abs() < 1.0, "title moved {} px", after.top - before.top);
+}

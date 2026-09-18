@@ -331,24 +331,54 @@ impl Canvas {
 
     /// Draws a single line of text with its baseline at `baseline`.
     pub fn draw_text_run(&mut self, text: &str, x: f32, baseline: f32, style: &TextStyle, color: Color) {
+        let width = text::measure_text(text, style);
+        let size = style.resolved_size();
         if let Some(log) = self.text_log.as_mut() {
-            let size = style.resolved_size();
-            let width = text::measure_text(text, style);
             log.push((text.to_string(), Rect::from_ltwh(x, baseline - size * 0.8, width, size)));
         }
-        let px = style.resolved_size() * self.scale;
-        let bold = style.is_bold();
-        let spacing = style.letter_spacing.unwrap_or(0.0) * self.scale;
+        if let Some(bg) = style.background_color {
+            self.draw_rect(Rect::from_ltwh(x, baseline - size * 0.95, width, size * 1.25), bg);
+        }
+
+        let choice = text::choose_face(style);
+        let px = size * self.scale;
         let mut pen = x * self.scale;
         let base = baseline * self.scale;
         let opacity = self.global_opacity() * color.opacity();
         let clip = self.physical_clip();
+        // Synthetic bold: overdraw each glyph a few pixels to the right
+        // (about 5% of the font size), and widen the advance to match.
+        let embolden = if choice.fake_bold { (px / 20.0).round().max(1.0) as i32 } else { 0 };
+        let bold_advance = if choice.fake_bold { (size / 20.0 * self.scale).round().max(1.0) * 0.5 } else { 0.0 };
+        // Synthetic italic: shear rows by ~12° around the baseline.
+        let shear_base = choice.fake_italic.then_some(base.round() as i32);
         for c in text.chars() {
-            let g = text::glyph(c, px, bold);
+            let g = text::glyph(choice.face, c, px);
             let gx = (pen + g.metrics.xmin as f32).round() as i32;
             let gy = (base - g.metrics.height as f32 - g.metrics.ymin as f32).round() as i32;
-            self.blend_coverage(gx, gy, g.metrics.width, g.metrics.height, &g.bitmap, color, opacity, clip);
-            pen += g.metrics.advance_width + spacing;
+            for dx in 0..=embolden {
+                self.blend_coverage(gx + dx, gy, g.metrics.width, g.metrics.height, &g.bitmap, color, opacity, clip, shear_base);
+            }
+            pen += g.metrics.advance_width + text::spacing_after(c, style) * self.scale + bold_advance;
+        }
+
+        // Decorations.
+        let decoration = style.decoration.unwrap_or_default();
+        if !decoration.is_none() {
+            let line_color = style.decoration_color.unwrap_or(color);
+            let thickness = style.decoration_thickness.unwrap_or(1.0) * (size / 14.0).max(1.0);
+            let mut line = |y: f32| {
+                self.draw_rect(Rect::from_ltwh(x, y - thickness / 2.0, width, thickness), line_color);
+            };
+            if decoration.underline {
+                line(baseline + size * 0.12);
+            }
+            if decoration.overline {
+                line(baseline - size * 0.9);
+            }
+            if decoration.line_through {
+                line(baseline - size * 0.3);
+            }
         }
     }
 
@@ -376,6 +406,7 @@ impl Canvas {
         color: Color,
         opacity: f32,
         clip: (i32, i32, i32, i32),
+        shear_base: Option<i32>,
     ) {
         let stride = self.pixmap.width() as usize;
         let data = self.pixmap.data_mut();
@@ -385,8 +416,9 @@ impl Canvas {
             if py < clip.1 || py >= clip.3 {
                 continue;
             }
+            let shift = shear_base.map(|b| ((b - py) as f32 * 0.21).round() as i32).unwrap_or(0);
             for col in 0..w as i32 {
-                let px = x0 + col;
+                let px = x0 + col + shift;
                 if px < clip.0 || px >= clip.2 {
                     continue;
                 }

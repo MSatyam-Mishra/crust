@@ -1,0 +1,28 @@
+//! A basic widget test, like Flutter's test/widget_test.dart.
+//!
+//! The WidgetTester builds your app without opening a window, so you can tap
+//! widgets, enter text and check what is on screen. Run it with `crust test`.
+
+#[path = "../lib/main.rs"]
+#[allow(dead_code, unused_attributes)]
+mod app;
+
+use crust::material::*;
+use crust::testing::WidgetTester;
+
+#[test]
+fn counter_increments_smoke_test() {
+    // Build our app and trigger a frame.
+    let mut tester = WidgetTester::new(app::MyApp);
+
+    // Verify that our counter starts at 0.
+    assert!(tester.has_text("0"));
+    assert!(!tester.has_text("1"));
+
+    // Tap the '+' button (the floating action button, bottom right).
+    tester.tap_at(Offset::new(420.0 - 16.0 - 28.0, 760.0 - 16.0 - 28.0));
+
+    // Verify that our counter has incremented.
+    assert!(!tester.has_text("0"));
+    assert!(tester.has_text("1"));
+}

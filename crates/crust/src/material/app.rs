@@ -243,6 +243,8 @@ impl State for NavigatorStateImpl {
                 RouteEntry::Page(b) => Builder::new(move |cx| b(cx)).into_widget(),
             })
             .collect();
+        let navigator = self.handle.clone();
+        context.register_back_handler(move || navigator.pop());
         let top = pages.len().saturating_sub(1);
         Provider::new(self.handle.clone(), IndexedStack::new(top, pages).fit(StackFit::Expand)).into_widget()
     }

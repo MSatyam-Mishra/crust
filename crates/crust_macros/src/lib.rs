@@ -9,6 +9,7 @@
 use proc_macro::TokenStream;
 
 mod common;
+mod fonts;
 mod flutter;
 mod swift;
 
@@ -47,4 +48,44 @@ pub fn flutter(input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn swift(input: TokenStream) -> TokenStream {
     swift::translate(input.into()).into()
+}
+
+/// Marks the app entry point. On Android it also emits the `android_main`
+/// function that the OS calls, so the same `main` works everywhere:
+///
+/// ```ignore
+/// #[crust::main]
+/// fn main() {
+///     run_app(MyApp);
+/// }
+/// ```
+#[proc_macro_attribute]
+pub fn main(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    let item: proc_macro2::TokenStream = item.into();
+    let tokens: Vec<proc_macro2::TokenTree> = item.into_iter().collect();
+    let name = tokens
+        .iter()
+        .skip_while(|t| !matches!(t, proc_macro2::TokenTree::Ident(i) if i == "fn"))
+        .nth(1)
+        .map(|t| t.to_string())
+        .unwrap_or_else(|| "main".into());
+
+    // Put font registration at the start of the function body.
+    let body_at = tokens.iter().rposition(|t| matches!(t, proc_macro2::TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Brace));
+    let mut out = proc_macro2::TokenStream::new();
+    for (i, t) in tokens.iter().enumerate() {
+        match (Some(i) == body_at, t) {
+            (true, proc_macro2::TokenTree::Group(g)) => {
+                let mut body = fonts::registration();
+                body.extend(g.stream());
+                out.extend([proc_macro2::TokenTree::Group(proc_macro2::Group::new(proc_macro2::Delimiter::Brace, body))]);
+            }
+            _ => out.extend([t.clone()]),
+        }
+    }
+    let shim = format!(
+        "#[cfg(target_os = \"android\")] #[no_mangle] fn android_main(app: ::crust::android::AndroidApp) {{          ::crust::android::set_app(app); {name}(); }}"
+    );
+    out.extend(shim.parse::<proc_macro2::TokenStream>().expect("valid android shim"));
+    out.into()
 }

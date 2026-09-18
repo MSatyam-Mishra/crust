@@ -11,7 +11,7 @@ mod scroll;
 
 pub use self::basic::{
     Align, BoxFit, Builder, Center, ClipRRect, ClipRect, IgnorePointer, ColoredBox, ConstrainedBox, Container, CustomPaint, DecoratedBox,
-    DecorationPosition, DefaultTextStyle, Image, Opacity, Padding, Provider, SizedBox, Text,
+    DecorationPosition, DefaultTextStyle, Image, Opacity, Padding, Provider, SafeArea, SizedBox, Text,
 };
 pub use self::editable_text::{EditableText, TextEditingController};
 pub use self::gesture::{GestureDetector, HitTestBehavior, MouseRegion};
@@ -38,4 +38,6 @@ pub use crate::framework::{
 pub use crate::geometry::{Alignment, Axis, BorderRadius, BoxConstraints, EdgeInsets, Offset, Rect, Size};
 pub use crate::input::{KeyEvent, LogicalKey, MouseCursor, SystemMouseCursors};
 pub use crate::render::{FlexFit, HitTestResult, RenderObject};
-pub use crate::text::{FontWeight, TextAlign, TextStyle};
+pub use crate::text::{
+    register_font, FontFamily, FontLoader, FontStyle, FontWeight, TextAlign, TextDecoration, TextOverflow, TextStyle,
+};

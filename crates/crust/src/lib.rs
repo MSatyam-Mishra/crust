@@ -25,6 +25,8 @@
 //! * `crust::widgets` — the core widget set (like `package:flutter/widgets.dart`).
 //! * `crust::material` — Material Design on top (like `package:flutter/material.dart`).
 
+#[cfg(target_os = "android")]
+pub mod android;
 pub mod assets;
 pub mod canvas;
 pub mod color;
@@ -35,11 +37,27 @@ pub mod geometry;
 pub mod input;
 pub mod material;
 pub mod render;
+pub mod runtime;
 pub mod swiftui;
 pub mod testing;
 pub mod text;
 pub mod widgets;
 
 mod app;
+
+static WINDOW_ICON: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
+
+/// Sets the window icon from PNG bytes (called by `#[crust::main]` with
+/// `linux/icon.png`; on Windows the exe's icon resource is used).
+#[doc(hidden)]
+pub fn __set_window_icon(png: &'static [u8]) {
+    let _ = WINDOW_ICON.set(png);
+}
+
+/// Marks the app's entry point: `#[crust::main] fn main() { run_app(MyApp); }`.
+/// On Android it also generates the `android_main` entry the OS calls.
+pub use crust_macros::main;
+pub use runtime::{block_on, compute, delayed, spawn};
 mod consts;
+mod copy_with;
 mod pipeline;

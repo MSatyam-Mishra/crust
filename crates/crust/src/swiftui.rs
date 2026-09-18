@@ -48,6 +48,8 @@ impl SwiftColors {
 pub struct Font {
     pub size: f32,
     pub weight: FontWeight,
+    pub family: Option<FontFamily>,
+    pub italic: bool,
 }
 
 impl Font {
@@ -64,7 +66,24 @@ impl Font {
     pub const CAPTION2: Font = Font::new(11.0, FontWeight::W400);
 
     pub const fn new(size: f32, weight: FontWeight) -> Font {
-        Font { size, weight }
+        Font { size, weight, family: None, italic: false }
+    }
+
+    /// `.custom("Pacifico", size: 24)`: a family from `crust: fonts:` in pubspec.yaml.
+    pub fn custom(family: &str) -> Font {
+        let mut f = Font::new(17.0, FontWeight::W400);
+        f.family = Some(FontFamily::new(family));
+        f
+    }
+
+    pub const fn size(mut self, size: f32) -> Font {
+        self.size = size;
+        self
+    }
+
+    pub const fn italic(mut self) -> Font {
+        self.italic = true;
+        self
     }
 
     /// `.system(size: 20)`.
@@ -82,7 +101,14 @@ impl Font {
     }
 
     fn style(self) -> TextStyle {
-        TextStyle::new().font_size(self.size).font_weight(self.weight)
+        let mut s = TextStyle::new().font_size(self.size).font_weight(self.weight);
+        if let Some(f) = self.family {
+            s = s.font_family(f);
+        }
+        if self.italic {
+            s = s.font_style(FontStyle::Italic);
+        }
+        s
     }
 }
 
@@ -311,6 +337,27 @@ pub trait View<M>: IntoWidget<M> + Sized {
 
     fn bold(self) -> Widget {
         self.font_weight(FontWeight::BOLD)
+    }
+
+    fn italic(self) -> Widget {
+        DefaultTextStyle::new(TextStyle::new().font_style(FontStyle::Italic), self).into_widget()
+    }
+
+    fn underline(self) -> Widget {
+        DefaultTextStyle::new(TextStyle::new().decoration(TextDecoration::UNDERLINE), self).into_widget()
+    }
+
+    fn strikethrough(self) -> Widget {
+        DefaultTextStyle::new(TextStyle::new().decoration(TextDecoration::LINE_THROUGH), self).into_widget()
+    }
+
+    /// Extra space between letters (`.kerning(2)` / `.tracking(2)`).
+    fn kerning(self, amount: f32) -> Widget {
+        DefaultTextStyle::new(TextStyle::new().letter_spacing(amount), self).into_widget()
+    }
+
+    fn tracking(self, amount: f32) -> Widget {
+        self.kerning(amount)
     }
 
     fn foreground_color(self, color: Color) -> Widget {
@@ -1127,9 +1174,13 @@ impl NavigationStack {
 
 impl RenderObjectWidget for NavigationStack {
     fn create_render_object(&self, cx: &mut BuildContext) -> Box<dyn RenderObject> {
+        // The bar handles the top inset itself.
+        if let Some(claim) = cx.read::<SafeAreaClaim>() {
+            claim.0.set(true);
+        }
         // Build the content first so it can announce its title.
         let slot = Rc::new(NavSlot { title: RefCell::new(None), grouped: std::cell::Cell::new(false) });
-        let content = Center::new(self.content.clone()).into_widget();
+        let content = SafeArea::new(Center::new(self.content.clone())).top(false).into_widget();
         let body = cx.provide(slot.clone(), |cx| cx.build_child(1, &content));
         let title = slot.title.borrow().clone();
         let background = if slot.grouped.get() { SwiftColors::GROUPED_BACKGROUND } else { SwiftColors::WHITE };
@@ -1154,6 +1205,8 @@ impl RenderObjectWidget for NavigationStack {
         } else {
             bar_rows.push(SizedBox::new().height(12.0).into_widget());
         }
+        // The bar extends under the status bar.
+        bar_rows.insert(0, SizedBox::new().height(MediaQuery::padding_of(cx).top).into_widget());
         if let Some(t) = title {
             bar_rows.push(
                 Padding::new(
@@ -1210,6 +1263,46 @@ impl RenderObject for RenderNavStack {
 // App
 // ---------------------------------------------------------------------------
 
+/// Set by a `NavigationStack` that draws under the status bar itself.
+struct SafeAreaClaim(std::cell::Cell<bool>);
+
+/// Pads its child by the safe area, unless a `NavigationStack` inside claimed it.
+struct AutoSafeArea {
+    child: Widget,
+}
+
+impl RenderObjectWidget for AutoSafeArea {
+    fn create_render_object(&self, cx: &mut BuildContext) -> Box<dyn RenderObject> {
+        let claim = Rc::new(SafeAreaClaim(std::cell::Cell::new(false)));
+        let child = cx.provide(claim.clone(), |cx| cx.build_child(0, &self.child));
+        let padding = if claim.0.get() { EdgeInsets::ZERO } else { MediaQuery::padding_of(cx) };
+        Box::new(RenderInset { padding, child, size: Size::ZERO })
+    }
+}
+
+struct RenderInset {
+    padding: EdgeInsets,
+    child: Box<dyn RenderObject>,
+    size: Size,
+}
+
+impl RenderObject for RenderInset {
+    fn layout(&mut self, c: BoxConstraints) -> Size {
+        let cs = self.child.layout(c.deflate(self.padding));
+        self.size = c.constrain(Size::new(cs.width + self.padding.horizontal(), cs.height + self.padding.vertical()));
+        self.size
+    }
+    fn size(&self) -> Size {
+        self.size
+    }
+    fn paint(&self, canvas: &mut Canvas, offset: Offset) {
+        self.child.paint(canvas, offset + self.padding.top_left());
+    }
+    fn hit_test(&self, position: Offset, result: &mut HitTestResult) -> bool {
+        self.child.hit_test(position - self.padding.top_left(), result)
+    }
+}
+
 /// The root of a SwiftUI-style app: `run_app(WindowGroup::new(ContentView))`.
 pub struct WindowGroup {
     content: Widget,
@@ -1250,7 +1343,7 @@ impl StatelessWidget for WindowGroup {
         MaterialApp::new()
             .title(self.title.clone())
             .theme(ios_theme(self.tint))
-            .home(ColoredBox::new(SwiftColors::WHITE, Center::new(self.content.clone())))
+            .home(ColoredBox::new(SwiftColors::WHITE, AutoSafeArea { child: Center::new(self.content.clone()).into_widget() }))
             .into_widget()
     }
 }

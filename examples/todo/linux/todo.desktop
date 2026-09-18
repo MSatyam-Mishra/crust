@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=todo
+Comment=A todo list built with Crust.
+Exec=todo
+Icon=todo
+Terminal=false
+Categories=Utility;

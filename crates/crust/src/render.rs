@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use crate::canvas::Canvas;
 use crate::framework::{ElementId, VoidCallback};
-use crate::geometry::{BoxConstraints, Offset, Size};
+use crate::geometry::{Axis, BoxConstraints, Offset, Size};
 use crate::input::MouseCursor;
 
 /// A node in the render tree. Uses Flutter's box protocol: constraints go down,
@@ -69,8 +69,8 @@ pub struct MouseHandlers {
 pub enum HitTarget {
     Tap(Rc<TapHandlers>),
     Mouse(Rc<MouseHandlers>),
-    /// Receives scroll deltas in logical pixels.
-    Scroll(Rc<dyn Fn(f32)>),
+    /// A scrollable along an axis; receives scroll deltas in logical pixels.
+    Scroll(Axis, Rc<dyn Fn(f32)>),
     /// A widget that takes keyboard focus when clicked.
     Focus,
 }

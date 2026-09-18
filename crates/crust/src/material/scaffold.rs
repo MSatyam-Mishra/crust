@@ -1,14 +1,14 @@
 //! Scaffold and AppBar: the basic Material page structure.
 
 use crate::color::Color;
-use crate::framework::{BuildContext, IntoWidget, StatelessWidget, Widget};
+use crate::framework::{BuildContext, IntoWidget, MediaQuery, StatelessWidget, Widget};
 use crate::geometry::{Alignment, EdgeInsets};
 use crate::material::app::Navigator;
 use crate::material::buttons::IconButton;
 use crate::material::theme::Theme;
 use crate::widgets::{
     Align, ColoredBox, Column, Container, CrossAxisAlignment, DefaultTextStyle, Expanded, Icon, IconTheme,
-    IconThemeData, Icons, Padding, Positioned, Row, SizedBox, Stack, StackFit,
+    IconThemeData, Icons, Padding, Positioned, Row, SafeArea, SizedBox, Stack, StackFit,
 };
 
 /// Implements the basic Material Design visual layout structure.
@@ -56,21 +56,26 @@ impl StatelessWidget for Scaffold {
     fn build(&self, context: &mut BuildContext) -> Widget {
         let theme = Theme::of(context);
         let background = self.background_color.unwrap_or(theme.scaffold_background_color);
+        let safe = MediaQuery::padding_of(context);
 
         let mut column = Vec::new();
+        // The app bar paints under the status bar and pads its own content.
         if let Some(app_bar) = &self.app_bar {
             column.push(app_bar.clone());
         }
         let body = self.body.clone().unwrap_or_else(|| SizedBox::shrink().into_widget());
+        let body = SafeArea::new(body)
+            .top(self.app_bar.is_none())
+            .bottom(self.bottom_navigation_bar.is_none());
         column.push(Expanded::new(body).into_widget());
         if let Some(bar) = &self.bottom_navigation_bar {
-            column.push(bar.clone());
+            column.push(SafeArea::new(bar.clone()).top(false).into_widget());
         }
 
         let mut layers = vec![Column::new(column).cross_axis_alignment(CrossAxisAlignment::Stretch).into_widget()];
         if let Some(fab) = &self.floating_action_button {
-            let bottom = if self.bottom_navigation_bar.is_some() { 96.0 } else { 16.0 };
-            layers.push(Positioned::new(fab.clone()).right(16.0).bottom(bottom).into_widget());
+            let bottom = if self.bottom_navigation_bar.is_some() { 96.0 } else { 16.0 } + safe.bottom;
+            layers.push(Positioned::new(fab.clone()).right(16.0 + safe.right).bottom(bottom).into_widget());
         }
         ColoredBox::new(background, Stack::new(layers).fit(StackFit::Expand)).into_widget()
     }
@@ -192,7 +197,10 @@ impl StatelessWidget for AppBar {
 
         IconTheme::new(
             IconThemeData { color: Some(fg), size: Some(24.0) },
-            Container::new().height(self.toolbar_height).color(bg).child(Row::new(row)),
+            Container::new()
+                .color(bg)
+                .padding(EdgeInsets::only().top(MediaQuery::padding_of(context).top))
+                .child(SizedBox::new().height(self.toolbar_height).child(Row::new(row))),
         )
         .into_widget()
     }

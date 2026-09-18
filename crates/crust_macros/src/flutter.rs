@@ -555,6 +555,34 @@ fn member_access(ts: &[TT], i: usize, member: &str, cx: &Cx, u: &mut Used, out: 
         out.extend(code(m));
         return i + if call.is_some() { 3 } else { 2 };
     }
+    // Flutter 3.27's `color.withValues(alpha: 0.5)`.
+    if member == "withValues" {
+        if let Some(g) = call {
+            for a in parse_args(g.stream()) {
+                let v = expr(&a.tokens, cx, u);
+                let (method, scaled) = match a.name.as_deref() {
+                    Some("alpha") => ("with_opacity", false),
+                    Some("red") => ("with_red", true),
+                    Some("green") => ("with_green", true),
+                    Some("blue") => ("with_blue", true),
+                    _ => continue,
+                };
+                out.extend(code(&format!(".{method}")));
+                if scaled {
+                    let mut inner = TokenStream::new();
+                    let mut conv = TokenStream::from(paren(v));
+                    conv.extend(code("as f32 * 255.0"));
+                    let mut rounded = TokenStream::from(paren(conv));
+                    rounded.extend(code(".round() as u8"));
+                    inner.extend(rounded);
+                    out.push(paren(inner));
+                } else {
+                    out.push(paren(v));
+                }
+            }
+            return i + 3;
+        }
+    }
     if let Some(shade) = member.strip_prefix("shade").filter(|n| n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty()) {
         out.extend(code(&format!(".shade({shade})")));
         return i + 2;

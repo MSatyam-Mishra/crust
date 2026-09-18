@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=settings
+Comment=iOS-style settings screen written in SwiftUI syntax.
+Exec=settings
+Icon=settings
+Terminal=false
+Categories=Utility;

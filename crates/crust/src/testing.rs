@@ -49,6 +49,12 @@ impl WidgetTester {
         tester
     }
 
+    /// Simulates system UI insets (status bar, gesture bar), exposed as `MediaQuery.padding`.
+    pub fn set_safe_area(&mut self, padding: crate::geometry::EdgeInsets) {
+        self.pipeline.set_safe_area(padding);
+        self.pump();
+    }
+
     /// Rebuilds, lays out and paints until the tree is stable (Flutter's `pumpAndSettle`).
     pub fn pump(&mut self) {
         for _ in 0..16 {
@@ -87,7 +93,13 @@ impl WidgetTester {
 
     /// Scrolls the scrollable under `position` by `delta` logical pixels.
     pub fn scroll_at(&mut self, position: Offset, delta: f32) {
-        self.pipeline.scroll(position, delta);
+        self.pipeline.scroll(position, Offset::new(0.0, delta));
+        self.pump();
+    }
+
+    /// Scrolls horizontally by `delta` logical pixels (like a shift+wheel or a sideways swipe).
+    pub fn scroll_horizontally_at(&mut self, position: Offset, delta: f32) {
+        self.pipeline.scroll(position, Offset::new(delta, 0.0));
         self.pump();
     }
 

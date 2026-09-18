@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=counter
+Comment=A new Crust project.
+Exec=counter
+Icon=counter
+Terminal=false
+Categories=Utility;

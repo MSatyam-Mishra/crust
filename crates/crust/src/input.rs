@@ -26,6 +26,8 @@ pub enum LogicalKey {
     ArrowDown,
     Home,
     End,
+    /// The system back button / gesture (Android).
+    Back,
     Other,
 }
 

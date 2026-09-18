@@ -154,6 +154,196 @@ cd my_app
 crust run
 ```
 
+## Fonts and text styles
+
+Declare fonts in `pubspec.yaml`, just like Flutter. `#[crust::main]` compiles
+them into the app, so they work the same on desktop and Android:
+
+```yaml
+crust:
+  assets:
+    - assets/
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Regular.ttf
+        - asset: assets/fonts/Inter-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/Inter-Italic.ttf
+          style: italic
+```
+
+```rust
+flutter! {
+    Text("Hello", style: TextStyle(
+        fontFamily: "Inter",
+        fontSize: 24,
+        fontWeight: FontWeight.w700,
+        fontStyle: FontStyle.italic,
+        decoration: TextDecoration.underline,
+        decorationColor: Colors.red,
+        letterSpacing: 1.5,
+        wordSpacing: 4,
+        backgroundColor: Colors.yellow,
+        height: 1.4,
+    ))
+}
+// App-wide: ThemeData(fontFamily: "Inter")
+// Overflow: Text(longText, maxLines: 1, overflow: TextOverflow.ellipsis)
+// SwiftUI: Text("Hi").font(.custom("Inter", size: 24)).italic().underline().kerning(2)
+// Runtime:  FontLoader::new("Inter").add_font(bytes).load();
+```
+
+Every style type supports `copyWith`, as in Flutter: `TextStyle`, `ThemeData`,
+`ColorScheme`, `TextTheme` (plus `apply(...)` and `merge`), `IconThemeData`,
+`ButtonStyle` (plus `merge`), `BoxDecoration`, `Border`, `BorderSide`,
+`BoxShadow`, `EdgeInsets`, `BorderRadius`, `BoxConstraints`, `MediaQueryData`,
+`InputDecoration`, and SwiftUI's `Font` and `Frame`:
+
+```rust
+// Flutter syntax
+theme: base.copyWith(
+    colorScheme: base.colorScheme.copyWith(primary: Colors.red),
+    textTheme: base.textTheme.apply(bodyColor: Colors.teal),
+),
+style: theme.textTheme.bodyLarge.copyWith(color: Colors.blue.withValues(alpha: 0.5)),
+padding: EdgeInsets.all(24).copyWith(top: 48),
+
+// Plain Rust: copy_with() then one builder per field
+let title = theme.text_theme.title_large.copy_with().font_size(28.0).color(Colors::RED);
+```
+
+Weights pick the closest face in the family. If a family has no bold or
+italic face, Crust synthesizes one, as Flutter does.
+
+## Assets
+
+Files listed under `crust: assets:` are bundled: next to the executable on
+desktop (`crust build`), and inside the APK on Android. Load them with
+`Image.asset("assets/logo.png")` or `RootBundle::load_string("assets/data.json")`.
+
+## Safe areas
+
+`MediaQuery.of(context).padding` reports the space taken by the status bar,
+gesture bar and notches. `Scaffold`, `AppBar`, `NavigationStack` and
+`WindowGroup` handle it automatically. Wrap custom layouts in `SafeArea(child: ...)`.
+
+## Android
+
+Crust apps run on Android with the same code. Crust renders into a
+`NativeActivity`, so no Java or Kotlin is involved.
+
+```sh
+crust run -d android                  # build, install and launch on a phone/emulator
+crust run -d android --split          # install split APKs from an App Bundle, like Google Play
+
+crust build apk                       # one "fat" APK: arm64 + arm + x86_64
+crust build apk --split-per-abi       # one APK per architecture
+crust build appbundle                 # .aab for Google Play
+crust build apks                      # split APK set (.apks): base + per-ABI/density/language splits
+crust build apks --universal          # .apks containing one universal APK
+crust build apk --arch arm64          # pick architectures (arm64, arm, x86_64)
+```
+
+| Output | File | Install with |
+|---|---|---|
+| Fat APK | `build/android/<name>.apk` | `adb install`, sideloading, other stores |
+| Per-ABI APKs | `build/android/<name>-<abi>-release.apk` | `adb install` (pick the device's ABI) |
+| App Bundle | `build/android/<name>.aab` | upload to Google Play |
+| Split APK set | `build/android/<name>.apks` | `bundletool install-apks`, or `crust run -d android --split` |
+
+Bundles and split APKs use Google's
+[bundletool](https://github.com/google/bundletool), which `crust` downloads
+once to `~/.crust/tools` (or set `CRUST_BUNDLETOOL` to a local jar).
+
+### Release signing
+
+Builds are signed with the debug key (`~/.android/debug.keystore`) unless you
+configure a release key. Google Play requires your own upload key:
+
+```yaml
+crust:
+  android:
+    signing:
+      keystore: android/upload-keystore.jks   # relative to the project
+      alias: upload
+```
+
+Passwords are read only from the environment: `CRUST_KEYSTORE_PASSWORD` and
+`CRUST_KEY_PASSWORD` (defaults to the keystore password). Alternatively, set
+`CRUST_KEYSTORE` and `CRUST_KEY_ALIAS` too, for CI. Create a key with:
+
+```sh
+keytool -genkey -v -keystore android/upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+```
+
+Requirements: the Android SDK with an NDK (Android Studio → SDK Manager →
+NDK), and a JDK for signing. `crust doctor` checks them. APKs are built
+directly with the NDK and SDK build tools (no Gradle), signed with your debug
+keystore, and support 16 KB page-size devices.
+
+The entry point must be marked `#[crust::main]` (new projects already are):
+
+```rust
+#[crust::main]
+fn main() {
+    run_app(MyApp);
+}
+```
+
+Optional `pubspec.yaml` settings:
+
+```yaml
+crust:
+  android:
+    package: com.example.my_app   # default: com.crust.<name>
+    label: My App                 # launcher name, default: <name>
+```
+
+Supported on Android: touch (tap and drag-to-scroll), the soft keyboard for
+text fields, the Back button (pops the `Navigator`, exits at the root),
+pause/resume, and high-DPI scaling.
+
+The status and navigation bars are transparent, with dark icons by default.
+For dark apps, set `crust: android: system_bar_icons: light`.
+
+Not yet: IME composition for non-Latin input.
+
+## Platform folders
+
+Like Flutter, `crust create` generates a folder per platform with native
+configuration you own and can edit:
+
+```
+my_app/
+├── android/app/src/main/
+│   ├── AndroidManifest.xml     # package id, permissions, orientation, label, SDK levels
+│   └── res/                    # launcher icons (incl. adaptive), theme, colors
+├── windows/runner/
+│   ├── Runner.rc               # company, product, copyright, file version -> .exe properties
+│   └── resources/app_icon.ico  # .exe, window and taskbar icon
+├── linux/
+│   ├── my_app.desktop          # launcher entry
+│   └── icon.png                # window icon
+└── macos/Runner/
+    ├── Info.plist              # bundle id, display name, minimum macOS
+    └── AppIcon.icns
+```
+
+* `version:` in `pubspec.yaml` is injected into every platform at build time
+  (Android `versionCode`/`versionName`, the Windows file version, macOS
+  `CFBundleShortVersionString`/`CFBundleVersion`).
+* `crust create my_app --org com.acme --platforms android,windows` picks the
+  organization and the platforms. `crust create .` adds missing platform
+  folders to an existing project without touching existing ones.
+* `crust icons my_logo.png` regenerates every platform's icons from one square
+  PNG (1024px recommended).
+* `crust build macos` produces `build/macos/<name>.app`. `crust build linux`
+  adds the `.desktop` file and icon next to the binary.
+* Projects without an `android/` folder still build; the pubspec settings
+  `crust: android: package/label/system_bar_icons` apply only then.
+* iOS and web folders will come with those targets.
+
 ## A Crust project
 
 ```
@@ -202,15 +392,56 @@ crust:
 
 | Flutter                    | Crust                        | What it does                                       |
 |----------------------------|------------------------------|----------------------------------------------------|
-| `flutter create app`       | `crust create app [--syntax]`| New project (flutter / swift / rust syntax)        |
+| `flutter create app`       | `crust create app [--syntax] [--platforms] [--org]` | New project (flutter / swift / rust syntax) |
+| `flutter create .`         | `crust create . --platforms android` | Add missing platform folders               |
 | `flutter run`              | `crust run [--release]`      | Build and run                                      |
-| `flutter build windows`    | `crust build [windows]`      | Bundle exe + assets into `build/<platform>/`       |
+| `flutter run -d <device>`  | `crust run -d emulator-5554` | Install and launch on a device or emulator         |
+| `flutter build windows`    | `crust build [windows\|macos\|linux]` | Bundle the app into `build/<platform>/`   |
+| `flutter build apk`        | `crust build apk [--split-per-abi]` | Signed APK(s) in `build/android/`           |
+| `flutter build appbundle`  | `crust build appbundle`      | Signed `.aab` for Google Play                      |
+| `flutter install`          | `crust install`              | Install the release APK on a device                |
+| `flutter devices`          | `crust devices [--machine]`  | List desktop and Android devices                   |
+| `flutter emulators`        | `crust emulators [--launch id]` | List or start Android emulators                 |
+| `flutter logs`             | `crust logs`                 | Stream the app's log from a device                 |
+| `flutter screenshot`       | `crust screenshot`           | Save a device screenshot                           |
 | `flutter pub get`          | `crust pub get`              | Regenerate `Cargo.toml`, fetch dependencies        |
-| `flutter pub add http`     | `crust pub add reqwest`      | Add a crate (latest version) to `pubspec.yaml`     |
+| `flutter pub add http`     | `crust pub add reqwest [--dev]` | Add a crate (latest version) to `pubspec.yaml`  |
 | `flutter pub remove http`  | `crust pub remove reqwest`   | Remove a dependency                                |
-| `flutter test`             | `crust test`                 | Run tests                                          |
+| `flutter pub upgrade`      | `crust pub upgrade [--major-versions]` | Update locked versions (or constraints)  |
+| `flutter pub outdated`     | `crust pub outdated`         | Show newer versions of dependencies                |
+| `flutter pub deps`         | `crust pub deps`             | Dependency tree                                    |
+| `flutter test`             | `crust test`                 | Run `test/*.rs` widget tests and unit tests        |
+| `flutter analyze`          | `crust analyze [--machine]`  | pubspec, platform folder and clippy checks         |
+| `dart format`              | `crust format [--check]`     | Format `lib/` and `test/`                          |
 | `flutter clean`            | `crust clean`                | Remove build outputs                               |
-| `flutter doctor`           | `crust doctor`               | Check the toolchain                                |
+| `flutter doctor`           | `crust doctor`               | Check the toolchain, Android SDK, VS Code          |
+| `flutter config --android-sdk` | `crust config --android-sdk <dir>` | Remember tool locations              |
+| `flutter upgrade`          | `crust upgrade`              | Update and reinstall the CLI                       |
+|                            | `crust icons image.png`      | Generate every platform's app icons                |
+|                            | `crust completion <shell>`   | Shell completions                                  |
+
+## VS Code extension
+
+[extension/](extension/) is the Crust extension for VS Code, similar to the
+Flutter and Dart extensions:
+
+- **Crust: New Project**: choose a template, check target platforms (all
+  checked by default), then choose a folder, name and organization.
+- A **device selector** in the status bar (desktop, Android devices, emulators),
+  and **Run / Run (release)** CodeLens above `#[crust::main]`.
+- **Lints**: `crust analyze` runs on save and fills the Problems panel.
+- **Highlighting** inside `flutter! { }` and `swift! { }`, snippets (`stless`,
+  `stful`, `swiftview`, ...), and a pubspec.yaml schema.
+- Commands for everything above: pub get/upgrade/outdated/add/remove, build,
+  test, format, icons, clean, doctor.
+
+```sh
+cd extension
+npm install
+npm test               # unit, grammar and New Project wizard tests
+npm run package        # crust-0.1.0.vsix
+code --install-extension crust-0.1.0.vsix
+```
 
 ## Flutter → Crust cheat sheet
 
@@ -328,7 +559,8 @@ examples/
 
 ## Status and roadmap
 
-Crust is an early prototype. Works today: **Windows, macOS and Linux desktop**.
+Crust is an early prototype. Works today: **Windows, macOS and Linux desktop,
+and Android**.
 
 Next steps, roughly in order:
 
@@ -336,7 +568,11 @@ Next steps, roughly in order:
 - [ ] Animations (`AnimationController`, implicit animations, page transitions)
 - [ ] Hot reload
 - [ ] Web target (render into a `<canvas>` via WebAssembly; still no DOM widgets)
-- [ ] Android and iOS targets
+- [x] Android (NativeActivity, touch, soft keyboard, back button)
+- [ ] iOS target
+- [x] Android assets, custom fonts, safe-area insets
+- [x] Android App Bundles, split APKs, release signing
+- [ ] Android IME composition
 - [ ] Full text shaping (complex scripts, emoji, font fallback) and `fonts:` in pubspec
 - [ ] Incremental rebuilds and relayout (only dirty subtrees)
 - [ ] Virtualized `ListView.builder`, text selection and clipboard, accessibility

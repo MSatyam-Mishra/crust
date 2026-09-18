@@ -31,6 +31,41 @@ pub struct Pubspec {
 pub struct CrustSection {
     #[serde(default)]
     pub assets: Vec<String>,
+    #[serde(default)]
+    pub android: Option<AndroidSection>,
+}
+
+/// `crust: android:` settings in pubspec.yaml.
+#[derive(Debug, Default, Deserialize)]
+pub struct AndroidSection {
+    /// Application id, e.g. `com.example.my_app`.
+    pub package: Option<String>,
+    /// Name shown under the launcher icon.
+    pub label: Option<String>,
+    /// Color of the status/navigation bar icons: `dark` (default, for light
+    /// app backgrounds) or `light` (for dark backgrounds).
+    pub system_bar_icons: Option<String>,
+    /// Release signing key. Passwords come from `CRUST_KEYSTORE_PASSWORD` /
+    /// `CRUST_KEY_PASSWORD`, never from this file.
+    pub signing: Option<SigningSection>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SigningSection {
+    /// Path to the keystore, relative to the project.
+    pub keystore: String,
+    pub alias: String,
+}
+
+/// Which kind of Cargo manifest to generate.
+#[derive(Clone, Copy)]
+pub enum Target<'a> {
+    /// A desktop executable (`[[bin]]`), written to the project root. With
+    /// `windows_resources`, `windows/runner/Runner.rc` is compiled into it.
+    Desktop { windows_resources: bool, root: Option<&'a Path> },
+    /// An Android shared library (`cdylib`), written under `.crust/android/`;
+    /// relative paths are resolved against the project `root`.
+    Android { root: &'a Path },
 }
 
 impl Pubspec {
@@ -47,6 +82,10 @@ impl Pubspec {
 
     pub fn assets(&self) -> Vec<String> {
         self.crust.as_ref().map(|c| c.assets.clone()).unwrap_or_default()
+    }
+
+    pub fn android(&self) -> Option<&AndroidSection> {
+        self.crust.as_ref().and_then(|c| c.android.as_ref())
     }
 }
 
@@ -102,7 +141,7 @@ fn scalar_to_string(v: &Value) -> Option<String> {
     }
 }
 
-fn dependency_to_toml(name: &str, value: &Value) -> Result<String> {
+fn dependency_to_toml(name: &str, value: &Value, base: Option<&Path>) -> Result<String> {
     let map = match value {
         Value::Null => return Ok("\"*\"".into()),
         Value::Mapping(m) => m,
@@ -128,7 +167,11 @@ fn dependency_to_toml(name: &str, value: &Value) -> Result<String> {
         fields.push(format!("version = {}", toml_str(&convert_version(&v))));
     }
     if let Some(p) = get("path").and_then(scalar_to_string) {
-        fields.push(format!("path = {}", toml_path(Path::new(&p))));
+        let path = match base {
+            Some(root) => root.join(&p),
+            None => PathBuf::from(&p),
+        };
+        fields.push(format!("path = {}", toml_path(&path)));
     }
     match get("git") {
         Some(Value::String(url)) => fields.push(format!("git = {}", toml_str(url))),
@@ -163,18 +206,18 @@ fn dependency_to_toml(name: &str, value: &Value) -> Result<String> {
     Ok(format!("{{ {} }}", fields.join(", ")))
 }
 
-fn dependency_section(title: &str, deps: &Option<BTreeMap<String, Value>>) -> Result<String> {
+fn dependency_section(title: &str, deps: &Option<BTreeMap<String, Value>>, base: Option<&Path>) -> Result<String> {
     let mut out = format!("[{title}]\n");
     if let Some(deps) = deps {
         for (name, value) in deps {
-            out.push_str(&format!("{name} = {}\n", dependency_to_toml(name, value)?));
+            out.push_str(&format!("{name} = {}\n", dependency_to_toml(name, value, base)?));
         }
     }
     Ok(out)
 }
 
 /// Produces the contents of the generated `Cargo.toml`.
-pub fn generate_manifest(spec: &Pubspec) -> Result<String> {
+pub fn generate_manifest(spec: &Pubspec, target: Target) -> Result<String> {
     let mut out = String::new();
     out.push_str("# GENERATED FILE - DO NOT EDIT.\n");
     out.push_str("# Produced by `crust pub get` from pubspec.yaml. Edit pubspec.yaml instead.\n\n");
@@ -194,12 +237,46 @@ pub fn generate_manifest(spec: &Pubspec) -> Result<String> {
             out.push_str(&format!("rust-version = {}\n", toml_str(min)));
         }
     }
-    out.push_str("\n[[bin]]\n");
-    out.push_str(&format!("name = {}\n", toml_str(&spec.name)));
-    out.push_str("path = \"lib/main.rs\"\n\n");
-    out.push_str(&dependency_section("dependencies", &spec.dependencies)?);
+    if let Target::Desktop { windows_resources: true, .. } = target {
+        out.push_str("build = \".crust/build.rs\"\n");
+    }
+    let base = match target {
+        Target::Desktop { root, .. } => {
+            out.push_str("\n[[bin]]\n");
+            out.push_str(&format!("name = {}\n", toml_str(&spec.name)));
+            out.push_str("path = \"lib/main.rs\"\n\n");
+            // Flutter-style tests live in test/ (Cargo only looks in tests/ by itself).
+            if let Some(root) = root {
+                let mut tests: Vec<String> = std::fs::read_dir(root.join("test"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .filter(|n| n.ends_with(".rs"))
+                    .collect();
+                tests.sort();
+                for file in tests {
+                    out.push_str("[[test]]\n");
+                    out.push_str(&format!("name = {}\n", toml_str(file.trim_end_matches(".rs"))));
+                    out.push_str(&format!("path = {}\n\n", toml_str(&format!("test/{file}"))));
+                }
+            }
+            None
+        }
+        Target::Android { root } => {
+            out.push_str("\n[lib]\n");
+            out.push_str(&format!("name = {}\n", toml_str(&spec.name)));
+            out.push_str(&format!("path = {}\n", toml_path(&root.join("lib").join("main.rs"))));
+            out.push_str("crate-type = [\"cdylib\"]\n\n");
+            Some(root)
+        }
+    };
+    out.push_str(&dependency_section("dependencies", &spec.dependencies, base)?);
     out.push('\n');
-    out.push_str(&dependency_section("dev-dependencies", &spec.dev_dependencies)?);
+    out.push_str(&dependency_section("dev-dependencies", &spec.dev_dependencies, base)?);
+    if let Target::Desktop { windows_resources: true, .. } = target {
+        out.push_str("\n[build-dependencies]\nembed-resource = \"3\"\n");
+    }
     out.push_str("\n# Each Crust app is its own workspace root.\n[workspace]\n");
     Ok(out)
 }
@@ -273,7 +350,7 @@ mod tests {
             "name: demo\nversion: 1.0.0+1\nenvironment:\n  rust: '>=1.80'\ndependencies:\n  rand: ^0.8.5\n  serde:\n    version: ^1.0\n    features: [derive]\n  local:\n    path: ../local\ndev_dependencies:\n",
         )
         .unwrap();
-        let m = generate_manifest(&spec).unwrap();
+        let m = generate_manifest(&spec, Target::Desktop { windows_resources: false, root: None }).unwrap();
         assert!(m.contains("name = \"demo\""));
         assert!(m.contains("version = \"1.0.0+1\""));
         assert!(m.contains("rust-version = \"1.80\""));

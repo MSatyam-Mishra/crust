@@ -1,13 +1,14 @@
 // Hide the console window on Windows in release builds.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use crust::material::*;
 
+#[crust::main]
 fn main() {
     run_app(MyApp);
 }
 
-struct MyApp;
+pub struct MyApp;
 
 impl StatelessWidget for MyApp {
     // This widget is the root of your application.
@@ -15,7 +16,9 @@ impl StatelessWidget for MyApp {
         MaterialApp::new()
             .title("Crust Demo")
             .theme(ThemeData::new().color_scheme(ColorScheme::from_seed(Colors::DEEP_PURPLE)))
-            .home(MyHomePage { title: "Crust Demo Home Page".into() })
+            .home(MyHomePage {
+                title: "Crust Demo Home Page".into(),
+            })
             .into_widget()
     }
 }

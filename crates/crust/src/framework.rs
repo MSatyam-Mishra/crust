@@ -20,7 +20,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::{Deref, DerefMut};
 use std::rc::{Rc, Weak};
 
-use crate::geometry::Size;
+use crate::geometry::{EdgeInsets, Size};
 use crate::input::KeyEvent;
 use crate::render::RenderObject;
 
@@ -288,6 +288,7 @@ pub(crate) struct AppShared {
     states: RefCell<HashMap<ElementId, StateSlot>>,
     pub(crate) focused: Cell<Option<ElementId>>,
     pub(crate) key_handlers: RefCell<HashMap<ElementId, KeyHandler>>,
+    pub(crate) back_handler: RefCell<Option<Rc<dyn Fn() -> bool>>>,
     pub(crate) window_title: RefCell<Option<String>>,
 }
 
@@ -297,6 +298,7 @@ impl AppShared {
             states: RefCell::new(HashMap::new()),
             focused: Cell::new(None),
             key_handlers: RefCell::new(HashMap::new()),
+            back_handler: RefCell::new(None),
             window_title: RefCell::new(None),
         })
     }
@@ -370,6 +372,15 @@ impl AppShared {
 pub struct MediaQueryData {
     pub size: Size,
     pub device_pixel_ratio: f32,
+    /// Parts of the screen covered by system UI (status bar, gesture bar, notch).
+    pub padding: EdgeInsets,
+}
+
+impl MediaQueryData {
+    /// The same data with the safe-area padding removed (it has been consumed).
+    pub fn remove_padding(self) -> MediaQueryData {
+        MediaQueryData { padding: EdgeInsets::ZERO, ..self }
+    }
 }
 
 pub struct MediaQuery;
@@ -379,11 +390,16 @@ impl MediaQuery {
         context
             .read::<MediaQueryData>()
             .map(|m| *m)
-            .unwrap_or(MediaQueryData { size: Size::ZERO, device_pixel_ratio: 1.0 })
+            .unwrap_or(MediaQueryData { size: Size::ZERO, device_pixel_ratio: 1.0, padding: EdgeInsets::ZERO })
     }
 
     pub fn size_of(context: &impl ReadContext) -> Size {
         Self::of(context).size
+    }
+
+    /// `MediaQuery.paddingOf(context)`: the safe-area insets.
+    pub fn padding_of(context: &impl ReadContext) -> EdgeInsets {
+        Self::of(context).padding
     }
 }
 
@@ -491,6 +507,12 @@ impl BuildContext {
         self.shared.key_handlers.borrow_mut().insert(id, handler);
     }
 
+    /// Handles the system back button. The innermost handler registered during a
+    /// build wins; it returns `false` if it could not go back (the app then exits).
+    pub fn register_back_handler(&self, handler: impl Fn() -> bool + 'static) {
+        *self.shared.back_handler.borrow_mut() = Some(Rc::new(handler));
+    }
+
     /// Sets the OS window title.
     pub fn set_window_title(&self, title: &str) {
         *self.shared.window_title.borrow_mut() = Some(title.to_string());
@@ -504,6 +526,7 @@ pub(crate) fn build_root(
     media: MediaQueryData,
 ) -> Box<dyn RenderObject> {
     shared.key_handlers.borrow_mut().clear();
+    shared.back_handler.borrow_mut().take();
     let mut cx = BuildContext { shared: shared.clone(), id: ElementId(0), frame, inherited: HashMap::new() };
     let tree = cx.provide(Rc::new(media), |cx| cx.build_child(0, root));
     shared.collect_garbage(frame);

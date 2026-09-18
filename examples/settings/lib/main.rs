@@ -1,8 +1,9 @@
 // Hide the console window on Windows in release builds.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use crust::swiftui::*;
 
+#[crust::main]
 fn main() {
     run_app(WindowGroup::new(SettingsView).title("Settings"));
 }

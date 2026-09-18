@@ -9,7 +9,7 @@ use std::rc::Rc;
 use crate::canvas::Canvas;
 use crate::color::Color;
 use crate::framework::{build_root, mark_needs_build, take_needs_build, AppShared, ElementId, MediaQueryData, Widget};
-use crate::geometry::{BoxConstraints, Offset, Size};
+use crate::geometry::{Axis, BoxConstraints, EdgeInsets, Offset, Size};
 use crate::input::{KeyEvent, LogicalKey, MouseCursor};
 use crate::render::{HitTarget, HitTestResult, MouseHandlers, RenderObject, TapHandlers};
 
@@ -21,6 +21,7 @@ pub(crate) struct Pipeline {
     dirty: bool,
     size: Size,
     scale: f32,
+    safe_area: EdgeInsets,
     cursor_pos: Option<Offset>,
     hovered: Vec<(ElementId, Rc<MouseHandlers>)>,
     pressed: Option<(ElementId, Rc<TapHandlers>)>,
@@ -37,6 +38,7 @@ impl Pipeline {
             dirty: true,
             size: Size::ZERO,
             scale: 1.0,
+            safe_area: EdgeInsets::ZERO,
             cursor_pos: None,
             hovered: Vec::new(),
             pressed: None,
@@ -64,6 +66,14 @@ impl Pipeline {
         self.cursor_pos
     }
 
+    /// Sets the system-UI insets exposed as `MediaQuery.padding`.
+    pub fn set_safe_area(&mut self, padding: EdgeInsets) {
+        if padding != self.safe_area {
+            self.safe_area = padding;
+            self.dirty = true;
+        }
+    }
+
     /// Rebuilds the widget tree if needed and lays it out for `size` (logical pixels).
     pub fn update(&mut self, size: Size, scale: f32) {
         if size != self.size || scale != self.scale {
@@ -76,7 +86,7 @@ impl Pipeline {
         }
         self.dirty = false;
         self.frame += 1;
-        let media = MediaQueryData { size, device_pixel_ratio: scale };
+        let media = MediaQueryData { size, device_pixel_ratio: scale, padding: self.safe_area };
         let mut tree = build_root(&self.shared, self.frame, &self.root, media);
         tree.layout(BoxConstraints::tight(size));
         self.tree = Some(tree);
@@ -184,15 +194,54 @@ impl Pipeline {
         }
     }
 
-    /// Scrolls the innermost scrollable under `pos` by `delta` logical pixels.
-    pub fn scroll(&mut self, pos: Offset, delta: f32) {
-        let result = self.hit_test(pos);
-        if let Some(f) = result.entries.iter().find_map(|e| match &e.target {
-            HitTarget::Scroll(f) => Some(f.clone()),
-            _ => None,
-        }) {
-            f(delta);
+    /// Abandons the current press (e.g. a touch that turned into a scroll drag).
+    pub fn cancel_press(&mut self) {
+        if let Some((_, handlers)) = self.pressed.take() {
+            if let Some(cb) = &handlers.on_tap_cancel {
+                cb();
+            }
         }
+    }
+
+    /// Scrolls the innermost scrollable under `pos` by `delta` logical pixels.
+    /// The delta's dominant axis picks the scrollable; if nothing scrolls along
+    /// that axis, the innermost scrollable takes the dominant component instead
+    /// (so a mouse wheel still moves a horizontal-only list).
+    pub fn scroll(&mut self, pos: Offset, delta: Offset) {
+        let (axis, amount) =
+            if delta.dx.abs() > delta.dy.abs() { (Axis::Horizontal, delta.dx) } else { (Axis::Vertical, delta.dy) };
+        if amount == 0.0 {
+            return;
+        }
+        let result = self.hit_test(pos);
+        let scrollables: Vec<(Axis, Rc<dyn Fn(f32)>)> = result
+            .entries
+            .iter()
+            .filter_map(|e| match &e.target {
+                HitTarget::Scroll(a, f) => Some((*a, f.clone())),
+                _ => None,
+            })
+            .collect();
+        let target = scrollables.iter().find(|(a, _)| *a == axis).or(scrollables.first());
+        if let Some((_, f)) = target {
+            f(amount);
+        }
+    }
+
+    /// Whether a widget currently has keyboard focus.
+    pub fn has_focus(&self) -> bool {
+        self.shared.focused.get().is_some()
+    }
+
+    /// Handles the system back button. Returns `false` if nothing could go back.
+    pub fn back(&mut self) -> bool {
+        if self.shared.focused.get().is_some() {
+            self.shared.focused.set(None);
+            mark_needs_build();
+            return true;
+        }
+        let handler = self.shared.back_handler.borrow().clone();
+        handler.map(|h| h()).unwrap_or(false)
     }
 
     /// Delivers a key press to the focused widget. Escape clears focus.

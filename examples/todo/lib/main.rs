@@ -1,9 +1,10 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::rc::Rc;
 
 use crust::material::*;
 
+#[crust::main]
 fn main() {
     run_app(TodoApp);
 }

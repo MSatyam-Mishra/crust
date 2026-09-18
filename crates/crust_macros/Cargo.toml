@@ -11,4 +11,5 @@ proc-macro = true
 
 [dependencies]
 proc-macro2 = "1"
+serde_yaml = "0.9"
 syn = { version = "2", default-features = false, features = ["parsing", "printing", "proc-macro"] }
