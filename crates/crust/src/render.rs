@@ -65,6 +65,15 @@ pub struct MouseHandlers {
     pub cursor: MouseCursor,
 }
 
+/// Pointer-driven text selection, implemented by editable and selectable text.
+pub struct TextSelectionHandlers {
+    /// A press landed on the character at `index`. `clicks` is 1 for a single
+    /// press, 2 for a double press (select the word), 3 for a triple (select all).
+    pub on_select_start: Rc<dyn Fn(usize, u32)>,
+    /// The pointer moved over the character at `index` while still pressed.
+    pub on_select_extend: Rc<dyn Fn(usize)>,
+}
+
 #[derive(Clone)]
 pub enum HitTarget {
     Tap(Rc<TapHandlers>),
@@ -73,6 +82,9 @@ pub enum HitTarget {
     Scroll(Axis, Rc<dyn Fn(f32)>),
     /// A widget that takes keyboard focus when clicked.
     Focus,
+    /// Selectable text. The index is the character the pointer is over, worked
+    /// out by the render object while it was hit-tested.
+    Text(usize, Rc<TextSelectionHandlers>),
 }
 
 pub struct HitTestEntry {

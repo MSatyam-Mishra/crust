@@ -95,7 +95,9 @@ pub trait State: 'static + Sized {
     fn init_state(&mut self, _widget: &Self::Widget) {}
 
     /// Called whenever the parent rebuilds with a new widget configuration.
-    fn did_update_widget(&mut self, _old_widget: &Self::Widget) {}
+    /// `widget` is the new configuration, `old_widget` the one it replaces —
+    /// compare them to start an animation when a property changed.
+    fn did_update_widget(&mut self, _widget: &Self::Widget, _old_widget: &Self::Widget) {}
 
     /// Called when the state is removed from the tree permanently.
     fn dispose(&mut self) {}
@@ -201,6 +203,22 @@ impl Widget {
     /// The concrete widget, if it is a `T`.
     pub fn downcast_ref<T: 'static>(&self) -> Option<&T> {
         self.inner.as_any().downcast_ref::<T>()
+    }
+
+    /// The runtime type of the widget this handle describes.
+    pub fn widget_type(&self) -> TypeId {
+        self.inner.widget_type()
+    }
+
+    /// The widget's Rust type name, for debugging.
+    pub fn type_name(&self) -> &'static str {
+        self.inner.type_name()
+    }
+
+    /// Whether `b` can replace `a` in the tree without rebuilding it from
+    /// scratch — Flutter's `Widget.canUpdate`: same type, same key.
+    pub fn can_update(a: &Widget, b: &Widget) -> bool {
+        a.widget_type() == b.widget_type() && a.key == b.key
     }
 }
 
@@ -323,7 +341,7 @@ impl AppShared {
         if let Some((cell, old)) = existing {
             if let Ok(old) = old.downcast::<StatefulElement<W>>() {
                 if !Rc::ptr_eq(&old, element) {
-                    cell.borrow_mut().did_update_widget(&old.0);
+                    cell.borrow_mut().did_update_widget(&element.0, &old.0);
                 }
             }
             return cell;

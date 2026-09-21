@@ -385,6 +385,7 @@ impl RenderObjectWidget for Stack {
             children,
             offsets: vec![Offset::ZERO; n],
             index: None,
+            under: None,
             size: Size::ZERO,
         })
     }
@@ -446,17 +447,26 @@ impl RenderObjectWidget for Positioned {
 /// Shows only the child at `index`, but keeps the others (and their state) alive.
 pub struct IndexedStack {
     index: usize,
+    under: Option<usize>,
     fit: StackFit,
     children: Vec<Widget>,
 }
 
 impl IndexedStack {
     pub fn new(index: usize, children: Vec<Widget>) -> Self {
-        IndexedStack { index, fit: StackFit::Loose, children }
+        IndexedStack { index, under: None, fit: StackFit::Loose, children }
     }
 
     pub fn fit(mut self, fit: StackFit) -> Self {
         self.fit = fit;
+        self
+    }
+
+    /// Also paints the child at `index` *behind* the visible one, without
+    /// making it hit-testable. The `Navigator` uses this to show the page
+    /// underneath while a route transition is running.
+    pub fn underlay(mut self, index: Option<usize>) -> Self {
+        self.under = index;
         self
     }
 }
@@ -471,6 +481,7 @@ impl RenderObjectWidget for IndexedStack {
             children,
             offsets: vec![Offset::ZERO; n],
             index: Some(self.index),
+            under: self.under.filter(|u| *u != self.index),
             size: Size::ZERO,
         })
     }
@@ -483,6 +494,8 @@ struct RenderStack {
     offsets: Vec<Offset>,
     /// `Some` for an IndexedStack: only that child is painted and hit-tested.
     index: Option<usize>,
+    /// An extra child painted behind `index`, but never hit-tested.
+    under: Option<usize>,
     size: Size,
 }
 
@@ -550,6 +563,11 @@ impl RenderObject for RenderStack {
     }
 
     fn paint(&self, canvas: &mut Canvas, offset: Offset) {
+        if let Some(u) = self.under {
+            if let (Some(child), Some(o)) = (self.children.get(u), self.offsets.get(u)) {
+                child.paint(canvas, offset + *o);
+            }
+        }
         for (i, (child, o)) in self.children.iter().zip(&self.offsets).enumerate() {
             if self.index.map(|idx| idx == i).unwrap_or(true) {
                 child.paint(canvas, offset + *o);

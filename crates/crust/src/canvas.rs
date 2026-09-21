@@ -227,8 +227,105 @@ pub struct Canvas {
     clips: Vec<(Rect, Rect, f32)>,
     mask: Option<Mask>,
     opacity: Vec<f32>,
+    /// Offscreen groups pushed by [`Canvas::push_layer`], innermost last.
+    layers: Vec<Layer>,
     /// When enabled (by the widget tester), records every text run painted.
     text_log: Option<Vec<(String, Rect)>>,
+}
+
+/// The canvas state saved while painting into an offscreen group.
+struct Layer {
+    pixmap: Pixmap,
+    clips: Vec<(Rect, Rect, f32)>,
+    mask: Option<Mask>,
+    opacity: Vec<f32>,
+}
+
+/// A 2D affine transform in logical pixels, like Flutter's `Matrix4` for the
+/// cases a box UI needs: translation, scale, rotation and skew.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Matrix {
+    pub sx: f32,
+    pub ky: f32,
+    pub kx: f32,
+    pub sy: f32,
+    pub tx: f32,
+    pub ty: f32,
+}
+
+impl Default for Matrix {
+    fn default() -> Self {
+        Matrix::IDENTITY
+    }
+}
+
+impl Matrix {
+    pub const IDENTITY: Matrix = Matrix { sx: 1.0, ky: 0.0, kx: 0.0, sy: 1.0, tx: 0.0, ty: 0.0 };
+
+    pub const fn translate(dx: f32, dy: f32) -> Matrix {
+        Matrix { tx: dx, ty: dy, ..Matrix::IDENTITY }
+    }
+
+    pub const fn scale(sx: f32, sy: f32) -> Matrix {
+        Matrix { sx, sy, ..Matrix::IDENTITY }
+    }
+
+    /// Rotation by `radians`, clockwise on screen.
+    pub fn rotate(radians: f32) -> Matrix {
+        let (s, c) = radians.sin_cos();
+        Matrix { sx: c, ky: s, kx: -s, sy: c, tx: 0.0, ty: 0.0 }
+    }
+
+    pub fn skew(kx: f32, ky: f32) -> Matrix {
+        Matrix { kx, ky, ..Matrix::IDENTITY }
+    }
+
+    /// `self` followed by `other`.
+    pub fn then(self, other: Matrix) -> Matrix {
+        Matrix {
+            sx: self.sx * other.sx + self.ky * other.kx,
+            ky: self.sx * other.ky + self.ky * other.sy,
+            kx: self.kx * other.sx + self.sy * other.kx,
+            sy: self.kx * other.ky + self.sy * other.sy,
+            tx: self.tx * other.sx + self.ty * other.kx + other.tx,
+            ty: self.tx * other.ky + self.ty * other.sy + other.ty,
+        }
+    }
+
+    /// The same transform applied about `origin` instead of about (0, 0).
+    pub fn about(self, origin: Offset) -> Matrix {
+        Matrix::translate(-origin.dx, -origin.dy).then(self).then(Matrix::translate(origin.dx, origin.dy))
+    }
+
+    pub fn is_identity(&self) -> bool {
+        *self == Matrix::IDENTITY
+    }
+
+    /// Maps a point through this transform.
+    pub fn apply(&self, p: Offset) -> Offset {
+        Offset::new(self.sx * p.dx + self.kx * p.dy + self.tx, self.ky * p.dx + self.sy * p.dy + self.ty)
+    }
+
+    /// The inverse, or `None` when the transform collapses to a line or point.
+    pub fn invert(&self) -> Option<Matrix> {
+        let det = self.sx * self.sy - self.kx * self.ky;
+        if det.abs() < 1e-9 {
+            return None;
+        }
+        let inv = 1.0 / det;
+        Some(Matrix {
+            sx: self.sy * inv,
+            ky: -self.ky * inv,
+            kx: -self.kx * inv,
+            sy: self.sx * inv,
+            tx: (self.kx * self.ty - self.sy * self.tx) * inv,
+            ty: (self.ky * self.tx - self.sx * self.ty) * inv,
+        })
+    }
+
+    fn to_skia(self) -> Transform {
+        Transform::from_row(self.sx, self.ky, self.kx, self.sy, self.tx, self.ty)
+    }
 }
 
 fn sk_color(c: Color, opacity: f32) -> tiny_skia::Color {
@@ -244,6 +341,7 @@ impl Canvas {
             clips: Vec::new(),
             mask: None,
             opacity: Vec::new(),
+            layers: Vec::new(),
             text_log: None,
         }
     }
@@ -569,4 +667,40 @@ impl Canvas {
     pub fn pop_opacity(&mut self) {
         self.opacity.pop();
     }
+
+    /// Starts painting into an offscreen group. Everything drawn until the
+    /// matching [`Canvas::pop_layer`] is composited back through a transform,
+    /// which is how rotation, scale and group opacity are applied to text and
+    /// images as well as to shapes.
+    pub fn push_layer(&mut self) {
+        let Some(fresh) = Pixmap::new(self.pixmap.width(), self.pixmap.height()) else { return };
+        let saved = Layer {
+            pixmap: std::mem::replace(&mut self.pixmap, fresh),
+            clips: std::mem::take(&mut self.clips),
+            mask: self.mask.take(),
+            opacity: std::mem::take(&mut self.opacity),
+        };
+        self.layers.push(saved);
+    }
+
+    /// Composites the group started by [`Canvas::push_layer`] back onto the
+    /// canvas through `matrix` (in logical pixels).
+    pub fn pop_layer(&mut self, matrix: Matrix) {
+        let Some(saved) = self.layers.pop() else { return };
+        let layer = std::mem::replace(&mut self.pixmap, saved.pixmap);
+        self.clips = saved.clips;
+        self.mask = saved.mask;
+        self.opacity = saved.opacity;
+        // The layer holds device pixels, so the logical transform is conjugated
+        // by the device scale before it is applied.
+        let s = self.scale;
+        let device = Transform::from_scale(s, s).pre_concat(matrix.to_skia()).pre_concat(Transform::from_scale(1.0 / s, 1.0 / s));
+        let paint = PixmapPaint {
+            opacity: self.global_opacity(),
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..PixmapPaint::default()
+        };
+        self.pixmap.draw_pixmap(0, 0, layer.as_ref(), &paint, device, self.mask.as_ref());
+    }
+
 }

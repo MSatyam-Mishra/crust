@@ -515,6 +515,8 @@ impl State for TextFieldState {
             on_changed: widget.on_changed.clone(),
             on_submitted: widget.on_submitted.clone(),
             focus_id: Some(focus_id),
+            // The Material selection tint is the primary colour at low opacity.
+            selection_color: cs.primary.with_opacity(0.35),
         };
         let border = if focused { BorderSide::new(cs.primary, 2.0) } else { BorderSide::new(cs.outline, 1.0) };
         let field = FocusRegion {

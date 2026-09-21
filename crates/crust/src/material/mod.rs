@@ -9,7 +9,7 @@ mod scaffold;
 mod theme;
 mod tooltip;
 
-pub use self::app::{MaterialApp, MaterialPageRoute, Navigator, NavigatorState};
+pub use self::app::{MaterialApp, MaterialPageRoute, Navigator, NavigatorState, PageTransition};
 pub use self::buttons::{
     ButtonStyle, ElevatedButton, FilledButton, FloatingActionButton, IconButton, InkWell, Material, OutlinedButton,
     TextButton,

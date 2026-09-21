@@ -6,13 +6,11 @@ use std::rc::Rc;
 use crate::canvas::Canvas;
 use crate::color::Color;
 use crate::framework::{
-    BuildContext, ElementId, IntoWidget, RenderObjectWidget, State, StateContext, StatefulWidget, StatelessWidget,
-    Widget,
+    BuildContext, ElementId, IntoWidget, RenderObjectWidget, State, StateContext, StatefulWidget, Widget,
 };
 use crate::geometry::{Axis, BoxConstraints, EdgeInsets, Offset, Rect, Size};
 use crate::render::{HitTarget, HitTestResult, RenderObject};
 use crate::widgets::basic::Padding;
-use crate::widgets::layout::{CrossAxisAlignment, Flex, MainAxisSize};
 
 /// A box in which a single widget can be scrolled (mouse wheel / touchpad).
 pub struct SingleChildScrollView {
@@ -167,65 +165,5 @@ impl RenderObject for RenderViewport {
         self.child.hit_test(position + self.scroll_offset(), result);
         result.add(self.id, HitTarget::Scroll(self.axis, self.on_scroll.clone()));
         true
-    }
-}
-
-/// A scrollable list of widgets.
-pub struct ListView {
-    children: ListChildren,
-    padding: Option<EdgeInsets>,
-    scroll_direction: Axis,
-}
-
-type IndexedWidgetBuilder = Rc<dyn Fn(&mut BuildContext, usize) -> Widget>;
-
-enum ListChildren {
-    Fixed(Vec<Widget>),
-    Builder(usize, IndexedWidgetBuilder),
-}
-
-impl ListView {
-    pub fn new(children: Vec<Widget>) -> Self {
-        ListView { children: ListChildren::Fixed(children), padding: None, scroll_direction: Axis::Vertical }
-    }
-
-    /// Builds `item_count` children on demand: `ListView::builder(n, |context, index| ...)`.
-    pub fn builder<F, W, M>(item_count: usize, item_builder: F) -> Self
-    where
-        F: Fn(&mut BuildContext, usize) -> W + 'static,
-        W: IntoWidget<M>,
-    {
-        ListView {
-            children: ListChildren::Builder(item_count, Rc::new(move |cx, i| item_builder(cx, i).into_widget())),
-            padding: None,
-            scroll_direction: Axis::Vertical,
-        }
-    }
-
-    pub fn padding(mut self, padding: EdgeInsets) -> Self {
-        self.padding = Some(padding);
-        self
-    }
-
-    pub fn scroll_direction(mut self, axis: Axis) -> Self {
-        self.scroll_direction = axis;
-        self
-    }
-}
-
-impl StatelessWidget for ListView {
-    fn build(&self, context: &mut BuildContext) -> Widget {
-        let children = match &self.children {
-            ListChildren::Fixed(c) => c.clone(),
-            ListChildren::Builder(n, b) => (0..*n).map(|i| b(context, i)).collect(),
-        };
-        let list = Flex::new(self.scroll_direction, children)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .main_axis_size(MainAxisSize::Min);
-        let mut view = SingleChildScrollView::new(list).scroll_direction(self.scroll_direction);
-        if let Some(p) = self.padding {
-            view = view.padding(p);
-        }
-        view.into_widget()
     }
 }

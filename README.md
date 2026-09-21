@@ -542,9 +542,11 @@ and `hover`. See [crates/crust/tests/widget_test.rs](crates/crust/tests/widget_t
 crates/
 ├── crust/          the framework  (package:flutter)
 │   ├── framework.rs    widgets, State, BuildContext, keys
+│   ├── animation.rs    AnimationController, curves, tweens
 │   ├── render.rs       RenderObject, hit testing
 │   ├── pipeline.rs     build → layout → paint, input dispatch
-│   ├── canvas.rs       the painting engine
+│   ├── canvas.rs       the painting engine (paths, text, layers)
+│   ├── services.rs     the system clipboard
 │   ├── widgets/        core widgets
 │   ├── material/       Material 3 widgets and theming
 │   ├── swiftui.rs      SwiftUI-style views and modifiers
@@ -557,25 +559,119 @@ examples/
 └── settings/       swift! syntax: NavigationStack, List, Toggle, bindings
 ```
 
+## Animations
+
+`AnimationController` drives a value over time. Keep one in your `State`; the
+engine ticks every live controller and schedules the next frame for you, so
+there is no `vsync` or `TickerProvider` to thread through.
+
+```rust
+struct FaderState { controller: AnimationController }
+
+impl State for FaderState {
+    type Widget = Fader;
+
+    fn init_state(&mut self, _widget: &Fader) {
+        self.controller = AnimationController::new(Duration::from_millis(400));
+        self.controller.forward();           // also: reverse, repeat, repeat_reverse, toggle
+    }
+
+    fn dispose(&mut self) { self.controller.dispose(); }
+
+    fn build(&self, _context: &mut StateContext<Self>) -> Widget {
+        let fade = self.controller.curved(Curve::EaseInOut);
+        FadeTransition::new(fade, Text::new("Hello")).into_widget()
+    }
+}
+```
+
+* **Curves**: `Curve::EaseInOut`, `FastOutSlowIn`, `BounceOut`, `ElasticOut`,
+  `Cubic(..)`, `Interval(start, end, &curve)`, and the rest of Flutter's set.
+* **Tweens**: `controller.drive(Tween::new(begin, end))` interpolates anything
+  that implements `Lerp` — `f32`, `Color`, `Offset`, `Size`, `EdgeInsets`,
+  `Alignment`, `BorderRadius`, `BoxDecoration`, `Option<T>`.
+* **Transitions**: `FadeTransition`, `SlideTransition`, `ScaleTransition`,
+  `RotationTransition`, `SizeTransition`, `AlignTransition`, `AnimatedBuilder`,
+  and the general `Transform` widget.
+* **Implicit animations** own their controller — give them a new value and they
+  animate to it: `AnimatedContainer`, `AnimatedOpacity`, `AnimatedPadding`,
+  `AnimatedAlign`, `AnimatedSwitcher`, `TweenAnimationBuilder`.
+* **Page transitions**: `MaterialApp::new().page_transition(PageTransition::SlideRight)`,
+  or per route with `MaterialPageRoute::new(..).transition(..)`. Choose
+  `SlideRight`, `SlideUp`, `Fade`, `FadeScale` or `None`.
+
+`Transform`, and so scale and rotation, paints through an offscreen layer, so
+text and images transform correctly along with shapes.
+
+In tests, animation time is virtual: `tester.pump_for(Duration::from_millis(150))`
+advances it in 16 ms frames and `tester.pump_and_settle()` runs until nothing is
+animating, so a slow machine can never change a result.
+
+## Long lists
+
+`ListView::builder` is virtualized: only the items inside the viewport (plus a
+250 px cache either side) are ever built, laid out or painted, so the item count
+can be arbitrarily large.
+
+```rust
+ListView::builder(1_000_000, |_context, index| ListTile::new().title(Text::new(format!("Row {index}"))))
+```
+
+Item extents are learned during layout; items not yet seen are assumed to be the
+average of the ones already measured, so the scroll extent converges as you
+scroll. When every row is the same height, say so and the maths is exact from
+the first frame with no measuring at all:
+
+```rust
+ListView::builder(n, build_row).item_extent(56.0)
+```
+
+`ListView::separated(n, row, separator)` and `.shrink_wrap(true)` (for short
+lists that should size to their content) are there too.
+
+## Text selection and the clipboard
+
+`TextField` supports the selection gestures people expect: drag to select,
+double press for a word, triple press for everything, shift with the arrow keys
+or Home/End to extend, and Ctrl (Cmd on macOS) + A/C/X/V.
+
+```rust
+let controller = TextEditingController::with_text("hello world");
+controller.set_selection(TextSelection::new(0, 5));
+controller.copy();                       // also cut(), paste(), select_all()
+Clipboard::set_data("anything");         // the system clipboard, like Flutter's Clipboard
+```
+
+The clipboard is the real system one on desktop and on Android (through
+`ClipboardManager`). Under `WidgetTester` it is kept inside the process, so
+running tests never reads or overwrites the clipboard of whoever runs them.
+
 ## Status and roadmap
 
 Crust is an early prototype. Works today: **Windows, macOS and Linux desktop,
 and Android**.
 
+The unchecked items below are the honest list of what is missing; each is a
+substantial piece of work rather than a loose end.
+
 Next steps, roughly in order:
 
-- [ ] GPU renderer backend (wgpu + Vello) for large, animated UIs
-- [ ] Animations (`AnimationController`, implicit animations, page transitions)
-- [ ] Hot reload
-- [ ] Web target (render into a `<canvas>` via WebAssembly; still no DOM widgets)
+- [x] Animations (`AnimationController`, curves, tweens, implicit animations,
+      transitions, page transitions)
+- [x] Virtualized `ListView.builder` (only visible items are built)
+- [x] Text selection and clipboard (drag, double/triple press, shift+arrows,
+      Ctrl/Cmd + A/C/X/V)
 - [x] Android (NativeActivity, touch, soft keyboard, back button)
-- [ ] iOS target
 - [x] Android assets, custom fonts, safe-area insets
 - [x] Android App Bundles, split APKs, release signing
+- [ ] GPU renderer backend (wgpu + Vello) for large, animated UIs
+- [ ] Hot reload
+- [ ] Web target (render into a `<canvas>` via WebAssembly; still no DOM widgets)
+- [ ] iOS target
 - [ ] Android IME composition
 - [ ] Full text shaping (complex scripts, emoji, font fallback) and `fonts:` in pubspec
 - [ ] Incremental rebuilds and relayout (only dirty subtrees)
-- [ ] Virtualized `ListView.builder`, text selection and clipboard, accessibility
+- [ ] Accessibility
 
 [tiny-skia]: https://github.com/RazrFalcon/tiny-skia
 [fontdue]: https://github.com/mooman219/fontdue

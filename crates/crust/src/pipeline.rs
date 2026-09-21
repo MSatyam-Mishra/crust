@@ -11,7 +11,7 @@ use crate::color::Color;
 use crate::framework::{build_root, mark_needs_build, take_needs_build, AppShared, ElementId, MediaQueryData, Widget};
 use crate::geometry::{Axis, BoxConstraints, EdgeInsets, Offset, Size};
 use crate::input::{KeyEvent, LogicalKey, MouseCursor};
-use crate::render::{HitTarget, HitTestResult, MouseHandlers, RenderObject, TapHandlers};
+use crate::render::{HitTarget, HitTestResult, MouseHandlers, RenderObject, TapHandlers, TextSelectionHandlers};
 
 pub(crate) struct Pipeline {
     root: Widget,
@@ -25,6 +25,12 @@ pub(crate) struct Pipeline {
     cursor_pos: Option<Offset>,
     hovered: Vec<(ElementId, Rc<MouseHandlers>)>,
     pressed: Option<(ElementId, Rc<TapHandlers>)>,
+    /// The text being selected by dragging, if the pointer is down on some.
+    text_drag: Option<(ElementId, Rc<TextSelectionHandlers>)>,
+    /// Whether the pointer is currently down, so moves can be told from hovers.
+    pointer_is_down: bool,
+    /// Where and when the last press landed, for detecting double and triple clicks.
+    last_click: Option<(std::time::Instant, Offset, u32)>,
     cursor: MouseCursor,
 }
 
@@ -42,6 +48,9 @@ impl Pipeline {
             cursor_pos: None,
             hovered: Vec::new(),
             pressed: None,
+            text_drag: None,
+            pointer_is_down: false,
+            last_click: None,
             cursor: MouseCursor::Basic,
         }
     }
@@ -76,6 +85,11 @@ impl Pipeline {
 
     /// Rebuilds the widget tree if needed and lays it out for `size` (logical pixels).
     pub fn update(&mut self, size: Size, scale: f32) {
+        // Advance animations first: a running controller dirties the tree, so
+        // the rebuild below paints the new frame of the animation.
+        if crate::animation::tick_frame() {
+            crate::runtime::request_animation_frame();
+        }
         if size != self.size || scale != self.scale {
             self.size = size;
             self.scale = scale;
@@ -111,7 +125,37 @@ impl Pipeline {
 
     pub fn pointer_move(&mut self, position: Option<Offset>) {
         self.cursor_pos = position;
+        // Dragging across text extends the selection rather than hovering.
+        if let (Some(pos), true) = (position, self.pointer_is_down) {
+            if let Some((id, handlers)) = self.text_drag.clone() {
+                let hit = self.hit_test(pos);
+                let index = hit.entries.iter().find_map(|e| match &e.target {
+                    HitTarget::Text(index, _) if e.id == id => Some(*index),
+                    _ => None,
+                });
+                if let Some(index) = index {
+                    (handlers.on_select_extend)(index);
+                }
+            }
+        }
         self.refresh_hover();
+    }
+
+    /// How many presses in a row landed at roughly the same spot: 1, 2 or 3.
+    fn click_count(&mut self, pos: Offset) -> u32 {
+        const DOUBLE_CLICK_TIME: std::time::Duration = std::time::Duration::from_millis(400);
+        const DOUBLE_CLICK_SLOP: f32 = 4.0;
+        let now = std::time::Instant::now();
+        let count = match self.last_click {
+            Some((at, at_pos, n))
+                if now.duration_since(at) < DOUBLE_CLICK_TIME && (pos - at_pos).distance() < DOUBLE_CLICK_SLOP =>
+            {
+                n % 3 + 1
+            }
+            _ => 1,
+        };
+        self.last_click = Some((now, pos, count));
+        count
     }
 
     fn refresh_hover(&mut self) {
@@ -151,7 +195,16 @@ impl Pipeline {
 
     pub fn pointer_down(&mut self, pos: Offset) {
         self.cursor_pos = Some(pos);
+        self.pointer_is_down = true;
         let result = self.hit_test(pos);
+        let clicks = self.click_count(pos);
+        self.text_drag = result.entries.iter().find_map(|e| match &e.target {
+            HitTarget::Text(index, handlers) => {
+                (handlers.on_select_start)(*index, clicks);
+                Some((e.id, handlers.clone()))
+            }
+            _ => None,
+        });
         let focus = result.entries.iter().find(|e| matches!(e.target, HitTarget::Focus)).map(|e| e.id);
         if self.shared.focused.get() != focus {
             self.shared.focused.set(focus);
@@ -171,6 +224,8 @@ impl Pipeline {
 
     pub fn pointer_up(&mut self, pos: Offset) {
         self.cursor_pos = Some(pos);
+        self.pointer_is_down = false;
+        self.text_drag = None;
         let Some((id, old)) = self.pressed.take() else { return };
         let result = self.hit_test(pos);
         let current = result.entries.iter().find_map(|e| match &e.target {
@@ -196,6 +251,8 @@ impl Pipeline {
 
     /// Abandons the current press (e.g. a touch that turned into a scroll drag).
     pub fn cancel_press(&mut self) {
+        self.pointer_is_down = false;
+        self.text_drag = None;
         if let Some((_, handlers)) = self.pressed.take() {
             if let Some(cb) = &handlers.on_tap_cancel {
                 cb();

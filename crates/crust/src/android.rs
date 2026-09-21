@@ -78,3 +78,80 @@ pub fn set_app(app: AndroidApp) {
 pub(crate) fn app() -> AndroidApp {
     APP.get().cloned().expect("crust: no AndroidApp; mark your `fn main` with #[crust::main]")
 }
+
+// ---------------------------------------------------------------------------
+// Clipboard (android.content.ClipboardManager, over JNI)
+// ---------------------------------------------------------------------------
+
+use jni::objects::{JObject, JString};
+use jni::JNIEnv;
+
+/// Runs `f` with a JNI environment attached and the activity as a `Context`.
+/// Returns `None` if the VM is unavailable or Java threw.
+fn with_activity<T>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<T>) -> Option<T> {
+    let app = APP.get()?;
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+    let result = f(&mut env, &activity);
+    if result.is_err() {
+        // Leave the thread clean for the next call.
+        let _ = env.exception_clear();
+    }
+    result.ok()
+}
+
+/// `context.getSystemService("clipboard")`.
+fn clipboard_manager<'a>(env: &mut JNIEnv<'a>, activity: &JObject) -> jni::errors::Result<JObject<'a>> {
+    let name = env.new_string("clipboard")?;
+    env.call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[(&name).into()])?.l()
+}
+
+pub(crate) fn set_clipboard(text: &str) {
+    with_activity(|env, activity| {
+        let manager = clipboard_manager(env, activity)?;
+        let label = env.new_string("crust")?;
+        let value = env.new_string(text)?;
+        let clip = env
+            .call_static_method(
+                "android/content/ClipData",
+                "newPlainText",
+                "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                &[(&label).into(), (&value).into()],
+            )?
+            .l()?;
+        env.call_method(&manager, "setPrimaryClip", "(Landroid/content/ClipData;)V", &[(&clip).into()])?;
+        Ok(())
+    });
+}
+
+pub(crate) fn get_clipboard() -> Option<String> {
+    with_activity(|env, activity| {
+        let manager = clipboard_manager(env, activity)?;
+        let clip = env.call_method(&manager, "getPrimaryClip", "()Landroid/content/ClipData;", &[])?.l()?;
+        if clip.is_null() {
+            return Ok(None);
+        }
+        if env.call_method(&clip, "getItemCount", "()I", &[])?.i()? < 1 {
+            return Ok(None);
+        }
+        let item = env
+            .call_method(&clip, "getItemAt", "(I)Landroid/content/ClipData$Item;", &[0i32.into()])?
+            .l()?;
+        // coerceToText turns URIs and intents into something displayable too.
+        let text = env
+            .call_method(
+                &item,
+                "coerceToText",
+                "(Landroid/content/Context;)Ljava/lang/CharSequence;",
+                &[activity.into()],
+            )?
+            .l()?;
+        if text.is_null() {
+            return Ok(None);
+        }
+        let string = env.call_method(&text, "toString", "()Ljava/lang/String;", &[])?.l()?;
+        Ok(Some(env.get_string(&JString::from(string))?.into()))
+    })
+    .flatten()
+}

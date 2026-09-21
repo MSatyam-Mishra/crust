@@ -27,6 +27,7 @@
 
 #[cfg(target_os = "android")]
 pub mod android;
+pub mod animation;
 pub mod assets;
 pub mod canvas;
 pub mod color;
@@ -38,6 +39,7 @@ pub mod http;
 pub mod input;
 pub mod material;
 pub mod render;
+pub mod services;
 pub mod runtime;
 pub mod swiftui;
 pub mod testing;

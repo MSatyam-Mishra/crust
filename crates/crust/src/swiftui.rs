@@ -900,6 +900,7 @@ impl State for TextFieldState {
             on_changed: Some(Rc::new(move |text: String| binding.set(text))),
             on_submitted: None,
             focus_id: None,
+            selection_color: accent.with_opacity(0.35),
         };
         MouseRegion::new(Align::new(Alignment::CENTER_LEFT, editable).height_factor(1.0))
             .cursor(MouseCursor::Text)

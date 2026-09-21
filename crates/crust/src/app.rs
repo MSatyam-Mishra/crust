@@ -311,6 +311,9 @@ impl ApplicationHandler<()> for Runner {
         let context = softbuffer::Context::new(window.clone()).expect("crust: failed to create graphics context");
         let surface = softbuffer::Surface::new(&context, window.clone()).expect("crust: failed to create surface");
         window.request_redraw();
+        // The app may have been suspended for minutes; don't let animations
+        // see that as one enormous frame.
+        crate::animation::reset_clock();
         self.surface = Some(Surface { window, surface });
     }
 

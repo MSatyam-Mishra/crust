@@ -109,12 +109,15 @@ fn navigator_pushes_and_pops_routes() {
     let mut tester = WidgetTester::new(NavApp);
     assert!(tester.has_text("Home"));
     tester.tap_text("Open details");
+    // The page slides in, so both routes are on screen until it settles.
     assert!(tester.has_text("Detail page"));
+    tester.pump_and_settle();
     assert!(!tester.has_text("Home"), "the home route should be hidden");
     snapshot(&tester, "nav_details");
 
     // AppBar shows an automatic back button (40x40 IconButton centered in a 56px leading slot).
     tester.tap_at(Offset::new(28.0, 32.0));
+    tester.pump_and_settle();
     assert!(tester.has_text("Home"));
     assert!(!tester.has_text("Detail page"));
 }

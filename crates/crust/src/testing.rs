@@ -16,11 +16,16 @@
 //! The tester drives the same engine pipeline as a real window — build,
 //! layout, paint, hit testing and input dispatch — without opening a window.
 
+use std::time::Duration;
+
 use crate::canvas::Canvas;
 use crate::framework::IntoWidget;
 use crate::geometry::{Offset, Rect, Size};
 use crate::input::{KeyEvent, LogicalKey};
 use crate::pipeline::Pipeline;
+
+/// One frame of virtual time, at the 60 fps the engine targets.
+const FRAME_SECONDS: f32 = 1.0 / 60.0;
 
 pub struct WidgetTester {
     pipeline: Pipeline,
@@ -38,6 +43,11 @@ impl WidgetTester {
 
     pub fn with_size<M>(app: impl IntoWidget<M>, size: Size) -> Self {
         let scale = 1.0;
+        // Tests own the animation clock, so a slow machine can never change
+        // how far an animation has progressed.
+        crate::animation::set_manual_clock(true);
+        // Tests must not read or overwrite the real clipboard of whoever runs them.
+        crate::services::set_isolated(true);
         let mut tester = WidgetTester {
             pipeline: Pipeline::new(app.into_widget()),
             size,
@@ -55,7 +65,8 @@ impl WidgetTester {
         self.pump();
     }
 
-    /// Rebuilds, lays out and paints until the tree is stable (Flutter's `pumpAndSettle`).
+    /// Rebuilds, lays out and paints one frame, without advancing animations.
+    /// Rebuilds are repeated until the tree stops dirtying itself.
     pub fn pump(&mut self) {
         for _ in 0..16 {
             self.pipeline.update(self.size, self.scale);
@@ -66,6 +77,34 @@ impl WidgetTester {
         self.canvas.record_text();
         self.pipeline.paint(&mut self.canvas);
         self.texts = self.canvas.take_text_log();
+    }
+
+    /// Advances animations by `duration` in 16 ms frames, like Flutter's
+    /// `tester.pump(duration)`. Animation time is virtual, so the result does
+    /// not depend on how fast the machine running the test is.
+    pub fn pump_for(&mut self, duration: Duration) {
+        let mut left = duration.as_secs_f32();
+        while left > 0.0 {
+            let step = left.min(FRAME_SECONDS);
+            crate::animation::advance(step);
+            left -= step;
+            self.pump();
+        }
+    }
+
+    /// Pumps frames until no animation is running — Flutter's `pumpAndSettle`.
+    ///
+    /// Panics if animations are still running after 10 seconds of virtual time,
+    /// which usually means something is repeating forever.
+    pub fn pump_and_settle(&mut self) {
+        for _ in 0..(10.0 / FRAME_SECONDS) as u32 {
+            if !crate::animation::any_animating() {
+                self.pump();
+                return;
+            }
+            self.pump_for(Duration::from_secs_f32(FRAME_SECONDS));
+        }
+        panic!("pump_and_settle() timed out: an animation is still running after 10s");
     }
 
     /// Taps at a position in logical pixels.
@@ -123,6 +162,57 @@ impl WidgetTester {
         self.pump();
     }
 
+    /// Sends a key with Shift held, for extending a selection.
+    pub fn send_key_with_shift(&mut self, key: LogicalKey) {
+        self.pipeline.key(&KeyEvent { key, text: None, ctrl: false, shift: true, alt: false, meta: false });
+        self.pump();
+    }
+
+    /// Sends Ctrl (Cmd on macOS) plus a character, such as `"c"` for copy.
+    pub fn send_shortcut(&mut self, character: &str) {
+        self.pipeline.key(&KeyEvent {
+            key: LogicalKey::Character(character.to_string()),
+            text: Some(character.to_string()),
+            ctrl: true,
+            shift: false,
+            alt: false,
+            meta: false,
+        });
+        self.pump();
+    }
+
+    /// Presses the pointer without releasing it, so a drag can follow.
+    pub fn press_at(&mut self, position: Offset) {
+        self.pipeline.pointer_move(Some(position));
+        self.pipeline.pointer_down(position);
+        self.pump();
+    }
+
+    /// Moves the pointer while it is pressed (a drag).
+    pub fn drag_to(&mut self, position: Offset) {
+        self.pipeline.pointer_move(Some(position));
+        self.pump();
+    }
+
+    /// Releases a press started with [`WidgetTester::press_at`].
+    pub fn release_at(&mut self, position: Offset) {
+        self.pipeline.pointer_up(position);
+        self.pump();
+    }
+
+    /// Presses twice in quick succession, which selects a word in text.
+    pub fn double_tap_at(&mut self, position: Offset) {
+        self.tap_at(position);
+        self.tap_at(position);
+    }
+
+    /// Presses three times, which selects everything in a text field.
+    pub fn triple_tap_at(&mut self, position: Offset) {
+        self.tap_at(position);
+        self.tap_at(position);
+        self.tap_at(position);
+    }
+
     /// Bounds of the first painted text run exactly equal to `text`.
     pub fn find_text(&self, text: &str) -> Option<Rect> {
         self.texts.iter().find(|(t, _)| t == text).map(|(_, r)| *r)
@@ -135,6 +225,11 @@ impl WidgetTester {
     /// Every text run painted in the last frame, top to bottom.
     pub fn texts(&self) -> Vec<String> {
         self.texts.iter().map(|(t, _)| t.clone()).collect()
+    }
+
+    /// Whether any animation is still running (what `pump_and_settle` waits for).
+    pub fn is_animating(&self) -> bool {
+        crate::animation::any_animating()
     }
 
     pub fn window_title(&self) -> Option<String> {
