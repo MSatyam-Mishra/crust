@@ -638,16 +638,19 @@ pub(crate) fn glyph(face: usize, c: char, px: f32) -> Rc<Glyph> {
 }
 
 /// The advance width of `c` in logical pixels.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
 pub(crate) fn advance(face: usize, c: char, px: f32) -> f32 {
     with_fonts(|fs| fs.advance(face, c, px))
 }
 
 /// The font file behind a face, used by the GPU backend.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
 pub(crate) fn font_data(face: usize) -> Option<std::sync::Arc<[u8]>> {
     with_fonts(|fs| fs.font_data(face))
 }
 
 /// The glyph id of `c` in `face`, used by the GPU backend.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
 pub(crate) fn glyph_index(face: usize, c: char) -> u16 {
     with_fonts(|fs| fs.glyph_index(face, c))
 }

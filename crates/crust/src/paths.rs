@@ -84,7 +84,7 @@ fn platform_data_dir() -> Option<PathBuf> {
     let name = app_name();
     #[cfg(windows)]
     {
-        return std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(&name));
+        std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(&name))
     }
     #[cfg(target_os = "macos")]
     {

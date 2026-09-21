@@ -260,6 +260,18 @@ impl WidgetTester {
         self.find_text(text).is_some()
     }
 
+    /// The names of the painting commands the last frame records for the GPU
+    /// backend, such as `Rect`, `Glyphs` or `PushClip`.
+    ///
+    /// This is what the Vello backend replays, so tests can check that widgets
+    /// record what they paint even on machines without a GPU.
+    pub fn display_list_summary(&mut self) -> Vec<String> {
+        let (width, height) = (self.size.width.ceil() as u32, self.size.height.ceil() as u32);
+        let mut canvas = crate::canvas::Canvas::recording(width, height, self.scale);
+        self.pipeline.paint(&mut canvas);
+        canvas.take_display_list().iter().map(|c| c.name().to_string()).collect()
+    }
+
     /// Every text run painted in the last frame, top to bottom.
     pub fn texts(&self) -> Vec<String> {
         self.texts.iter().map(|(t, _)| t.clone()).collect()

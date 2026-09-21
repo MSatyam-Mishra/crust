@@ -136,6 +136,7 @@ impl Path {
     }
 
     /// The commands that make up this path (used by the GPU backend).
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     pub(crate) fn commands(&self) -> &[PathCmd] {
         &self.cmds
     }
@@ -222,6 +223,7 @@ impl ImageData {
     }
 
     /// The decoded pixels as premultiplied RGBA, for the GPU backend.
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     pub(crate) fn rgba_bytes(&self) -> Vec<u8> {
         self.pixmap.data().to_vec()
     }
@@ -238,7 +240,11 @@ impl ImageData {
 
 /// One painting operation, recorded when the canvas builds a display list for
 /// the GPU backend instead of rasterizing straight away.
+///
+/// Only the GPU backend reads the contents; the tester records them too, which
+/// is why they exist in CPU-only builds.
 #[derive(Clone, Debug)]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
 pub(crate) enum Command {
     Clear(Color),
     Rect { rect: Rect, radius: f32, color: Color },
@@ -259,8 +265,34 @@ pub(crate) enum Command {
     PopLayer(Matrix),
 }
 
+impl Command {
+    /// The command's name, for tests and debugging.
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Command::Clear(_) => "Clear",
+            Command::Rect { .. } => "Rect",
+            Command::StrokeRect { .. } => "StrokeRect",
+            Command::Circle { .. } => "Circle",
+            Command::StrokeCircle { .. } => "StrokeCircle",
+            Command::Line { .. } => "Line",
+            Command::FillPath { .. } => "FillPath",
+            Command::StrokePath { .. } => "StrokePath",
+            Command::Shadow { .. } => "Shadow",
+            Command::Image { .. } => "Image",
+            Command::Glyphs(_) => "Glyphs",
+            Command::PushClip { .. } => "PushClip",
+            Command::PopClip => "PopClip",
+            Command::PushOpacity(_) => "PushOpacity",
+            Command::PopOpacity => "PopOpacity",
+            Command::PushLayer => "PushLayer",
+            Command::PopLayer(_) => "PopLayer",
+        }
+    }
+}
+
 /// A run of positioned glyphs in one font, size and color.
 #[derive(Clone, Debug)]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
 pub(crate) struct GlyphRun {
     pub face: usize,
     /// Font size in logical pixels.

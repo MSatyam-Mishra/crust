@@ -703,6 +703,36 @@ examples/
 └── settings/       swift! syntax: NavigationStack, List, Toggle, bindings
 ```
 
+## Rendering backends
+
+Crust paints every pixel itself, through one of two backends.
+
+**CPU (default).** A software rasterizer ([tiny-skia] and [fontdue]) drawing
+into a pixel buffer that is blitted to the window with [softbuffer]. It needs no
+drivers and works everywhere, including virtual machines and old hardware.
+
+**GPU (opt-in).** The same painting calls are recorded into a display list and
+replayed into a [Vello](https://github.com/linebender/vello) scene, so shapes,
+images and glyphs are rasterized by compute shaders through [wgpu]. Turn it on
+in `pubspec.yaml`:
+
+```yaml
+crust:
+  renderer: gpu      # cpu (default) or gpu
+```
+
+Widgets and `Canvas` code do not change; only the backend does. If the machine
+has no usable adapter, or the driver rejects the surface, Crust prints one line
+and continues on the CPU renderer, so an app never fails to start because of
+graphics drivers. `CRUST_RENDERER=cpu` (or `gpu`) overrides the choice at run
+time, which is handy when comparing the two.
+
+Status: verified on Windows desktop. Android falls back to the CPU renderer on
+the emulator (it has no Vulkan device, and Vello cannot configure its GLES
+surface); real Android devices with Vulkan have not been tested yet. The GPU
+backend adds wgpu and Vello to the build, so compile times and binary size grow
+noticeably — that is why it is opt-in.
+
 ## Animations
 
 `AnimationController` drives a value over time. Keep one in your `State`; the
@@ -808,7 +838,8 @@ Next steps, roughly in order:
 - [x] Android (NativeActivity, touch, soft keyboard, back button)
 - [x] Android assets, custom fonts, safe-area insets
 - [x] Android App Bundles, split APKs, release signing
-- [ ] GPU renderer backend (wgpu + Vello) for large, animated UIs
+- [x] GPU renderer backend (wgpu + Vello), opt-in with `renderer: gpu`
+      (desktop; Android still falls back to the CPU renderer)
 - [ ] Hot reload
 - [ ] Web target (render into a `<canvas>` via WebAssembly; still no DOM widgets)
 - [ ] iOS target
@@ -821,3 +852,4 @@ Next steps, roughly in order:
 [fontdue]: https://github.com/mooman219/fontdue
 [winit]: https://github.com/rust-windowing/winit
 [softbuffer]: https://github.com/rust-windowing/softbuffer
+[wgpu]: https://wgpu.rs

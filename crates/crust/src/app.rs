@@ -95,6 +95,8 @@ pub fn run_app_with<M>(options: WindowOptions, app: impl IntoWidget<M>) {
         animating: false,
         #[cfg(feature = "gpu")]
         gpu: None,
+        #[cfg(feature = "gpu")]
+        gpu_unavailable: false,
     };
     event_loop.run_app(&mut runner).expect("crust: event loop terminated with an error");
 }
@@ -122,10 +124,14 @@ struct Runner {
     /// The GPU backend, when it is available and wanted.
     #[cfg(feature = "gpu")]
     gpu: Option<crate::gpu::GpuBackend>,
+    /// Set once the GPU backend has been ruled out for this window.
+    #[cfg(feature = "gpu")]
+    gpu_unavailable: bool,
 }
 
 /// Whether the GPU backend should be used: on by default when the `gpu`
 /// feature is compiled in, unless `CRUST_RENDERER=cpu` says otherwise.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
 fn wants_gpu() -> bool {
     match std::env::var("CRUST_RENDERER") {
         Ok(value) => value.eq_ignore_ascii_case("gpu"),
@@ -170,9 +176,12 @@ impl Runner {
         }
 
         #[cfg(feature = "gpu")]
-        if self.gpu.is_some() {
-            self.draw_frame_gpu(w.get(), h.get());
-            return;
+        {
+            self.start_gpu(w.get(), h.get());
+            if self.gpu.is_some() {
+                self.draw_frame_gpu(w.get(), h.get());
+                return;
+            }
         }
 
         let mut canvas = match self.canvas.take() {
@@ -193,6 +202,37 @@ impl Runner {
         self.canvas = Some(canvas);
     }
 
+    /// Brings up the GPU backend the first time a frame is drawn. Drivers can
+    /// fail in ways that panic (wgpu treats validation errors as bugs), so this
+    /// is isolated: anything going wrong just means the CPU renderer is used.
+    #[cfg(feature = "gpu")]
+    fn start_gpu(&mut self, width: u32, height: u32) {
+        if self.gpu.is_some() || self.gpu_unavailable || !wants_gpu() {
+            return;
+        }
+        let Some(window) = self.surface.as_ref().map(|s| s.window.clone()) else { return };
+        let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::gpu::GpuBackend::new(window, width, height)
+        }));
+        match started {
+            Ok(Ok(gpu)) => {
+                self.gpu = Some(gpu);
+                println!("crust: drawing with the GPU backend (wgpu + Vello)");
+            }
+            Ok(Err(e)) => {
+                eprintln!("crust: GPU renderer unavailable ({e}); using the CPU renderer");
+                self.gpu_unavailable = true;
+            }
+            Err(_) => {
+                eprintln!("crust: the GPU driver rejected the surface; using the CPU renderer");
+                self.gpu_unavailable = true;
+            }
+        }
+        if self.gpu.is_none() {
+            self.create_cpu_surface();
+        }
+    }
+
     /// Paints the frame by recording a display list and replaying it into Vello.
     #[cfg(feature = "gpu")]
     fn draw_frame_gpu(&mut self, width: u32, height: u32) {
@@ -202,12 +242,20 @@ impl Runner {
         let commands = canvas.take_display_list();
         let background = crate::pipeline::background_color(&commands);
         let Some(gpu) = self.gpu.as_mut() else { return };
-        gpu.resize(width, height);
-        if let Err(e) = gpu.render(&commands, self.scale, background) {
-            eprintln!("crust: {e}; falling back to the CPU renderer");
-            self.gpu = None;
-            self.create_cpu_surface();
-        }
+        let scale = self.scale;
+        let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            gpu.resize(width, height);
+            gpu.render(&commands, scale, background)
+        }));
+        let failure = match drawn {
+            Ok(Ok(())) => return,
+            Ok(Err(e)) => e,
+            Err(_) => "the GPU driver reported a fatal error".to_string(),
+        };
+        eprintln!("crust: {failure}; falling back to the CPU renderer");
+        self.gpu = None;
+        self.gpu_unavailable = true;
+        self.create_cpu_surface();
     }
 
     /// Creates the software surface used by the CPU backend.
@@ -366,20 +414,15 @@ impl ApplicationHandler<()> for Runner {
         // The app may have been suspended for minutes; don't let animations
         // see that as one enormous frame.
         crate::animation::reset_clock();
-        self.surface = Some(Surface { window: window.clone(), surface: None });
+        self.surface = Some(Surface { window, surface: None });
 
-        // Prefer the GPU backend; fall back to the CPU rasterizer if this
-        // machine has no usable adapter (old drivers, some virtual machines).
+        // The GPU backend starts on the first frame, when the window has a
+        // real size; until then, or if it fails, the CPU renderer draws.
         #[cfg(feature = "gpu")]
         if wants_gpu() {
-            let size = window.inner_size();
-            match crate::gpu::GpuBackend::new(window.clone(), size.width, size.height) {
-                Ok(gpu) => {
-                    self.gpu = Some(gpu);
-                    return;
-                }
-                Err(e) => eprintln!("crust: GPU renderer unavailable ({e}); using the CPU renderer"),
-            }
+            // Android recreates the window on resume, so let the GPU try again.
+            self.gpu_unavailable = false;
+            return;
         }
         self.create_cpu_surface();
     }

@@ -21,6 +21,9 @@ dev_dependencies:
 
 # Crust-specific configuration.
 crust:
+  # Rendering backend: 'cpu' (default, works everywhere) or 'gpu' (wgpu + Vello).
+  # renderer: gpu
+
   # Files bundled with your app. Load them with RootBundle::load_string(...)
   # or Image::asset(...).
   assets:
