@@ -5,12 +5,22 @@ import android.content.ContentValues;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.text.InputType;
 import android.util.Log;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -48,9 +58,171 @@ public class CrustActivity extends NativeActivity {
     /** Implemented in Rust (registered with RegisterNatives). */
     private static native void nativeOnPickResult(int requestCode, String[] paths, String[] names);
 
+    /** The keyboard is composing these characters; nothing is settled yet. */
+    private static native void nativeOnComposing(String text, int cursor);
+    /** The keyboard has settled on these characters. */
+    private static native void nativeOnCommit(String text);
+    /** Delete this many characters either side of the caret. */
+    private static native void nativeOnDeleteSurrounding(int before, int after);
+    /** The keyboard has stopped composing. */
+    private static native void nativeOnFinishComposing();
+    /** The keyboard's action button (Done, Send, Go) was pressed. */
+    private static native void nativeOnEditorAction(int action);
+
+    /**
+     * An invisible view that owns the keyboard.
+     *
+     * A NativeActivity draws through a surface with no view to type into, so
+     * text input needs a view of its own: this one takes focus, hands the
+     * keyboard an {@link InputConnection}, and forwards everything the keyboard
+     * does to Rust.
+     */
+    private CrustInputView inputView;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+    }
+
+    /**
+     * Called from Rust when a text field takes or loses focus.
+     *
+     * The keyboard needs a view to talk to, and a NativeActivity draws
+     * straight into its window's surface, so a view added to the activity's
+     * own hierarchy would paint over the app. The view therefore lives in a
+     * window of its own: one transparent pixel, added only while something is
+     * being typed into, and taken away again afterwards.
+     */
+    public void crustShowKeyboard(final boolean show) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                InputMethodManager imm =
+                        (InputMethodManager) getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+                if (imm == null) {
+                    return;
+                }
+                if (show) {
+                    if (inputView == null) {
+                        inputView = new CrustInputView(CrustActivity.this);
+                        WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                                1,
+                                1,
+                                WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+                                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                                PixelFormat.TRANSPARENT);
+                        params.gravity = Gravity.BOTTOM | Gravity.START;
+                        params.token = getWindow().getDecorView().getWindowToken();
+                        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE;
+                        try {
+                            getWindowManager().addView(inputView, params);
+                        } catch (Throwable t) {
+                            Log.e(TAG, "could not open the text input window", t);
+                            inputView = null;
+                            return;
+                        }
+                    }
+                    inputView.requestFocus();
+                    imm.restartInput(inputView);
+                    imm.showSoftInput(inputView, InputMethodManager.SHOW_IMPLICIT);
+                } else if (inputView != null) {
+                    imm.hideSoftInputFromWindow(inputView.getWindowToken(), 0);
+                    try {
+                        getWindowManager().removeView(inputView);
+                    } catch (Throwable ignored) {
+                        // Already gone.
+                    }
+                    inputView = null;
+                }
+            }
+        });
+    }
+
+    /** The view the keyboard talks to. */
+    private static class CrustInputView extends View {
+        CrustInputView(CrustActivity activity) {
+            super(activity);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return true;
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+            outAttrs.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_NORMAL;
+            outAttrs.imeOptions = EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_FULLSCREEN
+                    | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+            // Crust keeps the text itself, so the keyboard is told there is
+            // nothing before or after the caret and simply reports what it does.
+            outAttrs.initialSelStart = 0;
+            outAttrs.initialSelEnd = 0;
+            return new CrustInputConnection(this);
+        }
+    }
+
+    /** Turns what the keyboard does into calls into Rust. */
+    private static class CrustInputConnection extends BaseInputConnection {
+        CrustInputConnection(View view) {
+            // `false`: this is not a full editor, so nothing is kept on this side.
+            super(view, false);
+        }
+
+        @Override
+        public boolean setComposingText(CharSequence text, int newCursorPosition) {
+            nativeOnComposing(text == null ? "" : text.toString(), newCursorPosition);
+            return true;
+        }
+
+        @Override
+        public boolean commitText(CharSequence text, int newCursorPosition) {
+            nativeOnCommit(text == null ? "" : text.toString());
+            return true;
+        }
+
+        @Override
+        public boolean finishComposingText() {
+            nativeOnFinishComposing();
+            return true;
+        }
+
+        @Override
+        public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+            nativeOnDeleteSurrounding(beforeLength, afterLength);
+            return true;
+        }
+
+        @Override
+        public boolean performEditorAction(int actionCode) {
+            nativeOnEditorAction(actionCode);
+            return true;
+        }
+
+        @Override
+        public boolean sendKeyEvent(KeyEvent event) {
+            // Backspace and Enter arrive as key events from most keyboards.
+            if (event.getAction() != KeyEvent.ACTION_DOWN) {
+                return true;
+            }
+            if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
+                nativeOnDeleteSurrounding(1, 0);
+                return true;
+            }
+            if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
+                nativeOnEditorAction(EditorInfo.IME_ACTION_DONE);
+                return true;
+            }
+            int unicode = event.getUnicodeChar();
+            if (unicode != 0) {
+                nativeOnCommit(String.valueOf((char) unicode));
+                return true;
+            }
+            return super.sendKeyEvent(event);
+        }
     }
 
     /** Called from Rust: opens a picker and returns through nativeOnPickResult. */

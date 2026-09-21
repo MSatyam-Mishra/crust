@@ -63,6 +63,32 @@ pub enum Action {
     Quit,
 }
 
+/// Asks the app what it would like to keep, and writes it where the next run
+/// will find it. Returns the file, or `None` when there was nothing to keep.
+///
+/// Crust apps are compiled, so a reload is a new program: state survives by
+/// being saved and handed back, not by staying in memory. Widgets choose what
+/// is worth keeping by implementing `State::save`.
+pub fn save_state(session: &mut Session, root: &Path) -> Option<PathBuf> {
+    // The first ask turns the collecting on; the answer comes with the frame
+    // after that.
+    let first = session.call("save_state", json!({})).ok()?;
+    let saved = if first["ready"] == Value::Bool(true) {
+        first["state"].clone()
+    } else {
+        std::thread::sleep(Duration::from_millis(120));
+        session.call("save_state", json!({})).ok()?["state"].clone()
+    };
+    let map = saved.as_object()?;
+    if map.is_empty() {
+        return None;
+    }
+    let path = root.join(".crust").join("reload_state.json");
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    std::fs::write(&path, serde_json::to_string(&saved).ok()?).ok()?;
+    Some(path)
+}
+
 /// Handles one key press. Returns what the caller should do next.
 pub fn handle_key(key: char, session: &mut Session) -> Action {
     let result = match key {
@@ -119,7 +145,7 @@ fn toggle(session: &mut Session, flag: &str, label: &str) -> Result<String> {
 pub fn print_help() {
     println!(
         "\nKeys:\n  \
-         r  Hot reload: rebuild the changed code and restart the app\n  \
+         r  Hot reload: rebuild the changed code, keeping the app's state\n  \
          R  Hot restart: reset widget state instantly (no rebuild)\n  \
          p  Debug paint (outline every widget)      P  Performance overlay\n  \
          i  Widget inspector (tap to select)        b  Repaint rainbow\n  \

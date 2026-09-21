@@ -8,7 +8,10 @@ use std::rc::Rc;
 
 use crate::canvas::Canvas;
 use crate::color::Color;
-use crate::framework::{build_root, mark_needs_build, take_needs_build, AppShared, ElementId, MediaQueryData, Widget};
+use crate::framework::{
+    build_root, mark_needs_build, rebuild_dirty, sweep_elements, take_needs_build, AppShared, ElementId,
+    MediaQueryData, Widget,
+};
 use crate::geometry::{Axis, BoxConstraints, EdgeInsets, Offset, Size};
 use crate::input::{KeyEvent, LogicalKey, MouseCursor};
 use crate::render::{HitTarget, HitTestResult, MouseHandlers, RenderObject, TapHandlers, TextSelectionHandlers};
@@ -25,11 +28,29 @@ pub(crate) fn background_color(commands: &[crate::canvas::Command]) -> Color {
         .unwrap_or(Color(0xFFFF_FFFF))
 }
 
+/// Each app (each window) gets its own root identity, so element ids from one
+/// window can never be mistaken for another's.
+fn next_root_id() -> ElementId {
+    use std::cell::Cell;
+    thread_local! {
+        static NEXT: Cell<u64> = const { Cell::new(1) };
+    }
+    ElementId(NEXT.with(|n| {
+        let id = n.get();
+        n.set(id + 1);
+        id
+    }))
+}
+
 pub(crate) struct Pipeline {
     root: Widget,
     shared: Rc<AppShared>,
     tree: Option<Box<dyn RenderObject>>,
     frame: u64,
+    /// The identity of this app's root. Windows in one process get different
+    /// ones, so two windows showing the same widgets never share elements.
+    root_id: ElementId,
+    /// Everything must be built again (the size changed, or the fonts did).
     dirty: bool,
     size: Size,
     scale: f32,
@@ -44,7 +65,7 @@ pub(crate) struct Pipeline {
     /// Whether the pointer is currently down, so moves can be told from hovers.
     pointer_is_down: bool,
     /// Where and when the last press landed, for detecting double and triple clicks.
-    last_click: Option<(std::time::Instant, Offset, u32)>,
+    last_click: Option<(web_time::Instant, Offset, u32)>,
     cursor: MouseCursor,
 }
 
@@ -55,6 +76,7 @@ impl Pipeline {
             shared: AppShared::new(),
             tree: None,
             frame: 0,
+            root_id: next_root_id(),
             dirty: true,
             size: Size::ZERO,
             scale: 1.0,
@@ -70,12 +92,13 @@ impl Pipeline {
         }
     }
 
-    /// Whether a new frame must be built (state changed or no tree yet).
+    /// Whether a new frame must be built (something changed, or there is no
+    /// tree yet).
     pub fn needs_frame(&mut self) -> bool {
         if take_needs_build() {
             self.dirty = true;
         }
-        self.dirty || self.tree.is_none()
+        self.dirty || self.tree.is_none() || self.shared.has_dirty()
     }
 
     pub fn window_title(&self) -> Option<String> {
@@ -129,6 +152,7 @@ impl Pipeline {
         if !self.needs_frame() {
             return;
         }
+        let rebuild_everything = self.dirty || self.tree.is_none();
         self.dirty = false;
         self.frame += 1;
         crate::devtools::begin_build();
@@ -138,21 +162,40 @@ impl Pipeline {
             padding: self.safe_area,
             refresh_rate: self.refresh_rate,
         };
-        let mut tree = build_root(&self.shared, self.frame, &self.root, media);
-        tree.layout(BoxConstraints::tight(size));
+        if rebuild_everything {
+            self.shared.key_handlers.borrow_mut().clear();
+            self.tree = Some(build_root(&self.shared, self.frame, &self.root, media, self.root_id));
+        } else {
+            // Only the widgets that called `set_state` are built again; they
+            // are spliced into the tree that is already there.
+            rebuild_dirty(&self.shared, self.frame);
+        }
+        if let Some(tree) = &mut self.tree {
+            tree.layout(BoxConstraints::tight(size));
+        }
+        sweep_elements(&self.shared);
+        // So that a tool asking "what should survive a reload?" gets an answer
+        // from the tree as it is now.
+        if crate::devtools::wants_saved_state() {
+            let saved = self.shared.save_states();
+            crate::devtools::set_saved_state(serde_json::to_value(saved).unwrap_or_default());
+        }
         crate::devtools::end_build();
-        self.tree = Some(tree);
         // The tree changed under the cursor, so hover state may have changed too.
         self.refresh_hover();
     }
 
     pub fn paint(&self, canvas: &mut Canvas) {
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         crate::devtools::begin_frame();
+        // Describing the frame rides along with painting it: the same walk
+        // already knows what is where.
+        crate::semantics::begin_frame();
         canvas.clear(Color(0xFFFF_FFFF));
         if let Some(tree) = &self.tree {
             tree.paint(canvas, Offset::ZERO);
         }
+        crate::semantics::end_frame(self.size);
         crate::devtools::paint_overlays(canvas, self.size);
         crate::devtools::end_frame(started.elapsed());
     }
@@ -187,7 +230,7 @@ impl Pipeline {
     fn click_count(&mut self, pos: Offset) -> u32 {
         const DOUBLE_CLICK_TIME: std::time::Duration = std::time::Duration::from_millis(400);
         const DOUBLE_CLICK_SLOP: f32 = 4.0;
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         let count = match self.last_click {
             Some((at, at_pos, n))
                 if now.duration_since(at) < DOUBLE_CLICK_TIME && (pos - at_pos).distance() < DOUBLE_CLICK_SLOP =>
@@ -333,6 +376,7 @@ impl Pipeline {
     }
 
     /// Whether a widget currently has keyboard focus.
+    #[allow(dead_code)]
     pub fn has_focus(&self) -> bool {
         self.shared.focused.get().is_some()
     }
@@ -348,6 +392,27 @@ impl Pipeline {
         handler.map(|h| h()).unwrap_or(false)
     }
 
+    /// Delivers what an input method did to the focused text field. Returns
+    /// false when nothing has focus, so the platform can stop asking.
+    pub fn ime(&mut self, event: &crate::input::ImeEvent) -> bool {
+        let Some(focused) = self.shared.focused.get() else { return false };
+        let handler = self.shared.ime_handlers.borrow().get(&focused).and_then(|h| h.upgrade());
+        match handler {
+            Some(handler) => {
+                handler(event);
+                mark_needs_build();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether a text field has focus, so the platform can offer its keyboard.
+    pub fn wants_input_method(&self) -> bool {
+        let Some(focused) = self.shared.focused.get() else { return false };
+        self.shared.ime_handlers.borrow().get(&focused).is_some_and(|h| h.strong_count() > 0)
+    }
+
     /// Delivers a key press to the focused widget. Escape clears focus.
     pub fn key(&mut self, event: &KeyEvent) {
         if event.key == LogicalKey::Escape {
@@ -356,7 +421,7 @@ impl Pipeline {
             return;
         }
         let Some(focused) = self.shared.focused.get() else { return };
-        let handler = self.shared.key_handlers.borrow().get(&focused).cloned();
+        let handler = self.shared.key_handlers.borrow().get(&focused).and_then(|h| h.upgrade());
         if let Some(h) = handler {
             h(event);
         }

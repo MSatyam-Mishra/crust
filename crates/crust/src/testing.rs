@@ -79,6 +79,36 @@ impl WidgetTester {
         self.texts = self.canvas.take_text_log();
     }
 
+    /// What the app tells a screen reader about the last frame it painted.
+    ///
+    /// Turns the description on the first time it is asked for, and paints once
+    /// more so there is something to return.
+    pub fn semantics(&mut self) -> std::rc::Rc<crate::semantics::Node> {
+        if !crate::semantics::enabled() {
+            crate::semantics::set_enabled(true);
+            self.pump();
+        }
+        crate::semantics::tree().expect("a painted frame describes itself")
+    }
+
+    /// Marks the tree for rebuild, as `set_state` does. Useful for measuring
+    /// what a rebuild costs, or for driving one by hand.
+    pub fn mark_dirty(&mut self) {
+        crate::framework::mark_needs_build();
+    }
+
+    /// Rebuilds and lays out, without painting.
+    pub fn rebuild(&mut self) {
+        self.pipeline.update(self.size, self.scale);
+    }
+
+    /// Paints the tree as it stands, without rebuilding it.
+    pub fn repaint(&mut self) {
+        self.canvas.record_text();
+        self.pipeline.paint(&mut self.canvas);
+        self.texts = self.canvas.take_text_log();
+    }
+
     /// Advances animations by `duration` in 16 ms frames, like Flutter's
     /// `tester.pump(duration)`. Animation time is virtual, so the result does
     /// not depend on how fast the machine running the test is.
@@ -113,14 +143,14 @@ impl WidgetTester {
     ///
     /// Panics if they are still running after `timeout`.
     pub fn settle_async(&mut self, timeout: std::time::Duration) {
-        let deadline = std::time::Instant::now() + timeout;
+        let deadline = web_time::Instant::now() + timeout;
         loop {
             crate::runtime::poll_ready();
             self.pump();
             if crate::runtime::pending_tasks() == 0 {
                 return;
             }
-            if std::time::Instant::now() >= deadline {
+            if web_time::Instant::now() >= deadline {
                 panic!("{} future(s) were still running after {timeout:?}", crate::runtime::pending_tasks());
             }
             crate::runtime::wait_for_wake(std::time::Duration::from_millis(10));
@@ -131,14 +161,14 @@ impl WidgetTester {
     ///
     /// Panics if it never does within `timeout`.
     pub fn wait_for(&mut self, timeout: std::time::Duration, mut condition: impl FnMut(&WidgetTester) -> bool) {
-        let deadline = std::time::Instant::now() + timeout;
+        let deadline = web_time::Instant::now() + timeout;
         loop {
             crate::runtime::poll_ready();
             self.pump();
             if condition(self) {
                 return;
             }
-            if std::time::Instant::now() >= deadline {
+            if web_time::Instant::now() >= deadline {
                 panic!("the condition was still false after {timeout:?}; visible texts: {:?}", self.texts());
             }
             crate::runtime::wait_for_wake(std::time::Duration::from_millis(10));

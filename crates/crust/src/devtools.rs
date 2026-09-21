@@ -16,13 +16,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use crate::canvas::Canvas;
 use crate::color::{Color, Colors};
 use crate::framework::ElementId;
-use crate::geometry::{BoxConstraints, Offset, Rect, Size};
-use crate::render::{HitTestResult, RenderObject};
+use crate::geometry::{Offset, Rect, Size};
 use crate::text::{TextAlign, TextStyle};
 
 // ---------------------------------------------------------------------------
@@ -182,6 +182,11 @@ struct DevState {
     last_frame_at: Option<Instant>,
     /// Frames since the app started.
     frame_count: u64,
+    /// What the widgets would like back after a reload, refreshed each frame
+    /// while a tool is asking for it.
+    saved_state: serde_json::Value,
+    /// Whether anything has asked, so the work is only done when it is wanted.
+    saving_state: bool,
 }
 
 /// How long one frame took.
@@ -374,60 +379,39 @@ pub fn frame_stats() -> FrameStats {
 
 /// Wraps every widget while instrumentation is on: records the tree as it
 /// paints, and draws the debug outlines.
-pub(crate) struct DebugNode {
+/// Paints one element while the debug tools are on: records where it ended up,
+/// so the inspector can find it, and draws the outlines the flags ask for.
+///
+/// Every element goes through here when an inspector flag is on, and nowhere
+/// near it when they are all off.
+pub(crate) fn paint_node(
     name: &'static str,
     id: ElementId,
-    child: Box<dyn RenderObject>,
-}
+    size: Size,
+    canvas: &mut Canvas,
+    offset: Offset,
+    paint_child: &dyn Fn(&mut Canvas),
+) {
+    let rect = Rect::from_offset_size(offset, size);
+    enter_node(name, id, rect);
+    paint_child(canvas);
+    exit_node();
 
-impl DebugNode {
-    pub(crate) fn new(name: &'static str, id: ElementId, child: Box<dyn RenderObject>) -> DebugNode {
-        // `crust::material::buttons::ElevatedButton` reads better as `ElevatedButton`.
-        let short = name.rsplit("::").next().unwrap_or(name);
-        let short = short.split('<').next().unwrap_or(short);
-        DebugNode { name: short, id, child }
+    let flags = flags();
+    if flags.debug_paint && !rect.is_empty() {
+        canvas.stroke_rrect(rect, 0.0, Color(0x6633_66FF), 1.0);
     }
-}
-
-impl RenderObject for DebugNode {
-    fn layout(&mut self, constraints: BoxConstraints) -> Size {
-        self.child.layout(constraints)
+    if flags.repaint_rainbow && !rect.is_empty() {
+        let frames = STATE.with(|s| s.borrow().frame_count);
+        let hue = ((frames + id.value()) % 6) as usize;
+        let colors = [Colors::RED, Colors::ORANGE, Colors::GREEN, Colors::TEAL, Colors::BLUE, Colors::PURPLE];
+        canvas.stroke_rrect(rect, 0.0, colors[hue].with_opacity(0.6), 2.0);
     }
-
-    fn size(&self) -> Size {
-        self.child.size()
-    }
-
-    fn paint(&self, canvas: &mut Canvas, offset: Offset) {
-        let rect = Rect::from_offset_size(offset, self.size());
-        enter_node(self.name, self.id, rect);
-        self.child.paint(canvas, offset);
-        exit_node();
-
-        let flags = flags();
-        if flags.debug_paint && !rect.is_empty() {
-            canvas.stroke_rrect(rect, 0.0, Color(0x6633_66FF), 1.0);
+    if let Some(selected) = selection() {
+        if selected.id == id.value() {
+            canvas.draw_rect(rect, Color(0x3300_8CFF));
+            canvas.stroke_rrect(rect, 0.0, Color(0xFF00_8CFF), 2.0);
         }
-        if flags.repaint_rainbow && !rect.is_empty() {
-            let frames = STATE.with(|s| s.borrow().frame_count);
-            let hue = ((frames + self.id.value()) % 6) as usize;
-            let colors = [Colors::RED, Colors::ORANGE, Colors::GREEN, Colors::TEAL, Colors::BLUE, Colors::PURPLE];
-            canvas.stroke_rrect(rect, 0.0, colors[hue].with_opacity(0.6), 2.0);
-        }
-        if let Some(selected) = selection() {
-            if selected.id == self.id.value() {
-                canvas.draw_rect(rect, Color(0x3300_8CFF));
-                canvas.stroke_rrect(rect, 0.0, Color(0xFF00_8CFF), 2.0);
-            }
-        }
-    }
-
-    fn hit_test(&self, position: Offset, result: &mut HitTestResult) -> bool {
-        self.child.hit_test(position, result)
-    }
-
-    fn parent_data(&self) -> crate::render::ParentData {
-        self.child.parent_data()
     }
 }
 
@@ -578,6 +562,21 @@ pub(crate) fn poll_commands() {
     }
 }
 
+/// What every widget in the running app wants to keep across a reload.
+fn saved_state() -> serde_json::Value {
+    STATE.with(|s| s.borrow().saved_state.clone())
+}
+
+/// Whether a tool has asked what should survive a reload.
+pub(crate) fn wants_saved_state() -> bool {
+    STATE.with(|s| s.borrow().saving_state)
+}
+
+/// Called by the engine once a frame while something is asking.
+pub(crate) fn set_saved_state(state: serde_json::Value) {
+    STATE.with(|s| s.borrow_mut().saved_state = state);
+}
+
 /// Answers one command. The protocol is one JSON object per line:
 /// `{"command": "toggle", "flag": "debug_paint"}`.
 pub fn handle_command(request: &serde_json::Value) -> serde_json::Value {
@@ -602,6 +601,20 @@ pub fn handle_command(request: &serde_json::Value) -> serde_json::Value {
             let count = restart_count() + 1;
             hot_restart();
             Ok(json!({"restarts": count}))
+        }
+        // What the app would like to have back after it is rebuilt. The first
+        // ask turns the collecting on, so an app nobody is reloading does none.
+        "save_state" => {
+            let already = STATE.with(|s| {
+                let mut state = s.borrow_mut();
+                let already = state.saving_state;
+                state.saving_state = true;
+                already
+            });
+            if !already {
+                crate::framework::mark_needs_build();
+            }
+            Ok(json!({"state": saved_state(), "ready": already}))
         }
         "dump_tree" => Ok(json!({"tree": dump_tree()})),
         "widgets" => Ok(json!({

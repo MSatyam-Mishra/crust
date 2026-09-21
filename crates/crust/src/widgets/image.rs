@@ -318,7 +318,7 @@ fn load_in_background(
         .expect("crust: failed to start the image loading thread");
 
     crate::runtime::spawn(async move {
-        let mut last_rebuild = std::time::Instant::now();
+        let mut last_rebuild = web_time::Instant::now();
         loop {
             match rx.next().await {
                 ProgressEvent::Progress(events) => {
@@ -329,7 +329,7 @@ fn load_in_background(
                         });
                         // Rebuild at most ~10 times a second while downloading.
                         if last_rebuild.elapsed() > std::time::Duration::from_millis(100) {
-                            last_rebuild = std::time::Instant::now();
+                            last_rebuild = web_time::Instant::now();
                             mark_needs_build();
                         }
                     }

@@ -83,9 +83,11 @@ pub fn main(_attr: TokenStream, item: TokenStream) -> TokenStream {
             _ => out.extend([t.clone()]),
         }
     }
+    // Each platform starts an app its own way: Android calls `android_main`,
+    // a browser calls the exported start function when the page loads.
     let shim = format!(
-        "#[cfg(target_os = \"android\")] #[no_mangle] fn android_main(app: ::crust::android::AndroidApp) {{          ::crust::android::set_app(app); {name}(); }}"
+        "#[cfg(target_os = \"android\")] #[no_mangle] fn android_main(app: ::crust::android::AndroidApp) {{          ::crust::android::set_app(app); {name}(); }}          #[cfg(target_family = \"wasm\")] #[::crust::wasm_bindgen::prelude::wasm_bindgen(start, wasm_bindgen = ::crust::wasm_bindgen)] pub fn crust_web_main() {{ ::crust::web::start(); {name}(); }}"
     );
-    out.extend(shim.parse::<proc_macro2::TokenStream>().expect("valid android shim"));
+    out.extend(shim.parse::<proc_macro2::TokenStream>().expect("valid platform shim"));
     out.into()
 }

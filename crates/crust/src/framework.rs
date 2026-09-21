@@ -8,8 +8,9 @@
 //!   and stores each [`StatefulWidget`]'s [`State`] under that identity.
 //! * **Render objects** ([`RenderObject`]) do layout, painting and hit testing.
 //!
-//! Whenever `set_state` is called the widget tree is rebuilt from the root;
-//! state objects survive because their element identity is stable.
+//! `set_state` rebuilds only the widget that called it: every element keeps the
+//! render objects it built last time, so the rest of the screen is left alone.
+//! State objects survive rebuilds because their element identity is stable.
 
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
@@ -20,7 +21,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::{Deref, DerefMut};
 use std::rc::{Rc, Weak};
 
-use crate::geometry::{EdgeInsets, Size};
+use crate::geometry::{BoxConstraints, EdgeInsets, Size};
 use crate::input::KeyEvent;
 use crate::render::RenderObject;
 
@@ -32,18 +33,54 @@ pub type ValueChanged<T> = Rc<dyn Fn(T)>;
 pub type WidgetBuilder = Rc<dyn Fn(&mut BuildContext) -> Widget>;
 /// Handles key presses for a focused element.
 pub type KeyHandler = Rc<dyn Fn(&KeyEvent)>;
+/// Handles what an input method does to a focused text field.
+pub type ImeHandler = Rc<dyn Fn(&crate::input::ImeEvent)>;
+/// How the engine holds a [`KeyHandler`]: the widget owns it, the engine borrows it.
+pub(crate) type WeakKeyHandler = Weak<dyn Fn(&KeyEvent)>;
+/// The same for an [`ImeHandler`].
+pub(crate) type WeakImeHandler = Weak<dyn Fn(&crate::input::ImeEvent)>;
 
 thread_local! {
     static NEEDS_BUILD: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Schedules a rebuild of the widget tree on the next frame.
+/// Schedules a rebuild of the whole widget tree on the next frame.
+///
+/// Most changes are narrower than this: `set_state` rebuilds one widget, and
+/// the engine uses this only when something global changed — the window size,
+/// a new font, an animation frame.
 pub fn mark_needs_build() {
     NEEDS_BUILD.with(|f| f.set(true));
 }
 
 pub(crate) fn take_needs_build() -> bool {
     NEEDS_BUILD.with(|f| f.replace(false))
+}
+
+// ---------------------------------------------------------------------------
+// State kept across a reload
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    /// What the last run of the app kept, waiting for the widgets that saved
+    /// it to be built again. Emptied as it is handed back.
+    static SAVED_STATE: RefCell<HashMap<u64, serde_json::Value>> = RefCell::new(HashMap::new());
+}
+
+/// Hands the engine what a previous run of the app saved, so the widgets that
+/// saved it take it back as they are built. `crust run` does this for you when
+/// it reloads an app; see [`State::save`].
+pub fn restore_state(saved: HashMap<u64, serde_json::Value>) {
+    SAVED_STATE.with(|s| *s.borrow_mut() = saved);
+}
+
+/// Whether anything is still waiting to be handed back.
+pub fn has_saved_state() -> bool {
+    SAVED_STATE.with(|s| !s.borrow().is_empty())
+}
+
+fn take_saved_state(id: ElementId) -> Option<serde_json::Value> {
+    SAVED_STATE.with(|s| s.borrow_mut().remove(&id.0))
 }
 
 // ---------------------------------------------------------------------------
@@ -109,6 +146,31 @@ pub trait State: 'static + Sized {
     /// Called when the state is removed from the tree permanently.
     fn dispose(&mut self) {}
 
+    /// What to keep when the app is rebuilt and started again — a hot reload.
+    ///
+    /// Crust is compiled, so reloading means a new program: state cannot
+    /// survive by itself the way it does in a language with a running VM.
+    /// A state that says what is worth keeping gets it back:
+    ///
+    /// ```ignore
+    /// fn save(&self) -> Option<serde_json::Value> {
+    ///     Some(serde_json::json!({ "count": self.count }))
+    /// }
+    ///
+    /// fn restore(&mut self, saved: serde_json::Value) {
+    ///     self.count = saved["count"].as_i64().unwrap_or(0) as i32;
+    /// }
+    /// ```
+    ///
+    /// Returning `None` (the default) means this widget starts fresh.
+    fn save(&self) -> Option<serde_json::Value> {
+        None
+    }
+
+    /// Takes back what [`State::save`] kept, once, as the widget is built for
+    /// the first time after a reload.
+    fn restore(&mut self, _saved: serde_json::Value) {}
+
     fn build(&self, context: &mut StateContext<'_, Self>) -> Widget;
 }
 
@@ -127,6 +189,10 @@ trait ErasedWidget: 'static {
     fn type_name(&self) -> &'static str;
     fn build_render(self: Rc<Self>, cx: &mut BuildContext) -> Box<dyn RenderObject>;
     fn as_any(&self) -> &dyn Any;
+    /// Whether this widget holds state, and so can ask to be rebuilt by itself.
+    fn is_stateful(&self) -> bool {
+        false
+    }
 }
 
 struct StatelessElement<T>(T);
@@ -150,6 +216,9 @@ impl<T: StatelessWidget> ErasedWidget for StatelessElement<T> {
 }
 
 impl<T: StatefulWidget> ErasedWidget for StatefulElement<T> {
+    fn is_stateful(&self) -> bool {
+        true
+    }
     fn widget_type(&self) -> TypeId {
         TypeId::of::<T>()
     }
@@ -288,6 +357,7 @@ macro_rules! children {
 
 trait StateCell {
     fn dispose(&self);
+    fn save(&self) -> Option<serde_json::Value>;
     fn into_any(self: Rc<Self>) -> Rc<dyn Any>;
 }
 
@@ -296,6 +366,9 @@ impl<S: State> StateCell for RefCell<S> {
         if let Ok(mut s) = self.try_borrow_mut() {
             s.dispose();
         }
+    }
+    fn save(&self) -> Option<serde_json::Value> {
+        self.try_borrow().ok().and_then(|s| s.save())
     }
     fn into_any(self: Rc<Self>) -> Rc<dyn Any> {
         self
@@ -309,10 +382,49 @@ struct StateSlot {
     last_seen: u64,
 }
 
+/// What one element owns: the subtree it built, and what it worked out about
+/// its own size last time.
+pub(crate) struct ElementCell {
+    render: Box<dyn RenderObject>,
+    /// Something below changed, so the last size cannot be trusted.
+    needs_layout: bool,
+    /// The constraints this element was last laid out with, and what came out.
+    /// Asked for the same size again, it answers from here instead of laying
+    /// out its whole subtree.
+    measured: Option<(BoxConstraints, Size)>,
+}
+
+/// What an element remembers between frames: the render objects it built, the
+/// widget that described it, and where it sits, so it can be rebuilt on its own
+/// without touching its parents.
+struct ElementEntry {
+    /// The subtree this element built. Weak: the parent element owns it, so
+    /// when the parent stops referring to it the element is gone too.
+    render: Weak<RefCell<ElementCell>>,
+    config: Rc<dyn ErasedWidget>,
+    /// The inherited values (theme, media query, ...) in scope where it was built.
+    scope: Option<Rc<Scope>>,
+    /// The nearest element above this one, for telling parents that a child
+    /// below them has to be laid out again.
+    parent: Option<ElementId>,
+    /// Distance from the root, so parents rebuild before their children.
+    depth: u32,
+    /// Something asked this element to build again.
+    dirty: bool,
+}
+
 pub(crate) struct AppShared {
     states: RefCell<HashMap<ElementId, StateSlot>>,
+    /// Every element in the tree, by identity.
+    elements: RefCell<HashMap<ElementId, ElementEntry>>,
+    /// Elements waiting to be rebuilt, in the order they were marked.
+    dirty: RefCell<Vec<ElementId>>,
     pub(crate) focused: Cell<Option<ElementId>>,
-    pub(crate) key_handlers: RefCell<HashMap<ElementId, KeyHandler>>,
+    /// Weak: the widget that registered a handler owns it, so a text field that
+    /// leaves the tree takes its keyboard handling with it.
+    pub(crate) key_handlers: RefCell<HashMap<ElementId, WeakKeyHandler>>,
+    /// The same, for input methods; also held weakly.
+    pub(crate) ime_handlers: RefCell<HashMap<ElementId, WeakImeHandler>>,
     pub(crate) back_handler: RefCell<Option<Rc<dyn Fn() -> bool>>>,
     pub(crate) window_title: RefCell<Option<String>>,
 }
@@ -321,11 +433,185 @@ impl AppShared {
     pub(crate) fn new() -> Rc<AppShared> {
         Rc::new(AppShared {
             states: RefCell::new(HashMap::new()),
+            elements: RefCell::new(HashMap::new()),
+            dirty: RefCell::new(Vec::new()),
             focused: Cell::new(None),
             key_handlers: RefCell::new(HashMap::new()),
+            ime_handlers: RefCell::new(HashMap::new()),
             back_handler: RefCell::new(None),
             window_title: RefCell::new(None),
         })
+    }
+
+    /// Asks for one element to be built again on the next frame. This is what
+    /// `set_state` does, and why a change deep in a screen does not cost a
+    /// rebuild of everything above it.
+    pub(crate) fn mark_dirty(&self, id: ElementId) {
+        {
+            let mut elements = self.elements.borrow_mut();
+            match elements.get_mut(&id) {
+                Some(entry) if entry.dirty => return,
+                Some(entry) => entry.dirty = true,
+                // Not in the tree (or not yet): nothing to rebuild.
+                None => return,
+            }
+        }
+        self.dirty.borrow_mut().push(id);
+        self.mark_needs_layout(id);
+    }
+
+    /// Tells this element and everything above it that their layout may have
+    /// changed. Their siblings keep the size they already worked out.
+    fn mark_needs_layout(&self, id: ElementId) {
+        let elements = self.elements.borrow();
+        let mut next = Some(id);
+        while let Some(current) = next {
+            let Some(entry) = elements.get(&current) else { break };
+            if let Some(cell) = entry.render.upgrade() {
+                if let Ok(mut cell) = cell.try_borrow_mut() {
+                    // Already on the path: everything above knows as well.
+                    if cell.needs_layout && current != id {
+                        break;
+                    }
+                    cell.needs_layout = true;
+                }
+            }
+            next = entry.parent;
+        }
+    }
+
+    pub(crate) fn has_dirty(&self) -> bool {
+        !self.dirty.borrow().is_empty()
+    }
+
+    /// The subtree this element built last time, if it can be used as it is.
+    ///
+    /// Three things have to hold: the parent handed back the very same widget,
+    /// the element itself did not ask to be rebuilt, and the inherited values
+    /// around it are the same ones — a parent that provided a new theme gives
+    /// its children a new scope, and they are rebuilt with it.
+    fn reuse(
+        &self,
+        id: ElementId,
+        widget: &Widget,
+        scope: &Option<Rc<Scope>>,
+    ) -> Option<Rc<RefCell<ElementCell>>> {
+        let elements = self.elements.borrow();
+        let entry = elements.get(&id)?;
+        if entry.dirty || !Rc::ptr_eq(&entry.config, &widget.inner) || !same_scope(&entry.scope, scope) {
+            return None;
+        }
+        entry.render.upgrade()
+    }
+
+    /// Remembers what an element built, so it can be reused or rebuilt alone.
+    #[allow(clippy::too_many_arguments)]
+    fn register(
+        &self,
+        id: ElementId,
+        render: &Rc<RefCell<ElementCell>>,
+        config: Rc<dyn ErasedWidget>,
+        scope: Option<Rc<Scope>>,
+        parent: Option<ElementId>,
+        depth: u32,
+    ) {
+        self.elements.borrow_mut().insert(
+            id,
+            ElementEntry { render: Rc::downgrade(render), config, scope, parent, depth, dirty: false },
+        );
+    }
+
+    /// Rebuilds every element that asked for it, parents first. Returns false
+    /// when there was nothing to do.
+    fn rebuild_dirty(self: &Rc<Self>, frame: u64) -> bool {
+        let mut pending = std::mem::take(&mut *self.dirty.borrow_mut());
+        if pending.is_empty() {
+            return false;
+        }
+        // Shallowest first: rebuilding a parent rebuilds its children, which
+        // takes them off the list.
+        pending.sort_by_key(|id| self.elements.borrow().get(id).map(|e| e.depth).unwrap_or(0));
+        for id in pending {
+            let Some((render, config, scope, depth)) = ({
+                let mut elements = self.elements.borrow_mut();
+                match elements.get_mut(&id) {
+                    // Already rebuilt as part of an ancestor.
+                    Some(entry) if !entry.dirty => None,
+                    Some(entry) => {
+                        entry.dirty = false;
+                        entry
+                            .render
+                            .upgrade()
+                            .map(|render| (render, entry.config.clone(), entry.scope.clone(), entry.depth))
+                    }
+                    // Gone from the tree.
+                    None => None,
+                }
+            }) else {
+                continue;
+            };
+            // The children built below belong to this element: they are one
+            // level deeper, and it is the parent they report to.
+            let mut cx = BuildContext {
+                shared: self.clone(),
+                id,
+                frame,
+                scope,
+                depth: depth + 1,
+                tracked_parent: Some(id),
+            };
+            let rebuilt = config.build_render(&mut cx);
+            // The parent still points at this cell, so the new subtree is in
+            // the tree the moment it is put there.
+            {
+                let mut cell = render.borrow_mut();
+                cell.render = rebuilt;
+                cell.needs_layout = true;
+                cell.measured = None;
+            }
+            self.mark_needs_layout(id);
+        }
+        true
+    }
+
+    /// Forgets elements that are no longer in the tree, and disposes the state
+    /// they held. An element is gone when nothing refers to what it built.
+    fn sweep(&self) {
+        let dead: Vec<ElementId> = {
+            let mut elements = self.elements.borrow_mut();
+            let dead: Vec<ElementId> = elements
+                .iter()
+                .filter(|(_, entry)| entry.render.strong_count() == 0)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in &dead {
+                elements.remove(id);
+            }
+            dead
+        };
+        if dead.is_empty() {
+            return;
+        }
+        let mut key_handlers = self.key_handlers.borrow_mut();
+        let mut states = self.states.borrow_mut();
+        let mut gone = Vec::new();
+        let mut ime_handlers = self.ime_handlers.borrow_mut();
+        for id in dead {
+            key_handlers.remove(&id);
+            ime_handlers.remove(&id);
+            if self.focused.get() == Some(id) {
+                self.focused.set(None);
+            }
+            if let Some(slot) = states.remove(&id) {
+                gone.push(slot);
+            }
+        }
+        drop(states);
+        drop(ime_handlers);
+        drop(key_handlers);
+        for slot in gone {
+            slot.cell.dispose();
+        }
     }
 
     fn obtain_state<W: StatefulWidget>(
@@ -361,6 +647,10 @@ impl AppShared {
         }
         let mut state = element.0.create_state();
         state.init_state(&element.0);
+        // A reload hands back what this widget kept last time, once.
+        if let Some(saved) = take_saved_state(id) {
+            state.restore(saved);
+        }
         let cell = Rc::new(RefCell::new(state));
         self.states.borrow_mut().insert(
             id,
@@ -374,8 +664,19 @@ impl AppShared {
         cell
     }
 
+    /// What every widget in the tree wants to keep across a reload, by element.
+    pub(crate) fn save_states(&self) -> HashMap<u64, serde_json::Value> {
+        self.states
+            .borrow()
+            .iter()
+            .filter_map(|(id, slot)| slot.cell.save().map(|value| (id.0, value)))
+            .collect()
+    }
+
     /// Throws away every state object, as a hot restart does.
     pub(crate) fn clear_states(&self) {
+        self.elements.borrow_mut().clear();
+        self.dirty.borrow_mut().clear();
         let states: Vec<StateSlot> = self.states.borrow_mut().drain().map(|(_, slot)| slot).collect();
         for slot in states {
             slot.cell.dispose();
@@ -385,18 +686,6 @@ impl AppShared {
         self.back_handler.borrow_mut().take();
     }
 
-    /// Disposes every state whose element was not visited in `frame`.
-    fn collect_garbage(&self, frame: u64) {
-        let dead: Vec<StateSlot> = {
-            let mut states = self.states.borrow_mut();
-            let ids: Vec<ElementId> =
-                states.iter().filter(|(_, s)| s.last_seen != frame).map(|(id, _)| *id).collect();
-            ids.into_iter().filter_map(|id| states.remove(&id)).collect()
-        };
-        for slot in dead {
-            slot.cell.dispose();
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -462,16 +751,47 @@ pub trait ReadContext {
     fn read<T: Any>(&self) -> Option<Rc<T>>;
 }
 
+/// One inherited value, and everything visible outside it. Scopes are shared
+/// between elements, so remembering what a widget could see costs one pointer
+/// rather than a copy of the whole map.
+pub(crate) struct Scope {
+    parent: Option<Rc<Scope>>,
+    type_id: TypeId,
+    value: Rc<dyn Any>,
+}
+
+/// Whether two elements were built seeing exactly the same inherited values.
+fn same_scope(a: &Option<Rc<Scope>>, b: &Option<Rc<Scope>>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        _ => false,
+    }
+}
+
+impl Scope {
+    /// The innermost value of type `tid`, looking outwards.
+    fn lookup(mut scope: Option<&Rc<Scope>>, tid: TypeId) -> Option<Rc<dyn Any>> {
+        while let Some(current) = scope {
+            if current.type_id == tid {
+                return Some(current.value.clone());
+            }
+            scope = current.parent.as_ref();
+        }
+        None
+    }
+}
+
 /// A cheap, `'static` snapshot of a [`BuildContext`] that callbacks can capture,
 /// so code like `Navigator::of(&handle)` works after `build` has returned.
 #[derive(Clone)]
 pub struct ContextHandle {
-    values: Rc<HashMap<TypeId, Rc<dyn Any>>>,
+    scope: Option<Rc<Scope>>,
 }
 
 impl ReadContext for ContextHandle {
     fn read<T: Any>(&self) -> Option<Rc<T>> {
-        self.values.get(&TypeId::of::<T>()).and_then(|v| v.clone().downcast::<T>().ok())
+        Scope::lookup(self.scope.as_ref(), TypeId::of::<T>()).and_then(|v| v.downcast::<T>().ok())
     }
 }
 
@@ -492,7 +812,12 @@ pub struct BuildContext {
     pub(crate) shared: Rc<AppShared>,
     pub(crate) id: ElementId,
     pub(crate) frame: u64,
-    inherited: HashMap<TypeId, Vec<Rc<dyn Any>>>,
+    /// The inherited values visible here, innermost first.
+    scope: Option<Rc<Scope>>,
+    /// Distance from the root of the tree.
+    depth: u32,
+    /// The nearest element above that keeps its own render objects.
+    tracked_parent: Option<ElementId>,
 }
 
 impl BuildContext {
@@ -502,6 +827,10 @@ impl BuildContext {
     }
 
     /// Builds `widget` as child number `slot` of the current element.
+    ///
+    /// If the element built this very widget last time and nothing below it
+    /// asked to be rebuilt, what it built is used again and the whole subtree
+    /// is skipped.
     pub fn build_child(&mut self, slot: usize, widget: &Widget) -> Box<dyn RenderObject> {
         let parent = self.id;
         let mut h = DefaultHasher::new();
@@ -511,15 +840,38 @@ impl BuildContext {
             None => (0u8, slot as u64).hash(&mut h),
         }
         widget.inner.widget_type().hash(&mut h);
-        self.id = ElementId(h.finish());
-        let id = self.id;
-        let render = widget.inner.clone().build_render(self);
-        self.id = parent;
-        if crate::devtools::instrumented() {
-            // The inspector needs to know which widget painted what.
-            return Box::new(crate::devtools::DebugNode::new(widget.inner.type_name(), id, render));
+        let id = ElementId(h.finish());
+
+        // Only widgets that can ask to be rebuilt on their own are given an
+        // identity in the tree: a `StatefulWidget`, or anything at all while the
+        // inspector is on and wants to see every widget.
+        let tracked = widget.inner.is_stateful() || crate::devtools::instrumented();
+        if tracked {
+            if let Some(render) = self.shared.reuse(id, widget, &self.scope) {
+                return Box::new(ElementNode::new(widget.inner.type_name(), id, render));
+            }
         }
-        render
+
+        let scope = self.scope.clone();
+        let depth = self.depth;
+        let grandparent = self.tracked_parent;
+        self.id = id;
+        self.depth = depth + 1;
+        if tracked {
+            self.tracked_parent = Some(id);
+        }
+        let built = widget.inner.clone().build_render(self);
+        self.id = parent;
+        self.depth = depth;
+        self.scope = scope.clone();
+        self.tracked_parent = grandparent;
+
+        if !tracked {
+            return built;
+        }
+        let render = Rc::new(RefCell::new(ElementCell { render: built, needs_layout: true, measured: None }));
+        self.shared.register(id, &render, widget.inner.clone(), scope, grandparent, depth);
+        Box::new(ElementNode::new(widget.inner.type_name(), id, render))
     }
 
     pub fn build_children(&mut self, widgets: &[Widget]) -> Vec<Box<dyn RenderObject>> {
@@ -528,31 +880,21 @@ impl BuildContext {
 
     /// Makes `value` visible to all descendants built inside `f` (an inherited widget).
     pub fn provide<T: Any, R>(&mut self, value: Rc<T>, f: impl FnOnce(&mut BuildContext) -> R) -> R {
-        let tid = TypeId::of::<T>();
-        self.inherited.entry(tid).or_default().push(value);
+        let outer = self.scope.take();
+        self.scope = Some(Rc::new(Scope { parent: outer.clone(), type_id: TypeId::of::<T>(), value }));
         let r = f(self);
-        if let Some(stack) = self.inherited.get_mut(&tid) {
-            stack.pop();
-        }
+        self.scope = outer;
         r
     }
 
     /// Looks up the nearest ancestor-provided value of type `T`.
     pub fn read<T: Any>(&self) -> Option<Rc<T>> {
-        self.inherited
-            .get(&TypeId::of::<T>())
-            .and_then(|stack| stack.last())
-            .and_then(|v| v.clone().downcast::<T>().ok())
+        Scope::lookup(self.scope.as_ref(), TypeId::of::<T>()).and_then(|v| v.downcast::<T>().ok())
     }
 
     /// A `'static` snapshot of the inherited values visible here, for use in callbacks.
     pub fn handle(&self) -> ContextHandle {
-        let values = self
-            .inherited
-            .iter()
-            .filter_map(|(tid, stack)| stack.last().map(|v| (*tid, v.clone())))
-            .collect();
-        ContextHandle { values: Rc::new(values) }
+        ContextHandle { scope: self.scope.clone() }
     }
 
     /// Whether the current element holds keyboard focus.
@@ -561,8 +903,17 @@ impl BuildContext {
     }
 
     /// Registers the keyboard handler for `id`, used while it is focused.
-    pub fn register_key_handler(&self, id: ElementId, handler: KeyHandler) {
-        self.shared.key_handlers.borrow_mut().insert(id, handler);
+    ///
+    /// The handler is held weakly: keep the `Rc` in your render object, and the
+    /// handler goes away when the widget does.
+    pub fn register_key_handler(&self, id: ElementId, handler: &KeyHandler) {
+        self.shared.key_handlers.borrow_mut().insert(id, Rc::downgrade(handler));
+    }
+
+    /// Registers what happens when an input method composes or commits text
+    /// while `id` has focus. Held weakly, like the keyboard handler.
+    pub fn register_ime_handler(&self, id: ElementId, handler: &ImeHandler) {
+        self.shared.ime_handlers.borrow_mut().insert(id, Rc::downgrade(handler));
     }
 
     /// Handles the system back button. The innermost handler registered during a
@@ -577,18 +928,99 @@ impl BuildContext {
     }
 }
 
+/// Builds the whole tree from the root. Used for the first frame and whenever
+/// something everything depends on changed — the window size, the fonts.
 pub(crate) fn build_root(
     shared: &Rc<AppShared>,
     frame: u64,
     root: &Widget,
     media: MediaQueryData,
+    root_id: ElementId,
 ) -> Box<dyn RenderObject> {
-    shared.key_handlers.borrow_mut().clear();
     shared.back_handler.borrow_mut().take();
-    let mut cx = BuildContext { shared: shared.clone(), id: ElementId(0), frame, inherited: HashMap::new() };
-    let tree = cx.provide(Rc::new(media), |cx| cx.build_child(0, root));
-    shared.collect_garbage(frame);
-    tree
+    shared.dirty.borrow_mut().clear();
+    for entry in shared.elements.borrow_mut().values_mut() {
+        entry.dirty = false;
+    }
+    let mut cx =
+        BuildContext { shared: shared.clone(), id: root_id, frame, scope: None, depth: 0, tracked_parent: None };
+    cx.provide(Rc::new(media), |cx| cx.build_child(0, root))
+}
+
+/// Rebuilds the elements that asked for it, leaving the rest of the tree alone.
+/// Returns false when nothing was waiting.
+pub(crate) fn rebuild_dirty(shared: &Rc<AppShared>, frame: u64) -> bool {
+    shared.rebuild_dirty(frame)
+}
+
+/// Forgets elements that have left the tree and disposes their state.
+pub(crate) fn sweep_elements(shared: &Rc<AppShared>) {
+    shared.sweep();
+}
+
+// ---------------------------------------------------------------------------
+// Element nodes
+// ---------------------------------------------------------------------------
+
+/// The render object of one element, shared with the element table so the
+/// element can be rebuilt on its own: replacing what is inside this cell puts
+/// the new subtree straight into the tree its parent already holds.
+pub(crate) struct ElementNode {
+    id: ElementId,
+    /// The widget's type name, shortened for the inspector.
+    name: &'static str,
+    cell: Rc<RefCell<ElementCell>>,
+}
+
+impl ElementNode {
+    fn new(name: &'static str, id: ElementId, cell: Rc<RefCell<ElementCell>>) -> ElementNode {
+        // `crust::material::buttons::ElevatedButton` reads better as `ElevatedButton`.
+        let short = name.rsplit("::").next().unwrap_or(name);
+        let short = short.split('<').next().unwrap_or(short);
+        ElementNode { id, name: short, cell }
+    }
+}
+
+impl RenderObject for ElementNode {
+    fn layout(&mut self, constraints: BoxConstraints) -> Size {
+        let mut cell = self.cell.borrow_mut();
+        // Nothing here or below changed, and the parent is asking for the same
+        // size as last time: the answer is the one already worked out, and the
+        // whole subtree is left alone.
+        if !cell.needs_layout {
+            if let Some((last, size)) = cell.measured {
+                if last == constraints {
+                    return size;
+                }
+            }
+        }
+        let size = cell.render.layout(constraints);
+        cell.needs_layout = false;
+        cell.measured = Some((constraints, size));
+        size
+    }
+
+    fn size(&self) -> Size {
+        self.cell.borrow().render.size()
+    }
+
+    fn paint(&self, canvas: &mut crate::canvas::Canvas, offset: crate::geometry::Offset) {
+        if crate::devtools::instrumented() {
+            crate::devtools::paint_node(self.name, self.id, self.size(), canvas, offset, &|canvas| {
+                self.cell.borrow().render.paint(canvas, offset)
+            });
+            return;
+        }
+        self.cell.borrow().render.paint(canvas, offset);
+    }
+
+    fn hit_test(&self, position: crate::geometry::Offset, result: &mut crate::render::HitTestResult) -> bool {
+        self.cell.borrow().render.hit_test(position, result)
+    }
+
+    fn parent_data(&self) -> crate::render::ParentData {
+        self.cell.borrow().render.parent_data()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -624,7 +1056,11 @@ impl<'a, S: State> StateContext<'a, S> {
 
     /// A handle that can mutate this state later, from any callback.
     pub fn state_handle(&self) -> StateHandle<S> {
-        StateHandle { state: self.state.clone() }
+        StateHandle {
+            state: self.state.clone(),
+            element: self.context.id,
+            shared: Rc::downgrade(&self.context.shared),
+        }
     }
 
     /// Returns a callback that runs `f` on the state and schedules a rebuild:
@@ -649,11 +1085,14 @@ impl<'a, S: State> StateContext<'a, S> {
 /// A weak handle to a [`State`] that can call `set_state` from anywhere.
 pub struct StateHandle<S> {
     state: Weak<RefCell<S>>,
+    /// The element to rebuild: `set_state` rebuilds this widget, not the app.
+    element: ElementId,
+    shared: Weak<AppShared>,
 }
 
 impl<S> Clone for StateHandle<S> {
     fn clone(&self) -> Self {
-        StateHandle { state: self.state.clone() }
+        StateHandle { state: self.state.clone(), element: self.element, shared: self.shared.clone() }
     }
 }
 
@@ -663,7 +1102,10 @@ impl<S: State> StateHandle<S> {
             match cell.try_borrow_mut() {
                 Ok(mut s) => {
                     f(&mut s);
-                    mark_needs_build();
+                    // If the app is gone there is nothing left to rebuild.
+                    if let Some(shared) = self.shared.upgrade() {
+                        shared.mark_dirty(self.element);
+                    }
                 }
                 Err(_) => eprintln!("crust: set_state() called while the widget was building; ignored"),
             }

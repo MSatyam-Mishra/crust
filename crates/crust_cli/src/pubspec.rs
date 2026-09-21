@@ -33,8 +33,31 @@ pub struct CrustSection {
     pub assets: Vec<String>,
     /// `cpu` (default) or `gpu` for the wgpu + Vello backend.
     pub renderer: Option<String>,
+    /// Font families compiled into the app, as Flutter's `fonts:`.
+    #[serde(default)]
+    pub fonts: Vec<FontFamily>,
     #[serde(default)]
     pub android: Option<AndroidSection>,
+    #[serde(default)]
+    pub ios: Option<IosSection>,
+}
+
+/// `crust: ios:` settings in pubspec.yaml.
+#[derive(Debug, Default, Deserialize)]
+pub struct IosSection {
+    /// Bundle identifier, e.g. `com.example.my_app`.
+    pub bundle_id: Option<String>,
+}
+
+/// One `crust: fonts:` entry: a family and the files that make it up.
+#[derive(Debug, Default, Deserialize)]
+pub struct FontFamily {
+    /// The name apps use in `TextStyle(fontFamily: ...)`; read by the macro
+    /// that compiles the fonts in, not by the CLI.
+    #[allow(dead_code)]
+    pub family: Option<String>,
+    #[serde(default)]
+    pub fonts: Vec<Value>,
 }
 
 /// `crust: android:` settings in pubspec.yaml.
@@ -71,6 +94,11 @@ pub enum Target<'a> {
 }
 
 impl Pubspec {
+    /// Whether the app brings a font of its own, which a web build needs.
+    pub fn has_fonts(&self) -> bool {
+        self.crust.as_ref().is_some_and(|c| c.fonts.iter().any(|f| !f.fonts.is_empty()))
+    }
+
     pub fn load(project: &Path) -> Result<Pubspec> {
         let path = project.join("pubspec.yaml");
         let text = std::fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?;

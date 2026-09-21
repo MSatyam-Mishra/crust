@@ -166,3 +166,47 @@ fn scaffold_respects_safe_area() {
     assert!((title2.top - title.top - 24.0).abs() < 1.0, "app bar content moves below the status bar");
     assert!((body2.top - body.top - 24.0).abs() < 1.0, "body starts below the taller app bar");
 }
+
+/// Laying out a paragraph is the most expensive part of a frame, so the result
+/// is kept. What is kept has to be right: the same text at a different width,
+/// in a different style, or with a new font, is a different layout.
+#[test]
+fn repeated_layouts_are_reused_but_never_confused() {
+    use crust::text::TextLayout;
+
+    let style = TextStyle::new().font_size(16.0);
+    let text = "The quick brown fox jumps over the lazy dog, twice, without pausing for breath.";
+
+    let wide = TextLayout::new(text, &style, 400.0, None);
+    let narrow = TextLayout::new(text, &style, 120.0, None);
+    assert!(narrow.lines.len() > wide.lines.len(), "a narrower box wraps more");
+
+    // The same request again gives the same answer.
+    let again = TextLayout::new(text, &style, 400.0, None);
+    assert_eq!(again.lines.len(), wide.lines.len());
+    assert_eq!(again.size, wide.size);
+
+    // A bigger font is not the same layout.
+    let bigger = TextLayout::new(text, &style.font_size(32.0), 400.0, None);
+    assert!(bigger.size.width > wide.size.width || bigger.lines.len() > wide.lines.len());
+
+    // Colour changes how text looks, not where it goes: it must not split the
+    // cache, but it must still come back on the layout.
+    let coloured = TextLayout::new(text, &style.color(Colors::RED), 400.0, None);
+    assert_eq!(coloured.size, wide.size);
+    assert_eq!(coloured.style.color, Some(Colors::RED));
+
+    // Registering a font throws the cache away: the same text may be measured
+    // differently once the font it asks for exists.
+    assert!(crust::text::layout_cache_len() > 0);
+    load_pacifico();
+    assert_eq!(crust::text::layout_cache_len(), 0, "a new font must invalidate what was measured");
+    let fancy = TextLayout::new(text, &style.font_family("Pacifico"), 400.0, None);
+    assert!(fancy.size.height > 0.0);
+
+    // Line limits and overflow are part of the answer too.
+    let clipped = TextLayout::new(text, &style, 120.0, Some(2));
+    assert_eq!(clipped.lines.len(), 2);
+    assert!(clipped.lines[1].text.ends_with('…'), "{:?}", clipped.lines[1].text);
+    assert!(TextLayout::new(text, &style, 120.0, None).lines.len() > 2, "the limit must not leak");
+}

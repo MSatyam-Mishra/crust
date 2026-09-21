@@ -44,6 +44,7 @@ pub mod material;
 pub mod paths;
 pub mod picker;
 pub mod render;
+pub mod semantics;
 pub mod services;
 pub mod runtime;
 pub mod swiftui;
@@ -51,8 +52,16 @@ pub mod testing;
 pub mod text;
 pub mod widgets;
 pub mod window;
+#[cfg(target_family = "wasm")]
+pub mod web;
+#[cfg(target_family = "wasm")]
+pub use wasm_bindgen;
 
 mod app;
+#[cfg(target_os = "android")]
+mod ime_android;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod a11y;
 
 static WINDOW_ICON: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
 

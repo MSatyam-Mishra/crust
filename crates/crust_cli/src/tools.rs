@@ -291,8 +291,29 @@ fn adb_prop(sdk: &Sdk, serial: &str, prop: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A browser is a place to run too, as `flutter devices` lists Chrome.
+fn browser_device() -> Device {
+    Device {
+        id: "chrome".into(),
+        name: "Chrome (web)".into(),
+        platform: "web-javascript".into(),
+        category: "web".into(),
+        emulator: false,
+    }
+}
+
 pub fn list_devices() -> Vec<Device> {
-    let mut devices = vec![host_device()];
+    let mut devices = vec![host_device(), browser_device()];
+    // iPhones, iPads and simulators, on a Mac.
+    for device in crate::ios::devices() {
+        devices.push(Device {
+            id: device.udid.clone(),
+            name: format!("{} ({})", device.name, if device.simulator { "simulator" } else { "iOS" }),
+            platform: "ios".into(),
+            category: "mobile".into(),
+            emulator: device.simulator,
+        });
+    }
     if let Ok(sdk) = Sdk::find() {
         if let Ok(out) = Command::new(sdk.adb()).arg("devices").output() {
             for line in String::from_utf8_lossy(&out.stdout).lines().skip(1) {

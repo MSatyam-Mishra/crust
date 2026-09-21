@@ -155,3 +155,14 @@ pub(crate) fn get_clipboard() -> Option<String> {
     })
     .flatten()
 }
+
+/// Shows or hides the on-screen keyboard, and starts the conversation with
+/// whatever input method is in use (see `ime_android`).
+pub(crate) fn set_input_method(shown: bool) {
+    crate::ime_android::set_shown(shown);
+}
+
+/// What the keyboard has done since the last frame.
+pub(crate) fn take_ime_events() -> Vec<crate::input::ImeEvent> {
+    crate::ime_android::take_events()
+}

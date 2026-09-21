@@ -261,7 +261,16 @@ impl ButtonSpec {
     }
 }
 
-pub(crate) fn build_button(spec: ButtonSpec, on_pressed: Option<VoidCallback>, child: Widget) -> Widget {
+/// Builds one of the Material buttons. `label` is what assistive technology
+/// should call it when the button has no text of its own — an icon button's
+/// tooltip, for instance.
+pub(crate) fn build_button(
+    spec: ButtonSpec,
+    on_pressed: Option<VoidCallback>,
+    child: Widget,
+    label: Option<String>,
+) -> Widget {
+    let described = on_pressed.clone();
     let content = DefaultTextStyle::new(
         spec.text_style.color(spec.foreground),
         IconTheme::new(IconThemeData { color: Some(spec.foreground), size: Some(spec.icon_size) }, child),
@@ -287,7 +296,13 @@ pub(crate) fn build_button(spec: ButtonSpec, on_pressed: Option<VoidCallback>, c
     if let Some(b) = spec.border {
         material = material.border(b);
     }
-    material.into_widget()
+    // A screen reader is told this is a button, whether it can be pressed, and
+    // reads the label out of whatever is inside it.
+    let mut described = crate::semantics::Semantics::new(material).button(described).merge();
+    if let Some(label) = label {
+        described = described.label(label);
+    }
+    described.into_widget()
 }
 
 macro_rules! button {
@@ -328,7 +343,12 @@ macro_rules! button {
                 let $theme = Theme::of(context);
                 let $enabled = self.on_pressed.is_some();
                 let spec: ButtonSpec = $spec;
-                let button = build_button(spec.apply(&self.style), self.on_pressed.clone(), self.child.clone());
+                let button = build_button(
+                    spec.apply(&self.style),
+                    self.on_pressed.clone(),
+                    self.child.clone(),
+                    self.tooltip.clone(),
+                );
                 match &self.tooltip {
                     Some(message) => crate::material::Tooltip::new(message.clone(), button).into_widget(),
                     None => button,

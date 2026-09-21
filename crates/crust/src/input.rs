@@ -1,5 +1,23 @@
 //! Platform-independent input types.
 
+/// What an input method — a phone keyboard, a Chinese or Japanese IME, a
+/// handwriting panel — is doing to the focused text field.
+///
+/// Composing text is not settled yet: it is shown underlined and replaced by
+/// whatever the input method does next, until it commits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImeEvent {
+    /// Replace what is being composed. `cursor` is where the caret goes,
+    /// counted from the start of `text` (Android's `newCursorPosition`).
+    Compose { text: String, cursor: i32 },
+    /// Settle the composition, or insert text when nothing was being composed.
+    Commit(String),
+    /// Delete characters either side of the caret.
+    DeleteSurrounding { before: usize, after: usize },
+    /// Stop composing and leave the text as it is.
+    Finish,
+}
+
 /// A keyboard key press delivered to the focused widget.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeyEvent {

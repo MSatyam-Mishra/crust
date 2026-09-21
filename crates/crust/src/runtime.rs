@@ -34,7 +34,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::ThreadId;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use crate::framework::mark_needs_build;
 
@@ -117,6 +118,22 @@ fn take_ready() -> Vec<u64> {
 }
 
 /// Polls every future that has been woken. Returns whether any future was polled.
+/// Completes the timers that are due. On a platform with threads a timer
+/// thread does this; in a browser the frame loop does.
+#[cfg(target_family = "wasm")]
+pub(crate) fn poll_timers() {
+    let due: Vec<Sender<()>> = {
+        let mut timers = timer_thread().lock().unwrap();
+        let now = Instant::now();
+        let (due, waiting): (Vec<_>, Vec<_>) = timers.drain(..).partition(|(at, _)| *at <= now);
+        *timers = waiting;
+        due.into_iter().map(|(_, tx)| tx).collect()
+    };
+    for tx in due {
+        tx.send(());
+    }
+}
+
 pub(crate) fn poll_ready() -> bool {
     let mut polled = false;
     loop {
@@ -349,8 +366,14 @@ impl<P, T> ProgressReceiver<P, T> {
 
 /// Runs `work` on a background thread and completes with its result, like
 /// Flutter's `compute`. Use it for anything that would block the UI.
+///
+/// A browser page has one thread, so there the work runs on it: it still
+/// completes, but it holds the frame up while it does.
 pub fn compute<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> impl Future<Output = T> {
     let (tx, rx) = oneshot();
+    #[cfg(target_family = "wasm")]
+    tx.send(work());
+    #[cfg(not(target_family = "wasm"))]
     std::thread::Builder::new()
         .name("crust-compute".into())
         .spawn(move || tx.send(work()))
@@ -375,11 +398,15 @@ fn timer_signal() -> &'static Condvar {
     SIGNAL.get_or_init(Condvar::new)
 }
 
-/// One thread serves every [`delayed`] future.
+/// One thread serves every [`delayed`] future. In a browser there is no thread
+/// to serve them with, so timers are checked as frames are drawn instead.
 fn timer_thread() -> &'static Timers {
     static TIMERS: OnceLock<&'static Timers> = OnceLock::new();
     TIMERS.get_or_init(|| {
         let timers: &'static Timers = Box::leak(Box::new(Mutex::new(Vec::new())));
+        #[cfg(target_family = "wasm")]
+        return timers;
+        #[cfg(not(target_family = "wasm"))]
         std::thread::Builder::new()
             .name("crust-timers".into())
             .spawn(move || {

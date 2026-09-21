@@ -238,6 +238,41 @@ flutter! {
 // Runtime:  FontLoader::new("Inter").add_font(bytes).load();
 ```
 
+### Shaping, scripts and emoji
+
+Text is shaped, not measured letter by letter: Crust asks the font how to draw
+the string, using [rustybuzz] (a Rust port of HarfBuzz). That is what every
+writing system needs, and it is what makes ordinary Latin text look right too:
+
+* **Kerning and ligatures** — `AV` closes up, `ff` and `fi` join.
+* **Scripts that join or reorder** — Arabic letters take their initial, medial
+  and final shapes; Indic syllables reorder; marks sit where the font says.
+* **Right-to-left and mixed text** — Hebrew and Arabic run the other way, and a
+  line that mixes them with English is ordered by the Unicode bidi algorithm.
+* **Languages with no spaces** — Chinese, Japanese and Thai wrap at the places
+  the Unicode line breaking algorithm allows, never inside a word and never
+  before a closing bracket or a full stop.
+* **Font fallback** — anything the app's own font cannot draw (emoji, Chinese,
+  Arabic) is looked up in the system's other fonts, once, and kept.
+* **Colour emoji** — fonts that store emoji as pictures (Android, macOS, most
+  Linux systems) draw them in colour; fonts that store them as coloured
+  outlines (Windows) do too. What neither can be read from is drawn as an
+  ordinary outline rather than as nothing.
+
+Shaping costs more than adding up widths, so shaped runs and laid-out
+paragraphs are both kept: see [What a frame costs](#what-a-frame-costs).
+
+```rust
+use crust::text::{shape, measure_text};
+
+let run = shape("Hello 🙂", &TextStyle::new().font_size(20.0));
+for glyph in &run.glyphs {
+    // which font, which glyph in it, where it goes, and the byte it came from
+    println!("{} {} at {:.1} (byte {})", glyph.face, glyph.id, glyph.x, glyph.cluster);
+}
+let width = measure_text("Hello", &TextStyle::new());
+```
+
 Every style type supports `copyWith`, as in Flutter: `TextStyle`, `ThemeData`,
 `ColorScheme`, `TextTheme` (plus `apply(...)` and `merge`), `IconThemeData`,
 `ButtonStyle` (plus `merge`), `BoxDecoration`, `Border`, `BorderSide`,
@@ -441,6 +476,9 @@ crust:
 | `flutter run`              | `crust run [--release]`      | Build and run                                      |
 | `flutter run -d <device>`  | `crust run -d emulator-5554` | Install and launch on a device or emulator         |
 | `flutter build windows`    | `crust build [windows\|macos\|linux]` | Bundle the app into `build/<platform>/`   |
+| `flutter build web`        | `crust build web`            | WebAssembly + a page in `build/web/`               |
+| `flutter build ios`        | `crust build ios`            | An `.app` in `build/ios/` (on a Mac)               |
+| `flutter run -d chrome`    | `crust run -d chrome`        | Build, serve on localhost and open a browser       |
 | `flutter build apk`        | `crust build apk [--split-per-abi]` | Signed APK(s) in `build/android/`           |
 | `flutter build appbundle`  | `crust build appbundle`      | Signed `.aab` for Google Play                      |
 | `flutter install`          | `crust install`              | Install the release APK on a device                |
@@ -697,6 +735,109 @@ fn counter_increments() {
 The tester also supports `tap_text`, `enter_text`, `send_key`, `scroll_at`
 and `hover`. See [crates/crust/tests/widget_test.rs](crates/crust/tests/widget_test.rs).
 
+## Typing, and input methods
+
+A `TextField` takes keys on a desktop and brings up the keyboard on a phone.
+Keyboards do more than send keys, though: they *compose*. A phone keyboard
+shows the word it thinks you are typing, a Chinese or Japanese keyboard turns
+letters into characters, a handwriting panel proposes what it read — and none
+of that is settled until it is committed.
+
+Crust follows that conversation on every platform: Windows, macOS and Linux
+through the system input method, Android through an `InputConnection`. Text
+being composed is shown underlined, replaced as the keyboard changes its mind,
+and settled when it commits.
+
+`TextEditingController` exposes the same steps, which is also how a test can
+act like a keyboard:
+
+```rust
+controller.set_composing_text("にほん", 1);   // underlined, not settled
+assert_eq!(controller.composing(), Some(TextRange::new(0, 3)));
+controller.commit_text("日本");               // settled
+controller.delete_surrounding_text(1, 0);     // the keyboard's backspace
+controller.end_composing();                   // it gave up on the word
+```
+
+## Accessibility
+
+An app describes itself to whatever the platform uses to read screens —
+Narrator on Windows, VoiceOver on macOS, Orca on Linux — through
+[AccessKit]. Most of it is automatic: text is read as it is written, a button
+knows it is a button and takes its name from its label, a checkbox reports
+whether it is checked, a text field reports its label and its contents (and a
+password field reports bullets, not the password).
+
+Describe a widget by hand when what it draws does not say what it is:
+
+```rust
+// An icon button's tooltip is its name already, but anything can be labelled.
+Semantics::new(Container::new().width(40.0).height(40.0).color(swatch))
+    .label("Selected colour")
+    .role(SemanticsRole::Image)
+
+// Decoration nothing should read out:
+Semantics::hidden(divider)
+
+// A row read as one sentence rather than as its pieces:
+Semantics::new(row).label("Inbox, 3 new messages").merge()
+```
+
+`Semantics` also carries `value`, `hint`, `checked`, `selected`, `enabled`,
+`range` (for sliders), and the actions `on_tap`, `on_increase` and
+`on_decrease`, which is how a screen reader presses a button or changes a
+value without a pointer.
+
+Nothing is described until something asks: the engine starts building the
+description when the platform says an assistive technology is listening, and
+stops when it goes away.
+
+**In tests**, the same description is what `tester.semantics()` returns, so what
+a screen reader would say is something you can assert on:
+
+```rust
+let tree = tester.semantics();
+assert_eq!(tree.by_role(SemanticsRole::Button)[0].spoken_label(), "Continue");
+assert_eq!(tree.by_role(SemanticsRole::CheckBox)[0].properties.checked, Some(true));
+```
+
+Android is not covered yet: it needs Android's own accessibility bridge rather
+than AccessKit, so an Android app still builds its description but nothing
+reads it.
+
+## What a frame costs
+
+A change costs what it changed, not what is on the screen. `set_state` rebuilds
+the widget that called it and lays out the path from the root down to it;
+everything else keeps the render objects and the sizes it already had.
+
+Measured on a 120-row list of icons and two-line text
+([performance_test.rs](crates/crust/tests/performance_test.rs)):
+
+| Frame                                   | Cost            |
+|-----------------------------------------|-----------------|
+| Rebuild the whole screen                 | 0.30 ms         |
+| `set_state` in one row                   | 0.04 ms         |
+| The same screen with no text in it        | 0.25 ms         |
+
+Two things make that work:
+
+* **Elements keep what they built.** A `StatefulWidget` is an identity in the
+  tree that owns its subtree, so it can be rebuilt on its own and spliced back
+  in without its parents noticing. Widgets with no state of their own are built
+  as part of whoever owns them, and cost nothing to keep.
+* **Layout is remembered.** An element asked for the same size it was asked for
+  last time, with nothing changed below it, answers from what it worked out
+  before instead of laying out its subtree again.
+
+Text is the expensive part of layout — every word has to be measured — so
+paragraphs are laid out once and shared by everything that draws the same text,
+in the same style, in the same width. Adding a font clears that, since the same
+text may now measure differently.
+
+The debug tools report all of this while an app runs: `f` in `crust run` prints
+frames per second with the build and paint time of recent frames.
+
 ## Hot reload and the debug tools
 
 `crust run` stays attached to the app, the way `flutter run` does, and single
@@ -706,7 +847,7 @@ keys drive it:
 $ crust run
 ✓ Running. Type h for the list of keys.
 
-  r  Hot reload: rebuild the changed code and restart the app
+  r  Hot reload: rebuild the changed code, keeping the app's state
   R  Hot restart: reset widget state instantly (no rebuild)
   p  Debug paint (outline every widget)      P  Performance overlay
   i  Widget inspector (tap to select)        b  Repaint rainbow
@@ -720,6 +861,32 @@ Crust is compiled, so `r` rebuilds the changed code (usually a second or two)
 and starts the app again; `R` throws away every `State` and rebuilds the tree
 in place, without recompiling. `crust run --watch` does the `r` for you
 whenever a source file changes.
+
+### Keeping state across a reload
+
+A reload is a new program, so nothing survives by itself the way it does in a
+language with a running VM. What a widget says is worth keeping does survive:
+
+```rust
+impl State for CounterState {
+    // Asked for just before the app is rebuilt.
+    fn save(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "count": self.count }))
+    }
+
+    // Handed back once, as this widget is built in the new program.
+    fn restore(&mut self, saved: serde_json::Value) {
+        self.count = saved["count"].as_i64().unwrap_or(0) as i32;
+    }
+
+    fn build(&self, context: &mut StateContext<Self>) -> Widget { /* ... */ }
+}
+```
+
+`crust run` asks every widget before it rebuilds and hands the answers to the
+new run, so you stay on the page you were on, with the text you had typed. A
+widget that says nothing (the default) starts fresh, and so does one whose
+place in the tree has changed.
 
 The same keys work when the app runs on a phone (`crust run -d <device>`):
 the CLI forwards the app's control port off the device with `adb forward`.
@@ -777,10 +944,12 @@ answer.
                                                                                  scroll, keyboard focus
 ```
 
-* **Widgets** are immutable and cheap (`Rc`). Every `set_state` rebuilds the
-  widget tree from the root. `State` objects survive because each element is
-  identified by its position (or `Key`) and type. States that leave the tree
-  are disposed.
+* **Widgets** are immutable and cheap (`Rc`). `set_state` rebuilds the widget
+  that called it, and only that widget: elements keep the render objects they
+  built, so the new subtree is spliced into the tree the rest of the screen is
+  still using. `State` objects survive because each element is identified by
+  its position (or `Key`) and type; states whose element leaves the tree are
+  disposed.
 * **Render objects** follow Flutter's box protocol: constraints go down, sizes
   come up, parents position children.
 * **The engine** rasterizes with [tiny-skia] (anti-aliased vector paths) and
@@ -808,6 +977,71 @@ examples/
 ├── todo/           plain-Rust syntax: TextField, ListView, Checkbox, dark mode, routes
 └── settings/       swift! syntax: NavigationStack, List, Toggle, bindings
 ```
+
+## iOS
+
+An iOS app is built from the same code as every other target, into an `.app`
+that Apple's own tools install and launch:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+crust devices            # simulators that are running, and devices plugged in
+crust run -d "iPhone 15" # build, install and launch on a simulator
+crust run -d <udid>      # or on a phone
+crust build ios          # build/ios/<name>.app
+```
+
+`crust create . --platforms ios` adds an `ios/Runner/Info.plist` to change the
+bundle identifier, the display name, the orientations and the minimum version;
+`crust: ios: bundle_id:` in pubspec.yaml sets the identifier on its own. A
+device build is signed with `CRUST_IOS_IDENTITY` when it is set (see
+`security find-identity -v -p codesigning`).
+
+Two things to know:
+
+* **It has to be a Mac.** The SDK, the linker, the simulator and the signing
+  tools are all Xcode, which Apple ships only for macOS. Everywhere else
+  `crust build ios` says so rather than pretending.
+* **An iOS app brings its own font**, because an app may not read the system's
+  font files. Declare one under `crust: fonts:` in pubspec.yaml, as a web app
+  does.
+
+Not there yet on iOS: HTTP requests, file and image pickers, the clipboard, and
+the accessibility bridge. The framework itself — layout, text, animation,
+input, state — is the same code as everywhere else.
+
+> The iOS tooling is written against Apple's documented commands
+> (`xcrun simctl`, `xcrun devicectl`, `codesign`) but has not been run on a
+> Mac; the framework is checked for `aarch64-apple-ios` on every build.
+
+## The web
+
+A Crust app runs in a browser as WebAssembly, drawing with the same engine it
+uses everywhere else — into a `<canvas>`, not into HTML elements. What you see
+is what you see on a desktop, pixel for pixel.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli
+
+crust run -d chrome     # build, serve on localhost, open a browser
+crust build web         # build/web/: a folder to put on any web server
+```
+
+A browser will not lend an app the fonts it draws with, so a web app has to
+bring its own — declare one under `crust: fonts:` in pubspec.yaml (see
+[Fonts and text styles](#fonts-and-text-styles)) and the build uses it. `crust
+build web` says so if it is missing.
+
+`crust create . --platforms web` adds a `web/` folder with the page the app is
+loaded by, to change the title, the background, or anything else around the
+canvas. Without one, the build writes a plain page of its own.
+
+What is not there yet in a browser: HTTP requests, file and image pickers, the
+clipboard, extra windows, the debug tools' control port, and the accessibility
+bridge. Everything else — layout, text, animation, input, state — is the same
+code as on every other platform.
 
 ## Multiple windows
 
@@ -1026,16 +1260,25 @@ Next steps, roughly in order:
 - [x] Frames paced by the display (120 Hz and higher)
 - [x] Hot reload (`r` rebuilds), hot restart, and the debug tools over a
       control port, in the CLI and the VS Code toolbar
-- [ ] Stateful hot reload without a rebuild (Rust is compiled; `R` resets state)
-- [ ] Web target (render into a `<canvas>` via WebAssembly; still no DOM widgets)
-- [ ] iOS target
-- [ ] Android IME composition
-- [ ] Full text shaping (complex scripts, emoji, font fallback) and `fonts:` in pubspec
-- [ ] Incremental rebuilds and relayout (only dirty subtrees)
-- [ ] Accessibility
+- [x] Hot reload that keeps state: widgets say what is worth keeping, and
+      `crust run` hands it to the rebuilt app
+- [x] Web target: WebAssembly drawing into a `<canvas>` (no HTTP, pickers or
+      clipboard there yet)
+- [x] iOS target: builds an `.app` and runs it through Xcode's own tools
+      (written against Apple's commands, not yet run on a Mac)
+- [x] Input method composition: Android through an `InputConnection`, desktop
+      through the system input method
+- [x] Full text shaping with HarfBuzz: complex scripts, bidi, Unicode line
+      breaking, font fallback, colour emoji, and `fonts:` in pubspec
+- [x] Incremental rebuilds and relayout (only dirty subtrees), and cached
+      paragraph layout
+- [x] Accessibility: a semantics tree, `Semantics`, and screen readers on
+      Windows, macOS and Linux through AccessKit (Android not yet)
 
 [tiny-skia]: https://github.com/RazrFalcon/tiny-skia
 [fontdue]: https://github.com/mooman219/fontdue
 [winit]: https://github.com/rust-windowing/winit
 [softbuffer]: https://github.com/rust-windowing/softbuffer
+[rustybuzz]: https://github.com/harfbuzz/rustybuzz
+[AccessKit]: https://accesskit.dev
 [wgpu]: https://wgpu.rs

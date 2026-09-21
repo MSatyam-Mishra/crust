@@ -82,6 +82,7 @@ impl RenderObjectWidget for Text {
             text: self.data.clone(),
             style,
             align: self.text_align,
+            semantics_id: context.element_id().value(),
             max_lines: self.max_lines,
             soft_wrap: self.soft_wrap,
             overflow: self.overflow,
@@ -92,13 +93,17 @@ impl RenderObjectWidget for Text {
 }
 
 struct RenderParagraph {
+    /// This paragraph's identity in the semantics tree.
+    semantics_id: u64,
     text: String,
     style: TextStyle,
     align: TextAlign,
     max_lines: Option<usize>,
     soft_wrap: bool,
     overflow: TextOverflow,
-    layout: Option<TextLayout>,
+    /// Shared with every other paragraph that has the same text, style and
+    /// width, so laying it out again costs a lookup.
+    layout: Option<std::rc::Rc<TextLayout>>,
     size: Size,
 }
 
@@ -106,7 +111,7 @@ impl RenderObject for RenderParagraph {
     fn layout(&mut self, c: BoxConstraints) -> Size {
         let max_w = if self.soft_wrap || self.overflow == TextOverflow::Ellipsis { c.max_width } else { f32::INFINITY };
         let lines = if self.soft_wrap { self.max_lines } else { Some(1) };
-        let layout = TextLayout::with_overflow(&self.text, &self.style, max_w, lines, self.overflow);
+        let layout = TextLayout::shared(&self.text, &self.style, max_w, lines, self.overflow);
         self.size = c.constrain(layout.size);
         self.layout = Some(layout);
         self.size
@@ -115,6 +120,17 @@ impl RenderObject for RenderParagraph {
         self.size
     }
     fn paint(&self, canvas: &mut Canvas, offset: Offset) {
+        if crate::semantics::recording() && !self.text.trim().is_empty() {
+            // Text says what it is without being told.
+            crate::semantics::leaf(
+                self.semantics_id,
+                Rect::from_offset_size(offset, self.size),
+                crate::semantics::Properties {
+                    label: Some(self.text.clone()),
+                    ..crate::semantics::Properties::new(crate::semantics::Role::Text)
+                },
+            );
+        }
         if let Some(layout) = &self.layout {
             let clip = self.overflow == TextOverflow::Clip && layout.size.width > self.size.width + 0.5;
             if clip {

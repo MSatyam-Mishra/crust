@@ -3,6 +3,8 @@
 mod android;
 mod devtools;
 mod icons;
+mod ios;
+mod web;
 mod platforms;
 mod pubspec;
 mod tools;
@@ -69,6 +71,7 @@ enum Cmd {
         #[arg(long)]
         split: bool,
         /// Android: return after launching instead of streaming the app's logs.
+        /// Web: leave the server running and return.
         #[arg(long)]
         detach: bool,
         /// Rebuild and restart automatically whenever a source file changes.
@@ -400,10 +403,11 @@ fn main() {
             PubCmd::Deps { all } => project_root().and_then(|r| tools::pub_deps(&r, all)),
         },
         Cmd::Run { release, device, split, detach, watch, args } => {
-            if matches!(device.as_str(), "desktop" | "windows" | "macos" | "linux") {
-                run(release, watch, &args)
-            } else {
-                run_android(release, split, detach, watch, &device)
+            match device.as_str() {
+                "desktop" | "windows" | "macos" | "linux" => run(release, watch, &args),
+                "chrome" | "web" | "browser" | "edge" | "firefox" => run_web(release, detach),
+                _ if is_ios_device(&device) => run_ios(release, &device),
+                _ => run_android(release, split, detach, watch, &device),
             }
         }
         Cmd::Stop { device } => project_root().and_then(|root| {
@@ -486,7 +490,7 @@ fn app_root() -> Result<PathBuf> {
     Ok(root)
 }
 
-fn cargo(root: &Path, args: &[&str]) -> Result<()> {
+pub(crate) fn cargo(root: &Path, args: &[&str]) -> Result<()> {
     let status = Command::new("cargo")
         .args(args)
         .current_dir(root)
@@ -587,8 +591,10 @@ fn run(release: bool, watch: bool, args: &[String]) -> Result<()> {
     // terminal, and keys typed during a rebuild wait for the new app.
     let keys = devtools::key_reader();
     let mut pending = Vec::new();
+    // What the running app asked to keep, handed to the next one.
+    let mut saved_state: Option<PathBuf> = None;
     loop {
-        match run_attached(&root, release, watch, args, &keys, &mut pending)? {
+        match run_attached(&root, release, watch, args, &keys, &mut pending, &mut saved_state)? {
             devtools::Action::Rebuild => println!("\nRebuilding..."),
             _ => return Ok(()),
         }
@@ -596,6 +602,7 @@ fn run(release: bool, watch: bool, args: &[String]) -> Result<()> {
 }
 
 /// One build-and-run cycle. Returns `Rebuild` when the app should be built again.
+#[allow(clippy::too_many_arguments)]
 fn run_attached(
     root: &Path,
     release: bool,
@@ -603,12 +610,22 @@ fn run_attached(
     args: &[String],
     keys: &std::sync::mpsc::Receiver<char>,
     pending_keys: &mut Vec<char>,
+    saved_state: &mut Option<PathBuf>,
 ) -> Result<devtools::Action> {
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
 
     let mut command = Command::new("cargo");
     command.current_dir(root).arg("run").env("CRUST_DEVTOOLS", "1");
+    // Give the app back what the run before it kept.
+    match saved_state.take() {
+        Some(path) => {
+            command.env("CRUST_RESTORE", &path);
+        }
+        None => {
+            command.env_remove("CRUST_RESTORE");
+        }
+    }
     if release {
         command.arg("--release");
     }
@@ -687,6 +704,15 @@ fn run_attached(
             Err(_) => keys_closed = true,
         }
     }
+    // Before the app goes, ask what it would like back.
+    if action == devtools::Action::Rebuild {
+        if let Some(open) = session.as_mut() {
+            *saved_state = devtools::save_state(open, root);
+            if saved_state.is_some() {
+                println!("Keeping what the app asked to keep.");
+            }
+        }
+    }
     stop_child(&mut child);
     let _ = finished;
     Ok(action)
@@ -706,7 +732,7 @@ fn stop_child(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-fn copy_recursive(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn copy_recursive(from: &Path, to: &Path) -> Result<()> {
     if from.is_dir() {
         std::fs::create_dir_all(to)?;
         for entry in std::fs::read_dir(from)? {
@@ -719,6 +745,56 @@ fn copy_recursive(from: &Path, to: &Path) -> Result<()> {
         }
         std::fs::copy(from, to).with_context(|| format!("copying {}", from.display()))?;
     }
+    Ok(())
+}
+
+/// Whether this is the name or id of an iPhone, an iPad or a simulator.
+fn is_ios_device(device: &str) -> bool {
+    if matches!(device, "ios" | "iphone" | "ipad" | "simulator") {
+        return true;
+    }
+    ios::devices().iter().any(|d| d.udid == device || d.name.eq_ignore_ascii_case(device))
+}
+
+/// Builds the app for iOS, installs it and launches it.
+fn run_ios(release: bool, device: &str) -> Result<()> {
+    let root = app_root()?;
+    let spec = Pubspec::load(&root)?;
+    pub_get(&root, false)?;
+    let devices = ios::devices();
+    let chosen = devices
+        .iter()
+        .find(|d| d.udid == device || d.name.eq_ignore_ascii_case(device))
+        // `-d ios` (or a simulator name that is not running) takes whatever is
+        // there, preferring something already booted.
+        .or_else(|| devices.iter().find(|d| d.booted))
+        .or_else(|| devices.first());
+    match chosen {
+        Some(chosen) => ios::run(&root, &spec, release, chosen),
+        None => bail!(
+            "no iPhone, iPad or simulator found.\n       \
+             Start one with `xcrun simctl boot \"iPhone 15\"`, or plug a device in and trust this Mac."
+        ),
+    }
+}
+
+/// Builds the app for the browser, serves it on localhost and opens it.
+fn run_web(release: bool, detach: bool) -> Result<()> {
+    let root = app_root()?;
+    let spec = Pubspec::load(&root)?;
+    pub_get(&root, false)?;
+    let out = web::build(&root, &spec, release)?;
+    let port = web::serve(out.clone(), 0)?;
+    let url = format!("http://127.0.0.1:{port}/");
+    println!("✓ Serving {} at {url}", out.display());
+    // The server lives in this process, so the command stays put; `--detach`
+    // only means "do not open a browser for me".
+    if !detach {
+        web::open_browser(&url);
+    }
+    println!("  Press Enter to stop serving.");
+    let mut line = String::new();
+    let _ = std::io::stdin().read_line(&mut line);
     Ok(())
 }
 
@@ -772,10 +848,28 @@ fn build(platform: Platform, release: bool, arch: &[Arch], split_per_abi: bool, 
     if matches!(platform, Platform::Android | Platform::Apk | Platform::Appbundle | Platform::Apks) {
         return build_android(platform, release, arch, split_per_abi, universal);
     }
+    if platform == Platform::Ios {
+        let root = app_root()?;
+        let spec = Pubspec::load(&root)?;
+        pub_get(&root, false)?;
+        let app = ios::build(&root, &spec, release, false)?;
+        println!("✓ Built {}", app.display());
+        println!("  Install it with `crust run -d <device>`, or open it in Xcode to submit it.");
+        return Ok(());
+    }
+    if platform == Platform::Web {
+        let root = app_root()?;
+        let spec = Pubspec::load(&root)?;
+        pub_get(&root, false)?;
+        let out = web::build(&root, &spec, release)?;
+        println!("✓ Built {}", out.join("index.html").display());
+        println!("  Serve it with `crust run -d chrome`, or put the folder on any web server.");
+        return Ok(());
+    }
     let host = Platform::host();
     if platform != host {
         match platform {
-            Platform::Ios | Platform::Web => {
+            Platform::Ios => {
                 bail!("the {} target is on the roadmap but not implemented yet", platform.name())
             }
             _ => bail!(
@@ -841,7 +935,7 @@ fn build(platform: Platform, release: bool, arch: &[Arch], split_per_abi: bool, 
     Ok(())
 }
 
-fn copy_assets(root: &Path, spec: &Pubspec, dest: &Path) -> Result<()> {
+pub(crate) fn copy_assets(root: &Path, spec: &Pubspec, dest: &Path) -> Result<()> {
     for asset in spec.assets() {
         let src = root.join(&asset);
         if !src.exists() {
@@ -1006,7 +1100,51 @@ fn doctor() -> Result<()> {
         title: format!("Connected device{} ({} available)", if devices.len() == 1 { "" } else { "s" }, devices.len()),
         details: devices.iter().map(|d| format!("{} • {}", d.name, d.id)).collect(),
     });
-    checks.push(Check { ok: None, title: "iOS and web targets".into(), details: vec!["On the roadmap".into()] });
+    // The web target needs two things a plain Rust install does not have.
+    let has_wasm = Command::new("rustup")
+        .args(["target", "list", "--installed"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains(web::TARGET))
+        .unwrap_or(false);
+    let has_bindgen = Command::new("wasm-bindgen").arg("--version").output().is_ok();
+    checks.push(Check {
+        ok: Some(has_wasm && has_bindgen),
+        title: "Web (Chrome)".into(),
+        details: vec![if has_wasm && has_bindgen {
+            "WebAssembly target and wasm-bindgen found".into()
+        } else {
+            format!(
+                "run `rustup target add {}` and `cargo install wasm-bindgen-cli`",
+                web::TARGET
+            )
+        }],
+    });
+    // iOS needs a Mac with Xcode; there is nothing to check for anywhere else.
+    if cfg!(target_os = "macos") {
+        let xcode = Command::new("xcrun").args(["--find", "clang"]).output().map(|o| o.status.success()).unwrap_or(false);
+        let has_target = Command::new("rustup")
+            .args(["target", "list", "--installed"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains(ios::DEVICE_TARGET))
+            .unwrap_or(false);
+        checks.push(Check {
+            ok: Some(xcode && has_target),
+            title: "iOS (Xcode)".into(),
+            details: vec![if xcode && has_target {
+                "Xcode tools and the iOS target found".into()
+            } else if !xcode {
+                "install Xcode, then run `xcode-select --install`".into()
+            } else {
+                format!("run `rustup target add {}`", ios::DEVICE_TARGET)
+            }],
+        });
+    } else {
+        checks.push(Check {
+            ok: None,
+            title: "iOS".into(),
+            details: vec!["iOS apps can only be built on a Mac with Xcode".into()],
+        });
+    }
 
     println!("Doctor summary:");
     for c in &checks {

@@ -222,9 +222,24 @@ impl StatelessWidget for ListTile {
             BoxConstraints::new(0.0, f32::INFINITY, 56.0, f32::INFINITY),
             Padding::new(EdgeInsets::symmetric(8.0, 16.0), Row::new(row)),
         );
+        // A row is read as one thing — "Inbox, 3 new messages" — rather than as
+        // each of its pieces in turn.
         match &self.on_tap {
-            Some(cb) => InkWell::new(content).on_tap_opt(Some(cb.clone())).into_widget(),
-            None => content.into_widget(),
+            Some(cb) => crate::semantics::Semantics::new(
+                InkWell::new(content).on_tap_opt(Some(cb.clone())),
+            )
+            .properties(crate::semantics::Properties {
+                role: crate::semantics::Role::ListItem,
+                on_tap: Some(cb.clone()),
+                enabled: true,
+                merge_children: true,
+                ..crate::semantics::Properties::default()
+            })
+            .into_widget(),
+            None => crate::semantics::Semantics::new(content)
+                .role(crate::semantics::Role::ListItem)
+                .merge()
+                .into_widget(),
         }
     }
 }
@@ -340,11 +355,20 @@ impl StatelessWidget for Checkbox {
         };
         let on_changed = self.on_changed.clone();
         let tap = on_changed.map(|cb| Rc::new(move || cb(!value)) as VoidCallback);
-        InkWell::new(SizedBox::square(40.0).child(CustomPaint::new(painter)))
-            .on_tap_opt(tap)
-            .overlay_color(active)
-            .circle()
-            .into_widget()
+        crate::semantics::Semantics::new(
+            InkWell::new(SizedBox::square(40.0).child(CustomPaint::new(painter)))
+                .on_tap_opt(tap.clone())
+                .overlay_color(active)
+                .circle(),
+        )
+        .properties(crate::semantics::Properties {
+            role: crate::semantics::Role::CheckBox,
+            checked: Some(value),
+            enabled,
+            on_tap: tap,
+            ..crate::semantics::Properties::default()
+        })
+        .into_widget()
     }
 }
 
@@ -388,11 +412,20 @@ impl StatelessWidget for Switch {
         };
         let on_changed = self.on_changed.clone();
         let tap = on_changed.map(|cb| Rc::new(move || cb(!value)) as VoidCallback);
-        InkWell::new(SizedBox::from_size(60.0, 40.0).child(CustomPaint::new(painter)))
-            .on_tap_opt(tap)
-            .border_radius(BorderRadius::circular(20.0))
-            .overlay_color(cs.primary)
-            .into_widget()
+        crate::semantics::Semantics::new(
+            InkWell::new(SizedBox::from_size(60.0, 40.0).child(CustomPaint::new(painter)))
+                .on_tap_opt(tap.clone())
+                .border_radius(BorderRadius::circular(20.0))
+                .overlay_color(cs.primary),
+        )
+        .properties(crate::semantics::Properties {
+            role: crate::semantics::Role::Switch,
+            checked: Some(value),
+            enabled,
+            on_tap: tap,
+            ..crate::semantics::Properties::default()
+        })
+        .into_widget()
     }
 }
 
@@ -493,6 +526,20 @@ impl StatefulWidget for TextField {
     }
 }
 
+/// What an obscured field reads out instead of the password itself.
+const BULLET: &str = "\u{2022}";
+
+impl TextFieldState {
+    /// What is in the field right now.
+    fn current_text(&self, widget: &TextField) -> String {
+        widget.controller.clone().unwrap_or_else(|| self.fallback_controller.clone()).text()
+    }
+
+    fn text_length(&self, widget: &TextField) -> usize {
+        self.current_text(widget).chars().count()
+    }
+}
+
 impl State for TextFieldState {
     type Widget = TextField;
 
@@ -518,6 +565,21 @@ impl State for TextFieldState {
             // The Material selection tint is the primary colour at low opacity.
             selection_color: cs.primary.with_opacity(0.35),
         };
+        // What a screen reader says about the field: its label, what is in it,
+        // and the hint when it is empty.
+        let described = crate::semantics::Properties {
+            role: crate::semantics::Role::TextField,
+            label: widget.decoration.label_text.clone(),
+            value: Some(if widget.obscure_text {
+                BULLET.repeat(self.text_length(widget))
+            } else {
+                self.current_text(widget)
+            }),
+            hint: widget.decoration.hint_text.clone(),
+            enabled: true,
+            focused,
+            ..crate::semantics::Properties::default()
+        };
         let border = if focused { BorderSide::new(cs.primary, 2.0) } else { BorderSide::new(cs.outline, 1.0) };
         let field = FocusRegion {
             focus_id,
@@ -531,6 +593,7 @@ impl State for TextFieldState {
             .into_widget(),
         };
 
+        let field = crate::semantics::Semantics::new(field).properties(described).merge().into_widget();
         match &widget.decoration.label_text {
             Some(label) => Column::new(crate::children![
                 Padding::new(

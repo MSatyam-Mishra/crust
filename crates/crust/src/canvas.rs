@@ -658,13 +658,30 @@ impl Canvas {
                 _ => 0.0,
             };
             let baseline = offset.dy + i as f32 * layout.line_height + layout.baseline;
-            self.draw_text_run(&line.text, offset.dx + dx.max(0.0), baseline, &layout.style, color);
+            // The paragraph was shaped when it was laid out; drawing it again
+            // is just placing the glyphs.
+            self.draw_shaped(&line.text, &line.glyphs, offset.dx + dx.max(0.0), baseline, &layout.style, color);
         }
     }
 
     /// Draws a single line of text with its baseline at `baseline`.
     pub fn draw_text_run(&mut self, text: &str, x: f32, baseline: f32, style: &TextStyle, color: Color) {
-        let width = text::measure_text(text, style);
+        let shaped = text::shape(text, style);
+        self.draw_shaped(text, &shaped, x, baseline, style, color);
+    }
+
+    /// Draws text that has already been shaped — which is how paragraphs are
+    /// drawn, since shaping them again for every frame would be wasted work.
+    pub(crate) fn draw_shaped(
+        &mut self,
+        text: &str,
+        shaped: &text::ShapedText,
+        x: f32,
+        baseline: f32,
+        style: &TextStyle,
+        color: Color,
+    ) {
+        let width = shaped.width;
         let size = style.resolved_size();
         if let Some(log) = self.text_log.as_mut() {
             log.push((text.to_string(), Rect::from_ltwh(x, baseline - size * 0.8, width, size)));
@@ -675,29 +692,66 @@ impl Canvas {
 
         let choice = text::choose_face(style);
         if self.display.is_some() {
-            self.record_glyphs(text, x, baseline, style, color, choice);
+            self.record_glyphs(shaped, x, baseline, style, color, choice);
             self.draw_text_decorations(x, baseline, style, color, width);
             return;
         }
         let px = size * self.scale;
-        let mut pen = x * self.scale;
         let base = baseline * self.scale;
         let opacity = self.global_opacity() * color.opacity();
         let clip = self.physical_clip();
         // Synthetic bold: overdraw each glyph a few pixels to the right
-        // (about 5% of the font size), and widen the advance to match.
+        // (about 5% of the font size). The width was widened to match when the
+        // text was shaped.
         let embolden = if choice.fake_bold { (px / 20.0).round().max(1.0) as i32 } else { 0 };
-        let bold_advance = if choice.fake_bold { (size / 20.0 * self.scale).round().max(1.0) * 0.5 } else { 0.0 };
         // Synthetic italic: shear rows by ~12° around the baseline.
         let shear_base = choice.fake_italic.then_some(base.round() as i32);
-        for c in text.chars() {
-            let g = text::glyph(choice.face, c, px);
+        for glyph in &shaped.glyphs {
+            // Emoji are drawn in the font's own colours, either as a picture
+            // or as coloured outlines stacked up.
+            match text::color_glyph(glyph.face, glyph.id, px) {
+                Some(text::ColorGlyph::Picture { image, size }) => {
+                    let fit = px / size.height.max(1.0) / self.scale;
+                    let dst = Rect::from_ltwh(
+                        x + glyph.x,
+                        baseline - px * 0.8 / self.scale + glyph.y,
+                        size.width * fit,
+                        size.height * fit,
+                    );
+                    self.draw_image(&image, dst);
+                    continue;
+                }
+                Some(text::ColorGlyph::Layers(layers)) => {
+                    for (id, layer_color) in layers.iter() {
+                        let g = text::glyph(glyph.face, *id, px);
+                        let pen = (x + glyph.x) * self.scale;
+                        let gx = (pen + g.metrics.xmin as f32).round() as i32;
+                        let gy = (base + glyph.y * self.scale - g.metrics.height as f32 - g.metrics.ymin as f32)
+                            .round() as i32;
+                        let layer_opacity = opacity * layer_color.opacity();
+                        self.blend_coverage(
+                            gx,
+                            gy,
+                            g.metrics.width,
+                            g.metrics.height,
+                            &g.bitmap,
+                            *layer_color,
+                            layer_opacity,
+                            clip,
+                            shear_base,
+                        );
+                    }
+                    continue;
+                }
+                None => {}
+            }
+            let g = text::glyph(glyph.face, glyph.id, px);
+            let pen = (x + glyph.x) * self.scale;
             let gx = (pen + g.metrics.xmin as f32).round() as i32;
-            let gy = (base - g.metrics.height as f32 - g.metrics.ymin as f32).round() as i32;
+            let gy = (base + glyph.y * self.scale - g.metrics.height as f32 - g.metrics.ymin as f32).round() as i32;
             for dx in 0..=embolden {
                 self.blend_coverage(gx + dx, gy, g.metrics.width, g.metrics.height, &g.bitmap, color, opacity, clip, shear_base);
             }
-            pen += g.metrics.advance_width + text::spacing_after(c, style) * self.scale + bold_advance;
         }
 
         self.draw_text_decorations(x, baseline, style, color, width);
@@ -726,27 +780,49 @@ impl Canvas {
         }
     }
 
-    /// Records a run of glyphs (positions in logical pixels) for the GPU backend.
-    fn record_glyphs(&mut self, text: &str, x: f32, baseline: f32, style: &TextStyle, color: Color, choice: text::FaceChoice) {
+    /// Records shaped glyphs (positions in logical pixels) for the GPU backend.
+    /// One run per font: a line that mixes an app font with an emoji font is
+    /// drawn as two.
+    fn record_glyphs(
+        &mut self,
+        shaped: &text::ShapedText,
+        x: f32,
+        baseline: f32,
+        style: &TextStyle,
+        color: Color,
+        choice: text::FaceChoice,
+    ) {
         let size = style.resolved_size();
-        // The same synthetic bold advance the CPU path uses, so lines are as wide.
-        let bold = if choice.fake_bold { (size / 20.0).round().max(1.0) * 0.5 } else { 0.0 };
-        let mut pen = x;
-        let mut glyphs = Vec::with_capacity(text.len());
-        for c in text.chars() {
-            glyphs.push((text::glyph_index(choice.face, c), pen, baseline));
-            pen += text::advance(choice.face, c, size) + text::spacing_after(c, style) + bold;
-        }
         let opacity = self.global_opacity();
-        self.record(Command::Glyphs(GlyphRun {
-            face: choice.face,
-            font_size: size,
-            color: color.with_opacity(color.opacity() * opacity),
-            // Synthetic italic leans the glyphs by about 12 degrees.
-            skew: if choice.fake_italic { -0.21 } else { 0.0 },
-            bold_stroke: if choice.fake_bold { (size / 24.0).max(0.5) } else { 0.0 },
-            glyphs,
-        }));
+        let color = color.with_opacity(color.opacity() * opacity);
+        let mut run: Vec<(u16, f32, f32)> = Vec::new();
+        let mut face = choice.face;
+        for glyph in &shaped.glyphs {
+            if glyph.face != face && !run.is_empty() {
+                let glyphs = std::mem::take(&mut run);
+                self.record(Command::Glyphs(GlyphRun {
+                    face,
+                    font_size: size,
+                    color,
+                    skew: if choice.fake_italic { -0.21 } else { 0.0 },
+                    bold_stroke: if choice.fake_bold { (size / 24.0).max(0.5) } else { 0.0 },
+                    glyphs,
+                }));
+            }
+            face = glyph.face;
+            run.push((glyph.id, x + glyph.x, baseline + glyph.y));
+        }
+        if !run.is_empty() {
+            self.record(Command::Glyphs(GlyphRun {
+                face,
+                font_size: size,
+                color,
+                // Synthetic italic leans the glyphs by about 12 degrees.
+                skew: if choice.fake_italic { -0.21 } else { 0.0 },
+                bold_stroke: if choice.fake_bold { (size / 24.0).max(0.5) } else { 0.0 },
+                glyphs: run,
+            }));
+        }
     }
 
     fn physical_clip(&self) -> (i32, i32, i32, i32) {

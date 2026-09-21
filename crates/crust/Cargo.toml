@@ -20,17 +20,36 @@ tiny-skia = "0.11"
 fontdue = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ureq = "3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 percent-encoding = "2"
 vello = { version = "0.10", optional = true }
 wgpu = { version = "29", optional = true }
 pollster = { version = "0.4", optional = true }
+rustybuzz = "0.20.1"
+unicode-bidi = "0.3.18"
+unicode-linebreak = "0.1.5"
+ttf-parser = "0.25.1"
+accesskit = "0.25.0"
+web-time = "1.1.0"
 
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# Networking: a browser does it through the page, and iOS builds are not wired
+# up to a TLS stack yet.
+[target.'cfg(not(any(target_family = "wasm", target_os = "ios")))'.dependencies]
+ureq = "3"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))'.dependencies]
 rfd = "0.17"
 # System clipboard. `image-data` pulls in an image stack we do not need.
 arboard = { version = "3.6", default-features = false }
+accesskit_winit = "0.34"
+
+# The browser: winit draws into a canvas, and the clock comes from the page.
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Document", "Window", "Element", "HtmlElement", "HtmlCanvasElement", "CssStyleDeclaration"] }
+console_error_panic_hook = "0.1"
+getrandom = { version = "0.3", features = ["wasm_js"] }
+accesskit_winit = "0.34.0"
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30", features = ["android-native-activity"] }

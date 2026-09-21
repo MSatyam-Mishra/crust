@@ -8,7 +8,7 @@ use anyhow::{bail, Result};
 use crate::icons;
 
 /// Platforms that get a folder. (iOS and web aren't buildable yet.)
-pub const SUPPORTED: &[&str] = &["android", "windows", "linux", "macos"];
+pub const SUPPORTED: &[&str] = &["android", "windows", "linux", "macos", "web", "ios"];
 
 const MANIFEST: &str = include_str!("templates/platforms/AndroidManifest.xml.tmpl");
 const STYLES: &str = include_str!("templates/platforms/styles.xml");
@@ -17,6 +17,12 @@ const ADAPTIVE_ICON: &str = include_str!("templates/platforms/ic_launcher.xml");
 const RUNNER_RC: &str = include_str!("templates/platforms/Runner.rc.tmpl");
 const DESKTOP: &str = include_str!("templates/platforms/app.desktop.tmpl");
 const INFO_PLIST: &str = include_str!("templates/platforms/Info.plist.tmpl");
+/// What an iOS app tells the system about itself.
+pub const IOS_INFO_PLIST: &str = include_str!("templates/platforms/ios_info.plist.tmpl");
+
+/// The page a web build uses, when the project has a `web/` folder.
+pub const WEB_INDEX: &str = include_str!("templates/platforms/index.html.tmpl");
+
 /// The build script that compiles `windows/runner/Runner.rc` into the exe.
 pub const WINDOWS_BUILD_RS: &str = include_str!("templates/platforms/windows_build.rs.tmpl");
 
@@ -53,9 +59,6 @@ fn write(path: &Path, text: &str) -> Result<()> {
 pub fn parse_list(list: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for p in list.split(',').map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty()) {
-        if p == "ios" || p == "web" {
-            bail!("the {p} platform isn't supported yet");
-        }
         if !SUPPORTED.contains(&p.as_str()) {
             bail!("unknown platform '{p}' (supported: {})", SUPPORTED.join(", "));
         }
@@ -90,6 +93,13 @@ pub fn create(root: &Path, platforms: &[String], n: &Names) -> Result<Vec<PathBu
             }
             "macos" => {
                 write(&dir.join("Runner").join("Info.plist"), &fill(INFO_PLIST, n))?;
+            }
+            "web" => {
+                write(&dir.join("index.html"), &fill(WEB_INDEX, n))?;
+            }
+            "ios" => {
+                let plist = fill(IOS_INFO_PLIST, n).replace("{{bundle_id}}", &format!("{}.{}", n.org, n.name));
+                write(&dir.join("Runner").join("Info.plist"), &plist)?;
             }
             _ => continue,
         }

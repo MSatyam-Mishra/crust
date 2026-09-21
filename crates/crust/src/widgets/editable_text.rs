@@ -68,11 +68,34 @@ impl TextSelection {
 struct EditingValue {
     text: String,
     selection: TextSelection,
+    /// The characters an input method is still working on — the letters
+    /// underlined while a Japanese or Chinese keyboard turns them into a word,
+    /// or a suggestion a phone keyboard has not settled on yet. `None` when
+    /// there is nothing in flight.
+    composing: Option<TextRange>,
 }
 
 impl EditingValue {
     fn len(&self) -> usize {
         self.text.chars().count()
+    }
+
+    /// What the next piece of input method text replaces: whatever is being
+    /// composed, or the selection, or nothing (an insertion at the caret).
+    fn replacement_range(&self) -> TextRange {
+        let len = self.len();
+        if let Some(composing) = self.composing {
+            return composing.clamped(len);
+        }
+        let selection = self.selection.clamped(len);
+        TextRange::new(selection.start(), selection.end())
+    }
+
+    /// Replaces a range of characters with `text`.
+    fn replace_range(&mut self, range: TextRange, text: &str) {
+        let range = range.clamped(self.len());
+        let (from, to) = (self.byte_at(range.start), self.byte_at(range.end));
+        self.text.replace_range(from..to, text);
     }
 
     /// Byte index of character `index` (the end of the string when past it).
@@ -155,7 +178,7 @@ impl TextEditingController {
         let text = text.into();
         let caret = text.chars().count();
         TextEditingController {
-            value: Rc::new(RefCell::new(EditingValue { text, selection: TextSelection::collapsed(caret) })),
+            value: Rc::new(RefCell::new(EditingValue { text, selection: TextSelection::collapsed(caret), composing: None })),
         }
     }
 
@@ -191,6 +214,75 @@ impl TextEditingController {
     }
 
     /// The selected substring; empty when the selection is just a caret.
+    /// What an input method is still working on, if anything.
+    pub fn composing(&self) -> Option<TextRange> {
+        let value = self.value.borrow();
+        value.composing.map(|range| range.clamped(value.len()))
+    }
+
+    /// Replaces the text an input method is composing — the underlined letters
+    /// a keyboard shows while it works out what you meant. `cursor` is where
+    /// the caret goes, counted from the start of `text`.
+    ///
+    /// This is what Android's `setComposingText` and the equivalent on other
+    /// platforms do; call [`TextEditingController::commit_text`] to settle it.
+    pub fn set_composing_text(&self, text: &str, cursor: i32) {
+        {
+            let mut value = self.value.borrow_mut();
+            let range = value.replacement_range();
+            let start = range.start;
+            value.replace_range(range, text);
+            let composing_len = text.chars().count();
+            value.composing = (composing_len > 0).then_some(TextRange::new(start, start + composing_len));
+            let caret = if cursor > 0 {
+                start + composing_len + (cursor as usize - 1).min(usize::MAX)
+            } else {
+                start.saturating_sub((-cursor) as usize)
+            };
+            let caret = caret.min(value.len());
+            value.selection = TextSelection::collapsed(caret);
+        }
+        mark_needs_build();
+    }
+
+    /// Settles what was being composed, or inserts `text` at the caret when
+    /// nothing was. Android's `commitText`.
+    pub fn commit_text(&self, text: &str) {
+        {
+            let mut value = self.value.borrow_mut();
+            let range = value.replacement_range();
+            let start = range.start;
+            value.replace_range(range, text);
+            value.composing = None;
+            let caret = (start + text.chars().count()).min(value.len());
+            value.selection = TextSelection::collapsed(caret);
+        }
+        mark_needs_build();
+    }
+
+    /// Stops composing and leaves the text as it is: the keyboard gave up on
+    /// the word, or focus moved away.
+    pub fn end_composing(&self) {
+        self.value.borrow_mut().composing = None;
+        mark_needs_build();
+    }
+
+    /// Deletes characters either side of the caret, which is how a keyboard
+    /// backspaces through text it did not itself compose.
+    pub fn delete_surrounding_text(&self, before: usize, after: usize) {
+        {
+            let mut value = self.value.borrow_mut();
+            let len = value.len();
+            let caret = value.selection.clamped(len).start();
+            let start = caret.saturating_sub(before);
+            let end = (caret + after).min(len);
+            value.replace_range(TextRange::new(start, end), "");
+            value.composing = None;
+            value.selection = TextSelection::collapsed(start);
+        }
+        mark_needs_build();
+    }
+
     pub fn selected_text(&self) -> String {
         self.value.borrow().selected_text()
     }
@@ -276,6 +368,8 @@ impl TextEditingController {
         }
 
         let mut v = self.value.borrow_mut();
+        // A key press settles whatever an input method was composing.
+        v.composing = None;
         let len = v.len();
         v.selection = v.selection.clamped(len);
         let selection = v.selection;
@@ -341,6 +435,32 @@ impl TextEditingController {
     }
 }
 
+/// A range of characters, as Flutter's `TextRange`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextRange {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl TextRange {
+    pub fn new(start: usize, end: usize) -> TextRange {
+        TextRange { start: start.min(end), end: start.max(end) }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.start >= self.end
+    }
+
+    pub fn len(&self) -> usize {
+        self.end.saturating_sub(self.start)
+    }
+
+    /// The same range, kept inside a string of `len` characters.
+    pub fn clamped(&self, len: usize) -> TextRange {
+        TextRange { start: self.start.min(len), end: self.end.min(len) }
+    }
+}
+
 enum KeyOutcome {
     Ignored,
     Moved,
@@ -375,8 +495,7 @@ impl RenderObjectWidget for EditableText {
         let controller = self.controller.clone();
         let on_changed = self.on_changed.clone();
         let on_submitted = self.on_submitted.clone();
-        cx.register_key_handler(
-            focus_id,
+        let key_handler: crate::framework::KeyHandler =
             Rc::new(move |event: &KeyEvent| match controller.apply(event) {
                 KeyOutcome::Ignored => {}
                 KeyOutcome::Moved => mark_needs_build(),
@@ -391,8 +510,44 @@ impl RenderObjectWidget for EditableText {
                         cb(controller.text());
                     }
                 }
-            }),
-        );
+            });
+        // The engine keeps a weak reference, so the handler lives exactly as
+        // long as the render object below.
+        cx.register_key_handler(focus_id, &key_handler);
+
+        // The same for input methods: a phone keyboard, or a Chinese or
+        // Japanese one, composes text before it is settled.
+        let composing = self.controller.clone();
+        let changed = self.on_changed.clone();
+        let submitted = self.on_submitted.clone();
+        let ime_handler: crate::framework::ImeHandler = Rc::new(move |event: &crate::input::ImeEvent| {
+            use crate::input::ImeEvent;
+            match event {
+                ImeEvent::Compose { text, cursor } => composing.set_composing_text(text, *cursor),
+                ImeEvent::Commit(text) => {
+                    if text == "
+" {
+                        composing.end_composing();
+                        if let Some(cb) = &submitted {
+                            cb(composing.text());
+                        }
+                        return;
+                    }
+                    composing.commit_text(text);
+                }
+                ImeEvent::DeleteSurrounding { before, after } => {
+                    composing.delete_surrounding_text(*before, *after)
+                }
+                ImeEvent::Finish => {
+                    composing.end_composing();
+                    return;
+                }
+            }
+            if let Some(cb) = &changed {
+                cb(composing.text());
+            }
+        });
+        cx.register_ime_handler(focus_id, &ime_handler);
 
         let (text, selection) = {
             let v = self.controller.value.borrow();
@@ -421,6 +576,8 @@ impl RenderObjectWidget for EditableText {
         };
 
         Box::new(RenderEditable {
+            key_handler,
+            ime_handler,
             focus_id,
             focused: cx.shared.focused.get() == Some(focus_id),
             text: shown,
@@ -431,6 +588,7 @@ impl RenderObjectWidget for EditableText {
             hint: self.hint_text.clone(),
             hint_style: self.hint_style,
             handlers,
+            composing: self.controller.composing(),
             line: None,
             scroll: Cell::new(0.0),
             size: Size::ZERO,
@@ -439,6 +597,13 @@ impl RenderObjectWidget for EditableText {
 }
 
 struct RenderEditable {
+    /// Keeps the keyboard handler alive: the engine holds it weakly, so it
+    /// stops receiving keys as soon as this render object is gone.
+    #[allow(dead_code)]
+    key_handler: crate::framework::KeyHandler,
+    /// Keeps the input method handler alive for as long as this field exists.
+    #[allow(dead_code)]
+    ime_handler: crate::framework::ImeHandler,
     focus_id: ElementId,
     focused: bool,
     text: String,
@@ -449,6 +614,8 @@ struct RenderEditable {
     hint: Option<String>,
     hint_style: TextStyle,
     handlers: Rc<TextSelectionHandlers>,
+    /// What an input method is still working on, drawn underlined.
+    composing: Option<TextRange>,
     line: Option<TextLayout>,
     /// Horizontal scroll from the last paint, so hit testing agrees with what
     /// is actually on screen.
@@ -531,6 +698,20 @@ impl RenderObject for RenderEditable {
             canvas.draw_text_run(&self.text, offset.dx - scroll, baseline, &self.style, self.style.resolved_color());
         }
 
+        // Text an input method has not settled on yet is underlined, which is
+        // how every platform shows that it is still being worked out.
+        if let Some(composing) = self.composing {
+            let composing = composing.clamped(self.text.chars().count());
+            if !composing.is_empty() {
+                let from = offset.dx + self.x_of(composing.start) - scroll;
+                let to = offset.dx + self.x_of(composing.end) - scroll;
+                canvas.draw_rect(
+                    Rect::from_ltwh(from, offset.dy + line.line_height - 2.0, (to - from).max(1.0), 1.5),
+                    self.style.resolved_color(),
+                );
+            }
+        }
+
         // A caret is only drawn for a collapsed selection, as elsewhere.
         if self.focused && self.selection.is_collapsed() {
             let x = offset.dx + self.x_of(self.selection.extent) - scroll;
@@ -554,7 +735,7 @@ mod tests {
     use super::*;
 
     fn value(text: &str, base: usize, extent: usize) -> EditingValue {
-        EditingValue { text: text.to_string(), selection: TextSelection::new(base, extent) }
+        EditingValue { text: text.to_string(), selection: TextSelection::new(base, extent), composing: None }
     }
 
     #[test]

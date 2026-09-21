@@ -10,7 +10,8 @@
 
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -25,6 +26,23 @@ use crate::geometry::{EdgeInsets, Offset, Size};
 use crate::input::{KeyEvent, LogicalKey, MouseCursor};
 use crate::pipeline::Pipeline;
 use crate::window::{self, NewWindow, Request, WindowController, WindowId, WindowOptions};
+
+/// What can wake the event loop from outside a window event: a future that
+/// finished, or the platform's assistive technology asking about the app.
+#[derive(Debug)]
+pub(crate) enum UserEvent {
+    /// Something off the UI thread has work for it.
+    Wake,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    Accessibility(accesskit_winit::Event),
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+impl From<accesskit_winit::Event> for UserEvent {
+    fn from(event: accesskit_winit::Event) -> UserEvent {
+        UserEvent::Accessibility(event)
+    }
+}
 
 /// The app icon: the exe's icon resource on Windows (from windows/runner/Runner.rc),
 /// otherwise the PNG embedded by `#[crust::main]` (linux/icon.png).
@@ -59,22 +77,30 @@ pub fn run_app_with<M>(options: WindowOptions, app: impl IntoWidget<M>) {
     #[cfg(target_os = "android")]
     let event_loop = {
         use winit::platform::android::EventLoopBuilderExtAndroid;
-        EventLoop::with_user_event()
+        EventLoop::<UserEvent>::with_user_event()
             .with_android_app(crate::android::app())
             .build()
             .expect("crust: failed to create the event loop")
     };
     #[cfg(not(target_os = "android"))]
-    let event_loop = EventLoop::with_user_event().build().expect("crust: failed to create the event loop");
+    let event_loop =
+        EventLoop::<UserEvent>::with_user_event().build().expect("crust: failed to create the event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
     // Futures woken on other threads (network, timers, dialogs) wake the event loop.
     let proxy = Mutex::new(event_loop.create_proxy());
     crate::runtime::set_event_loop_waker(move || {
-        let _ = proxy.lock().unwrap().send_event(());
+        let _ = proxy.lock().unwrap().send_event(UserEvent::Wake);
     });
     // `crust run` sets this, so tools can drive the app while it runs. A debug
     // build on a phone always opens the port: there is no environment to set
     // there, and `crust run -d <device>` forwards it with `adb forward`.
+    // A reload hands the app what the last run kept; see `State::save`.
+    if let Some(path) = std::env::var_os("CRUST_RESTORE") {
+        match std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str(&text).ok()) {
+            Some(saved) => crate::framework::restore_state(saved),
+            None => eprintln!("crust: could not read the state to restore from {path:?}"),
+        }
+    }
     let devtools_wanted = std::env::var_os("CRUST_DEVTOOLS").is_some()
         || (cfg!(target_os = "android") && cfg!(debug_assertions));
     if devtools_wanted {
@@ -84,7 +110,22 @@ pub fn run_app_with<M>(options: WindowOptions, app: impl IntoWidget<M>) {
         }
     }
     let first = NewWindow { id: window::next_id(), options, app: app.into_widget() };
-    let mut runner = Runner { windows: Vec::new(), pending: vec![first], modifiers: ModifiersState::empty() };
+    #[allow(unused_mut)]
+    let mut runner = Runner {
+        windows: Vec::new(),
+        pending: vec![first],
+        modifiers: ModifiersState::empty(),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        proxy: event_loop.create_proxy(),
+    };
+    // A browser tab cannot be blocked, so there the loop is handed to the page
+    // and `run_app` returns at once.
+    #[cfg(target_family = "wasm")]
+    {
+        use winit::platform::web::EventLoopExtWebSys;
+        event_loop.spawn_app(runner);
+    }
+    #[cfg(not(target_family = "wasm"))]
     event_loop.run_app(&mut runner).expect("crust: event loop terminated with an error");
 }
 
@@ -142,6 +183,13 @@ struct WindowState {
     /// One frame of this window's display, from its refresh rate.
     frame_interval: Duration,
     last_frame: Option<Instant>,
+    /// Tells the platform's screen readers what is on this window. `None` until
+    /// the window exists; it does nothing until something asks it to.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    accessibility: Option<accesskit_winit::Adapter>,
+    /// Why the last attempt at a drawing surface failed, reported once if the
+    /// window never gets one.
+    surface_error: Option<String>,
     #[cfg(feature = "gpu")]
     gpu: Option<crate::gpu::GpuBackend>,
     #[cfg(feature = "gpu")]
@@ -153,6 +201,9 @@ struct Runner {
     /// Windows asked for but not created yet (the event loop creates them).
     pending: Vec<NewWindow>,
     modifiers: ModifiersState,
+    /// Used to hand the platform's accessibility questions to the UI thread.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    proxy: winit::event_loop::EventLoopProxy<UserEvent>,
 }
 
 impl WindowState {
@@ -173,6 +224,9 @@ impl WindowState {
             animating: false,
             frame_interval: DEFAULT_FRAME_INTERVAL,
             last_frame: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            accessibility: None,
+            surface_error: None,
             #[cfg(feature = "gpu")]
             gpu: None,
             #[cfg(feature = "gpu")]
@@ -184,6 +238,36 @@ impl WindowState {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
+    }
+
+    /// Sends the description of the frame just painted to the platform, so a
+    /// screen reader reads what is on the screen now. Does nothing while no
+    /// assistive technology is listening.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn publish_semantics(&mut self) {
+        if !crate::semantics::enabled() {
+            return;
+        }
+        let title = self.title.clone().unwrap_or_else(|| self.options.title.clone());
+        if let Some(adapter) = self.accessibility.as_mut() {
+            adapter.update_if_active(|| {
+                crate::a11y::tree_update(&title).unwrap_or_else(|| crate::a11y::empty_update(&title))
+            });
+        }
+    }
+
+    /// Gives the canvas the whole page, and keeps it that way.
+    #[cfg(target_family = "wasm")]
+    fn follow_page_size(&mut self) {
+        let (Some(window), Some((width, height))) = (self.window.as_ref(), crate::web::page_size()) else {
+            return;
+        };
+        let wanted = LogicalSize::new(width, height);
+        let current = window.inner_size().to_logical::<f64>(window.scale_factor());
+        if (current.width - width).abs() < 1.0 && (current.height - height).abs() < 1.0 {
+            return;
+        }
+        let _ = window.request_inner_size(wanted);
     }
 
     /// Matches this window's frame pacing to the screen it is on, so a 120 Hz
@@ -208,6 +292,18 @@ impl WindowState {
     }
 
     fn draw_frame(&mut self) {
+        self.paint_frame();
+        // The frame that was just painted described itself on the way past;
+        // hand that description to the platform.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.publish_semantics();
+    }
+
+    fn paint_frame(&mut self) {
+        // A browser window can be resized without telling the canvas, so the
+        // canvas is kept the size of the page.
+        #[cfg(target_family = "wasm")]
+        self.follow_page_size();
         let safe_area = self.safe_area();
         let Some(window) = self.window.clone() else { return };
         let physical = window.inner_size();
@@ -244,6 +340,16 @@ impl WindowState {
         };
         window::with_current(id, || self.pipeline.paint(&mut canvas));
         self.animating = crate::runtime::take_animation_request();
+        // On a phone the window exists before the surface behind it does, so
+        // the first attempt can come too early; try again while drawing.
+        if self.surface.is_none() {
+            self.create_cpu_surface();
+        }
+        if self.surface.is_none() {
+            if let Some(error) = self.surface_error.take() {
+                eprintln!("crust: could not create a drawing surface: {error}");
+            }
+        }
         if let Some(surface) = self.surface.as_mut() {
             if surface.resize(w, h).is_ok() {
                 if let Ok(mut buffer) = surface.buffer_mut() {
@@ -323,7 +429,10 @@ impl WindowState {
             .and_then(|context| softbuffer::Surface::new(&context, window.clone()))
         {
             Ok(s) => self.surface = Some(s),
-            Err(e) => eprintln!("crust: could not create a drawing surface: {e}"),
+            // Not an error yet: on Android the window is handed over in
+            // stages, and the next frame usually succeeds. Only a surface that
+            // never arrives is a problem, and then nothing is drawn to see.
+            Err(e) => self.surface_error = Some(e.to_string()),
         }
     }
 
@@ -352,20 +461,30 @@ impl WindowState {
         None
     }
 
-    /// Shows the on-screen keyboard while a text field has focus (Android).
+    /// Offers the platform's input method while a text field has focus: the
+    /// on-screen keyboard on a phone, the composition window on a desktop.
     fn sync_soft_keyboard(&mut self) {
-        let focused = self.pipeline.has_focus();
+        // Only text asks for a keyboard; a focused button does not.
+        let focused = self.pipeline.wants_input_method();
         if focused == self.keyboard_shown {
             return;
         }
         self.keyboard_shown = focused;
         #[cfg(target_os = "android")]
         {
-            let app = crate::android::app();
+            crate::android::set_input_method(focused);
+        }
+        #[cfg(not(target_os = "android"))]
+        if let Some(window) = &self.window {
+            window.set_ime_allowed(focused);
             if focused {
-                app.show_soft_input(true);
-            } else {
-                app.hide_soft_input(true);
+                // Where the composition window should appear.
+                if let Some(position) = self.pipeline.cursor_position() {
+                    window.set_ime_cursor_area(
+                        LogicalPosition::new(position.dx as f64, position.dy as f64),
+                        LogicalSize::new(1.0, 24.0),
+                    );
+                }
             }
         }
     }
@@ -491,12 +610,33 @@ impl Runner {
         if options.always_on_top {
             attributes = attributes.with_window_level(winit::window::WindowLevel::AlwaysOnTop);
         }
+        // A screen reader has to be told about a window before it is shown.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let shown = !options.hidden_at_launch;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            attributes = attributes.with_visible(false);
+        }
+        // In a browser the window is a canvas, put into the page and sized to
+        // fill it.
+        #[cfg(target_family = "wasm")]
+        {
+            use winit::platform::web::WindowAttributesExtWebSys;
+            attributes = attributes.with_append(true);
+        }
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(e) => {
                 eprintln!("crust: could not open a window: {e}");
                 return;
             }
+        };
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let adapter = {
+            let adapter =
+                accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone());
+            window.set_visible(shown);
+            adapter
         };
         window.request_redraw();
         // The app may have been suspended for minutes; don't let animations
@@ -505,6 +645,10 @@ impl Runner {
 
         let state = &mut self.windows[index];
         state.window = Some(window.clone());
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            state.accessibility = Some(adapter);
+        }
         state.update_refresh_rate();
         #[cfg(feature = "gpu")]
         {
@@ -516,6 +660,29 @@ impl Runner {
         window::register(id, window, options.arguments.clone());
         if options.center {
             WindowController::from_id(id).center();
+        }
+    }
+
+    /// Hands the platform's accessibility questions to the right window.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn accessibility_event(&mut self, event: accesskit_winit::Event) {
+        use accesskit_winit::WindowEvent as A11yEvent;
+        let Some(index) = self.index_of(event.window_id) else { return };
+        match event.window_event {
+            // Something (a screen reader, an automation tool) wants to know
+            // what is on the screen. From now on, frames describe themselves.
+            A11yEvent::InitialTreeRequested => {
+                crate::semantics::set_enabled(true);
+                self.windows[index].request_redraw();
+            }
+            A11yEvent::ActionRequested(request) => {
+                let id = self.windows[index].id;
+                let acted = window::with_current(id, || crate::a11y::perform(&request));
+                if acted {
+                    self.windows[index].request_redraw();
+                }
+            }
+            A11yEvent::AccessibilityDeactivated => crate::semantics::set_enabled(false),
         }
     }
 
@@ -533,8 +700,31 @@ impl Runner {
         }
     }
 
+    /// Applies what the Android keyboard did since the last frame to whichever
+    /// text field has focus.
+    #[cfg(target_os = "android")]
+    fn apply_ime_events(&mut self) {
+        let events = crate::android::take_ime_events();
+        if events.is_empty() {
+            return;
+        }
+        for state in &mut self.windows {
+            let id = state.id;
+            let mut acted = false;
+            for event in &events {
+                acted |= window::with_current(id, || state.pipeline.ime(event));
+            }
+            if acted {
+                state.request_redraw();
+            }
+        }
+    }
+
     /// Runs woken futures and redraws the windows whose state changed.
     fn run_futures(&mut self) {
+        // No timer thread in a browser: the frame loop keeps that clock.
+        #[cfg(target_family = "wasm")]
+        crate::runtime::poll_timers();
         crate::runtime::poll_ready();
         // `needs_frame` is per window, but state can change in any of them.
         for state in &mut self.windows {
@@ -580,8 +770,13 @@ impl Runner {
     }
 }
 
-impl ApplicationHandler<()> for Runner {
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, _event: ()) {
+impl ApplicationHandler<UserEvent> for Runner {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        match event {
+            UserEvent::Wake => {}
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            UserEvent::Accessibility(event) => self.accessibility_event(event),
+        }
         self.process_requests(event_loop);
         self.run_futures();
     }
@@ -614,6 +809,8 @@ impl ApplicationHandler<()> for Runner {
         // been woken by the events just handled.
         self.process_requests(event_loop);
         self.run_futures();
+        #[cfg(target_os = "android")]
+        self.apply_ime_events();
 
         // A tool sent a command over the control port. The commands run on the
         // UI thread, as part of a frame, so an idle app has to draw one to
@@ -664,6 +861,14 @@ impl ApplicationHandler<()> for Runner {
             return;
         }
         let Some(index) = self.index_of(winit_id) else { return };
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            // The platform adapter watches for focus and resizes of its window.
+            let state = &mut self.windows[index];
+            if let (Some(adapter), Some(window)) = (state.accessibility.as_mut(), state.window.clone()) {
+                adapter.process_event(&window, &event);
+            }
+        }
         let id = self.windows[index].id;
         let mut redraw = false;
         let mut close = false;
@@ -693,6 +898,25 @@ impl ApplicationHandler<()> for Runner {
                     state.pipeline.pointer_move(Some(pos));
                 }
                 WindowEvent::CursorLeft { .. } => state.pipeline.pointer_move(None),
+                // A Chinese, Japanese or Korean input method (or any other
+                // that composes) works through these.
+                WindowEvent::Ime(ime) => {
+                    use winit::event::Ime;
+                    let event = match ime {
+                        Ime::Preedit(text, cursor) => Some(crate::input::ImeEvent::Compose {
+                            text: text.clone(),
+                            // winit gives byte offsets into the preedit; the
+                            // caret goes after it unless it says otherwise.
+                            cursor: cursor.map(|_| 1).unwrap_or(1),
+                        }),
+                        Ime::Commit(text) => Some(crate::input::ImeEvent::Commit(text.clone())),
+                        Ime::Disabled => Some(crate::input::ImeEvent::Finish),
+                        Ime::Enabled => None,
+                    };
+                    if let Some(event) = event {
+                        redraw |= state.pipeline.ime(&event);
+                    }
+                }
                 WindowEvent::MouseInput { state: button_state, button: MouseButton::Left, .. } => {
                     if let Some(pos) = state.pipeline.cursor_position() {
                         match button_state {

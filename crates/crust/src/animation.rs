@@ -800,7 +800,7 @@ pub type ColorTween = Tween<Color>;
 
 thread_local! {
     static TICKERS: RefCell<Vec<Weak<RefCell<Inner>>>> = const { RefCell::new(Vec::new()) };
-    static LAST_TICK: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
+    static LAST_TICK: Cell<Option<web_time::Instant>> = const { Cell::new(None) };
     /// When set, frames no longer advance animations from the wall clock; the
     /// owner of the clock (the widget tester) calls [`advance`] itself.
     static MANUAL_CLOCK: Cell<bool> = const { Cell::new(false) };
@@ -868,7 +868,7 @@ pub(crate) fn tick_frame() -> bool {
     if MANUAL_CLOCK.with(|m| m.get()) {
         return any_animating();
     }
-    let now = std::time::Instant::now();
+    let now = web_time::Instant::now();
     let dt = LAST_TICK.with(|l| l.replace(Some(now))).map(|prev| (now - prev).as_secs_f32()).unwrap_or(0.0);
     // The `slow_animations` debugging flag stretches time, like Flutter's
     // timeDilation.

@@ -74,6 +74,9 @@ impl Clipboard {
 fn set_system(text: &str) {
     // A failure here is not worth interrupting the app for: the in-process
     // copy still works, so copy-and-paste inside the app keeps going.
+    #[cfg(any(target_family = "wasm", target_os = "ios"))]
+    let _ = text;
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
     if let Ok(mut clipboard) = arboard::Clipboard::new() {
         let _ = clipboard.set_text(text.to_string());
     }
@@ -81,6 +84,9 @@ fn set_system(text: &str) {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn get_system() -> Option<String> {
+    #[cfg(any(target_family = "wasm", target_os = "ios"))]
+    return None;
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
     arboard::Clipboard::new().ok()?.get_text().ok()
 }
 

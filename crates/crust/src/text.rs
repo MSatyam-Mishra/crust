@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::ops::BitOr;
 use std::rc::Rc;
 use std::sync::Mutex;
@@ -94,7 +95,7 @@ impl BitOr for TextDecoration {
 }
 
 /// How text that doesn't fit is shown.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextOverflow {
     /// Cut off at the edge.
     #[default]
@@ -322,6 +323,9 @@ struct Face {
     /// The original font file, needed by the GPU backend (which rasterizes
     /// outlines itself) and kept alive for the lifetime of the app.
     bytes: std::sync::Arc<[u8]>,
+    /// The shaper for this face: turns text into positioned glyphs, with the
+    /// kerning, ligatures, joining and reordering the font asks for.
+    shaper: Option<rustybuzz::Face<'static>>,
     weight: u16,
     italic: bool,
 }
@@ -340,7 +344,8 @@ pub(crate) struct FaceChoice {
     pub fake_italic: bool,
 }
 
-type GlyphKey = (usize, char, u32);
+/// A glyph in a face, at a size in quarter-pixels.
+type GlyphKey = (usize, u16, u32);
 
 struct FontSystem {
     /// How many entries of `REGISTERED` have been loaded.
@@ -350,8 +355,57 @@ struct FontSystem {
     default_family: Vec<usize>,
     families: HashMap<String, Vec<usize>>,
     glyphs: HashMap<GlyphKey, Rc<Glyph>>,
-    advances: HashMap<GlyphKey, f32>,
+    /// Which face was found to have a character, so the search is done once.
+    fallbacks: HashMap<(usize, char), Option<usize>>,
+    /// Emoji and other glyphs that are pictures rather than outlines.
+    color_glyphs: HashMap<GlyphKey, Option<ColorGlyph>>,
+    /// How to shape a given font, direction and script. Working this out is
+    /// most of what shaping costs, and it is the same for every run.
+    plans: HashMap<(usize, bool, rustybuzz::Script), Rc<rustybuzz::ShapePlan>>,
+    /// System fallback fonts that have been read, whether or not anything is
+    /// drawn with them yet. Each file is read at most once.
+    fallback_pool: Vec<(&'static str, LoadedFont)>,
+    /// How far down the list of candidate files the search has got.
+    scanned_fallbacks: usize,
 }
+
+/// Fonts to look in for characters the app's own fonts do not have: emoji,
+/// Chinese, Japanese, Korean, Arabic, Hebrew, Indic scripts. Tried in order,
+/// and only when something is actually missing.
+const FALLBACK_CANDIDATES: &[&str] = &[
+    // Android
+    "/system/fonts/NotoColorEmoji.ttf",
+    "/system/fonts/NotoSansCJK-Regular.ttc",
+    "/system/fonts/NotoSansArabic-Regular.ttf",
+    "/system/fonts/NotoSansHebrew-Regular.ttf",
+    "/system/fonts/NotoSansDevanagari-Regular.ttf",
+    "/system/fonts/NotoSansThai-Regular.ttf",
+    "/system/fonts/DroidSansFallback.ttf",
+    // Windows
+    "C:\\Windows\\Fonts\\seguiemj.ttf",
+    "C:\\Windows\\Fonts\\msyh.ttc",
+    "C:\\Windows\\Fonts\\meiryo.ttc",
+    "C:\\Windows\\Fonts\\malgun.ttf",
+    "C:\\Windows\\Fonts\\Nirmala.ttc",
+    "C:\\Windows\\Fonts\\mangal.ttf",
+    "C:\\Windows\\Fonts\\Gadugi.ttf",
+    "C:\\Windows\\Fonts\\leelawui.ttf",
+    "C:\\Windows\\Fonts\\tahoma.ttf",
+    "C:\\Windows\\Fonts\\seguisym.ttf",
+    // macOS
+    "/System/Library/Fonts/Apple Color Emoji.ttc",
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    "/Library/Fonts/Arial Unicode.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    // Linux
+    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+];
 
 /// Candidate (regular, bold) system font files, tried in order.
 const FONT_CANDIDATES: &[(&str, &str)] = &[
@@ -431,7 +485,11 @@ impl FontSystem {
             default_family: Vec::new(),
             families: HashMap::new(),
             glyphs: HashMap::new(),
-            advances: HashMap::new(),
+            fallbacks: HashMap::new(),
+            color_glyphs: HashMap::new(),
+            plans: HashMap::new(),
+            fallback_pool: Vec::new(),
+            scanned_fallbacks: 0,
         };
         let (regular, bold) = Self::system_fonts();
         let id = fs.add_face(regular, 400, false);
@@ -449,6 +507,9 @@ impl FontSystem {
     }
 
     /// Loads fonts registered since the last sync.
+    ///
+    /// In a browser the first registered font is already the system one, so it
+    /// is not added twice.
     fn sync(&mut self) {
         let new: Vec<_> = {
             let all = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
@@ -464,6 +525,23 @@ impl FontSystem {
     }
 
     fn system_fonts() -> (LoadedFont, Option<LoadedFont>) {
+        // A browser has no font files to read, and an iOS app may not read the
+        // system's: both bring their own, declared under `crust: fonts:` in
+        // pubspec.yaml and compiled in.
+        #[cfg(any(target_family = "wasm", target_os = "ios"))]
+        {
+            let registered = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
+            let first = registered.iter().find_map(|(_, bytes, _, _)| parse_font(bytes));
+            return match first {
+                Some(font) => (font, None),
+                None => panic!(
+                    "crust: this platform lends an app no fonts, so it brings its own. Add one to pubspec.yaml:\\n\\
+                     \\n  crust:\\n    fonts:\\n      - family: Inter\\n        fonts:\\n          - asset: assets/fonts/Inter-Regular.ttf\\n"
+                ),
+            };
+        }
+        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+        {
         // 1. Explicit override.
         if let Ok(path) = std::env::var("CRUST_FONT") {
             if let Some(regular) = load_font(&path) {
@@ -480,21 +558,120 @@ impl FontSystem {
             }
         }
         panic!("crust: no usable font found. Set the CRUST_FONT environment variable to the path of a .ttf file.");
+        }
     }
 
     fn add_face(&mut self, loaded: LoadedFont, weight: u16, italic: bool) -> usize {
-        self.faces.push(Face { font: loaded.font, bytes: loaded.bytes, weight, italic });
+        // The shaper borrows the font file for as long as it lives, and fonts
+        // live as long as the app does, so it is given its own copy to keep.
+        let owned: &'static [u8] = Box::leak(loaded.bytes.to_vec().into_boxed_slice());
+        let shaper = rustybuzz::Face::from_slice(owned, 0);
+        self.faces.push(Face { font: loaded.font, bytes: loaded.bytes, shaper, weight, italic });
         self.faces.len() - 1
+    }
+
+    /// Whether a face can draw a character at all.
+    fn has_glyph(&self, face: usize, c: char) -> bool {
+        self.faces.get(face).is_some_and(|f| f.font.lookup_glyph_index(c) != 0)
+    }
+
+    /// The face to draw `c` with, starting from the one the style asked for.
+    /// Anything the app's own fonts do not have — emoji, Chinese, Arabic — is
+    /// looked for in the system's other fonts, once.
+    fn face_for_char(&mut self, primary: usize, c: char) -> usize {
+        if c == '\n' || self.faces[primary].font.lookup_glyph_index(c) != 0 {
+            return primary;
+        }
+        if let Some(found) = self.fallbacks.get(&(primary, c)) {
+            return found.unwrap_or(primary);
+        }
+        // Anything else already loaded (the app's fonts, then the system one).
+        let loaded: Option<usize> = (0..self.faces.len())
+            .find(|&id| id != primary && self.faces[id].font.lookup_glyph_index(c) != 0);
+        let found = loaded.or_else(|| self.load_fallback_for(c));
+        self.fallbacks.insert((primary, c), found);
+        found.unwrap_or(primary)
+    }
+
+    /// Looks through the system's other fonts for one that has `c`.
+    ///
+    /// Files are read at most once each and kept aside, so a page with emoji,
+    /// Chinese and Arabic on it reads each font once, and a character no font
+    /// on this machine has costs one pass and never another.
+    fn load_fallback_for(&mut self, c: char) -> Option<usize> {
+        // Fonts already read for an earlier character.
+        if let Some(index) = self.fallback_pool.iter().position(|(_, f)| f.font.lookup_glyph_index(c) != 0) {
+            let (_, font) = self.fallback_pool.remove(index);
+            return Some(self.add_face(font, 400, false));
+        }
+        while self.scanned_fallbacks < FALLBACK_CANDIDATES.len() {
+            let path = FALLBACK_CANDIDATES[self.scanned_fallbacks];
+            self.scanned_fallbacks += 1;
+            let Some(font) = load_font(path) else { continue };
+            if font.font.lookup_glyph_index(c) != 0 {
+                return Some(self.add_face(font, 400, false));
+            }
+            // Not this character, but it may have the next one.
+            self.fallback_pool.push((path, font));
+        }
+        None
+    }
+
+    /// Turns one run of text in one face into positioned glyphs, appending them
+    /// to `out` and moving the pen along.
+    fn shape_run(&mut self, run: Run<'_>, out: &mut Vec<ShapedGlyph>, pen: &mut f32) {
+        let Run { text, face, px, rtl, start, style } = run;
+        let Some(shaper) = self.faces[face].shaper.as_ref() else {
+            // A font the shaper could not read: fall back to plain advances.
+            for (i, c) in text.char_indices() {
+                let id = self.faces[face].font.lookup_glyph_index(c);
+                let advance = self.faces[face].font.metrics_indexed(id, px).advance_width;
+                out.push(ShapedGlyph { face, id, x: *pen, y: 0.0, advance, cluster: start + i });
+                *pen += advance + spacing_after(c, style);
+            }
+            return;
+        };
+        let scale = px / shaper.units_per_em() as f32;
+        let direction =
+            if rtl { rustybuzz::Direction::RightToLeft } else { rustybuzz::Direction::LeftToRight };
+        let mut buffer = rustybuzz::UnicodeBuffer::new();
+        buffer.push_str(text);
+        buffer.set_direction(direction);
+        buffer.guess_segment_properties();
+        let script = buffer.script();
+        let key = (face, rtl, script);
+        let plan = match self.plans.get(&key) {
+            Some(plan) => plan.clone(),
+            None => {
+                let plan = Rc::new(rustybuzz::ShapePlan::new(shaper, direction, Some(script), None, &[]));
+                self.plans.insert(key, plan.clone());
+                plan
+            }
+        };
+        let shaper = self.faces[face].shaper.as_ref().expect("checked above");
+        let shaped = rustybuzz::shape_with_plan(shaper, &plan, buffer);
+        let infos = shaped.glyph_infos();
+        let positions = shaped.glyph_positions();
+        for (info, position) in infos.iter().zip(positions) {
+            let advance = position.x_advance as f32 * scale;
+            let cluster = start + info.cluster as usize;
+            out.push(ShapedGlyph {
+                face,
+                id: info.glyph_id as u16,
+                x: *pen + position.x_offset as f32 * scale,
+                y: -position.y_offset as f32 * scale,
+                advance,
+                cluster,
+            });
+            // Letter and word spacing are the app's, not the font's.
+            let c = text[info.cluster as usize..].chars().next().unwrap_or(' ');
+            *pen += advance + spacing_after(c, style);
+        }
     }
 
     /// The font file behind a face, for renderers that rasterize outlines.
     fn font_data(&self, face: usize) -> Option<std::sync::Arc<[u8]>> {
         self.faces.get(face).map(|f| f.bytes.clone())
-    }
-
-    /// The glyph a character maps to in a face (0 when it is missing).
-    fn glyph_index(&self, face: usize, c: char) -> u16 {
-        self.faces.get(face).map(|f| f.font.lookup_glyph_index(c)).unwrap_or(0)
     }
 
     fn register(&mut self, family: &str, bytes: &[u8], weight: u16, italic: bool) -> bool {
@@ -536,29 +713,52 @@ impl FontSystem {
         }
     }
 
-    fn key(face: usize, c: char, px: f32) -> GlyphKey {
-        (face, c, (px * 4.0).round() as u32)
+    fn key(face: usize, id: u16, px: f32) -> GlyphKey {
+        (face, id, (px * 4.0).round() as u32)
     }
 
-    fn advance(&mut self, face: usize, c: char, px: f32) -> f32 {
-        let key = Self::key(face, c, px);
-        if let Some(a) = self.advances.get(&key) {
-            return *a;
-        }
-        let a = self.faces[face].font.metrics(c, key.2 as f32 / 4.0).advance_width;
-        self.advances.insert(key, a);
-        a
-    }
-
-    fn glyph(&mut self, face: usize, c: char, px: f32) -> Rc<Glyph> {
-        let key = Self::key(face, c, px);
+    fn glyph(&mut self, face: usize, id: u16, px: f32) -> Rc<Glyph> {
+        let key = Self::key(face, id, px);
         if let Some(g) = self.glyphs.get(&key) {
             return g.clone();
         }
-        let (metrics, bitmap) = self.faces[face].font.rasterize(c, key.2 as f32 / 4.0);
+        let (metrics, bitmap) = self.faces[face].font.rasterize_indexed(id, key.2 as f32 / 4.0);
         let g = Rc::new(Glyph { metrics, bitmap });
         self.glyphs.insert(key, g.clone());
         g
+    }
+
+    /// The picture for a glyph, in fonts that draw in colour (emoji). `None`
+    /// for ordinary glyphs, which are outlines and are rasterized instead.
+    fn color_glyph(&mut self, face: usize, id: u16, px: f32) -> Option<ColorGlyph> {
+        let key = Self::key(face, id, px);
+        if let Some(found) = self.color_glyphs.get(&key) {
+            return found.clone();
+        }
+        let found = self.read_color_glyph(face, id, px);
+        self.color_glyphs.insert(key, found.clone());
+        found
+    }
+
+    fn read_color_glyph(&self, face: usize, id: u16, px: f32) -> Option<ColorGlyph> {
+        let bytes = self.faces.get(face)?.bytes.clone();
+        let parsed = ttf_parser::Face::parse(&bytes, 0).ok()?;
+        let glyph = ttf_parser::GlyphId(id);
+        // Emoji fonts store pictures at fixed sizes; ask for the one closest to
+        // the size being drawn.
+        if let Some(raster) = parsed.glyph_raster_image(glyph, px.max(1.0) as u16) {
+            if let Ok(image) = crate::canvas::ImageData::decode(raster.data) {
+                return Some(ColorGlyph::Picture { size: image.size(), image: Rc::new(image) });
+            }
+        }
+        // Otherwise the colour is in the outlines themselves.
+        let colr = parsed.tables().colr?;
+        let mut painter = LayerPainter { layers: Vec::new(), pending: None, unsupported: false };
+        colr.paint(glyph, 0, &mut painter, &[], ttf_parser::RgbaColor::new(0, 0, 0, 255))?;
+        if painter.layers.is_empty() || painter.unsupported {
+            return None;
+        }
+        Some(ColorGlyph::Layers(Rc::new(painter.layers)))
     }
 
     /// (ascent, natural line height) in pixels for the given font size.
@@ -589,6 +789,8 @@ fn with_fonts<R>(f: impl FnOnce(&mut FontSystem) -> R) -> R {
 /// automatically by `#[crust::main]`.
 pub fn register_font(family: &str, bytes: &[u8], weight: u16, italic: bool) {
     REGISTERED.lock().unwrap_or_else(|e| e.into_inner()).push((family.to_string(), bytes.into(), weight, italic));
+    // Text already laid out may be measured differently with the new font.
+    clear_layout_cache();
     crate::framework::mark_needs_build();
 }
 
@@ -633,26 +835,236 @@ pub(crate) fn choose_face(style: &TextStyle) -> FaceChoice {
     with_fonts(|fs| fs.choose(style))
 }
 
-pub(crate) fn glyph(face: usize, c: char, px: f32) -> Rc<Glyph> {
-    with_fonts(|fs| fs.glyph(face, c, px))
+/// The picture for a colour glyph (emoji), if this font draws it as one.
+pub(crate) fn color_glyph(face: usize, id: u16, px: f32) -> Option<ColorGlyph> {
+    with_fonts(|fs| fs.color_glyph(face, id, px))
 }
 
-/// The advance width of `c` in logical pixels.
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
-pub(crate) fn advance(face: usize, c: char, px: f32) -> f32 {
-    with_fonts(|fs| fs.advance(face, c, px))
+/// The rasterized bitmap of one glyph, by its number in the font.
+pub(crate) fn glyph(face: usize, id: u16, px: f32) -> Rc<Glyph> {
+    with_fonts(|fs| fs.glyph(face, id, px))
+}
+
+// ---------------------------------------------------------------------------
+// Shaping
+// ---------------------------------------------------------------------------
+
+/// One glyph, placed. Shaping turns text into these: which glyph of which font,
+/// and where it goes — which is not one glyph per character, because fonts join
+/// letters, stack marks and reorder syllables.
+#[derive(Clone, Copy, Debug)]
+pub struct ShapedGlyph {
+    /// The font this glyph belongs to. One line can use several: the app's font
+    /// for its own language, another for emoji or Chinese.
+    pub face: usize,
+    /// The glyph's number in that font.
+    pub id: u16,
+    /// Where to draw it, from the start of the run.
+    pub x: f32,
+    pub y: f32,
+    pub advance: f32,
+    /// The byte in the original text this glyph came from. Several glyphs can
+    /// share one (a letter and its accent), and one glyph can cover several
+    /// characters (a ligature).
+    pub cluster: usize,
+}
+
+/// A glyph a font draws in colour, which is how emoji work. Fonts do this in
+/// one of two ways, and both are in use: Android, macOS and most Linux systems
+/// store a picture per emoji, Windows stores a stack of coloured outlines.
+#[derive(Clone)]
+pub(crate) enum ColorGlyph {
+    /// A picture (PNG) at a fixed size.
+    Picture { image: Rc<crate::canvas::ImageData>, size: Size },
+    /// Outlines to draw on top of each other, each in its own colour.
+    Layers(Rc<Vec<(u16, crate::color::Color)>>),
+}
+
+/// Collects the coloured outlines a font stacks up to draw one emoji.
+/// Everything beyond flat colours (gradients, blending, transforms) belongs to
+/// a later version of the format and is ignored; the flat layers are what
+/// emoji fonts in the wild use.
+struct LayerPainter {
+    layers: Vec<(u16, crate::color::Color)>,
+    pending: Option<u16>,
+    /// The font asked for something this painter cannot do — a gradient, a
+    /// blend mode — so the glyph is left to be drawn as a plain outline rather
+    /// than as a few of its pieces.
+    unsupported: bool,
+}
+
+impl ttf_parser::colr::Painter<'_> for LayerPainter {
+    fn outline_glyph(&mut self, glyph: ttf_parser::GlyphId) {
+        self.pending = Some(glyph.0);
+    }
+
+    fn paint(&mut self, paint: ttf_parser::colr::Paint<'_>) {
+        match (self.pending.take(), paint) {
+            (Some(glyph), ttf_parser::colr::Paint::Solid(color)) => self.layers.push((
+                glyph,
+                crate::color::Color::from_argb(color.alpha, color.red, color.green, color.blue),
+            )),
+            _ => self.unsupported = true,
+        }
+    }
+
+    fn push_clip(&mut self) {}
+    fn push_clip_box(&mut self, _: ttf_parser::colr::ClipBox) {}
+    fn pop_clip(&mut self) {}
+    fn push_layer(&mut self, _: ttf_parser::colr::CompositeMode) {}
+    fn pop_layer(&mut self) {}
+    fn push_transform(&mut self, _: ttf_parser::Transform) {}
+    fn pop_transform(&mut self) {}
+}
+
+/// A stretch of text that is shaped in one go: one font, one direction.
+struct Run<'a> {
+    text: &'a str,
+    face: usize,
+    px: f32,
+    rtl: bool,
+    /// Where this piece starts in the whole string, so glyphs can point back
+    /// at the characters they came from.
+    start: usize,
+    style: &'a TextStyle,
+}
+
+/// A run of text turned into glyphs.
+#[derive(Clone, Debug, Default)]
+pub struct ShapedText {
+    pub glyphs: Vec<ShapedGlyph>,
+    pub width: f32,
+}
+
+/// Text, the parts of a style that move it, and whether it is italic.
+type ShapeKey = (String, [u64; 4], bool);
+
+thread_local! {
+    static SHAPED: RefCell<HashMap<ShapeKey, Rc<ShapedText>>> = RefCell::new(HashMap::new());
+}
+
+/// How many runs of shaped text are held, for tests and the debug tools.
+pub fn shape_cache_len() -> usize {
+    SHAPED.with(|c| c.borrow().len())
+}
+
+fn clear_shape_cache() {
+    SHAPED.with(|c| c.borrow_mut().clear());
+}
+
+/// Shapes one run of text: no wrapping, no line breaking, just the glyphs.
+///
+/// The result is kept, because shaping is not cheap and the same words are
+/// drawn frame after frame.
+pub fn shape(text: &str, style: &TextStyle) -> Rc<ShapedText> {
+    let key = (text.to_string(), style_bits(style), style.italic());
+    if let Some(shaped) = SHAPED.with(|c| c.borrow().get(&key).cloned()) {
+        return shaped;
+    }
+    let shaped = Rc::new(shape_uncached(text, style));
+    SHAPED.with(|c| {
+        let mut cache = c.borrow_mut();
+        // Shaped runs are small, but a long page of unique text should not grow
+        // without end.
+        if cache.len() >= LAYOUT_CACHE_CAPACITY * 4 {
+            cache.clear();
+        }
+        cache.insert(key, shaped.clone());
+    });
+    shaped
+}
+
+fn shape_uncached(text: &str, style: &TextStyle) -> ShapedText {
+    if text.is_empty() {
+        return ShapedText::default();
+    }
+    let px = style.resolved_size();
+    let choice = choose_face(style);
+    // Synthetic bold widens every glyph, so the line is as wide as it is drawn.
+    let extra = if choice.fake_bold { (px / 20.0).round().max(1.0) * 0.5 } else { 0.0 };
+    let mut glyphs = Vec::new();
+    let mut pen = 0.0;
+    with_fonts(|fs| {
+        for (range, rtl) in visual_runs(text) {
+            let run = &text[range.clone()];
+            // Within a run, characters that this font cannot draw are shaped
+            // with a font that can.
+            let mut start = 0;
+            let mut current = fs.face_for_char(choice.face, run.chars().next().unwrap_or(' '));
+            for (i, c) in run.char_indices() {
+                // Characters that join what is around them — the zero-width
+                // joiner in an emoji like 👩‍💻, a skin tone, an accent — belong
+                // to the run they are in, whatever font that is. Everything
+                // else goes back to the font the style asked for as soon as it
+                // can draw it, so English after Chinese looks like English.
+                let face = if fs.has_glyph(choice.face, c) && !joins_neighbours(c) {
+                    choice.face
+                } else if fs.has_glyph(current, c) {
+                    current
+                } else {
+                    fs.face_for_char(choice.face, c)
+                };
+                if face != current && i > start {
+                    let piece = Run { text: &run[start..i], face: current, px, rtl, start: range.start + start, style };
+                    fs.shape_run(piece, &mut glyphs, &mut pen);
+                    start = i;
+                }
+                current = face;
+            }
+            if start < run.len() {
+                let piece = Run { text: &run[start..], face: current, px, rtl, start: range.start + start, style };
+                fs.shape_run(piece, &mut glyphs, &mut pen);
+            }
+        }
+    });
+    if extra > 0.0 {
+        for (i, glyph) in glyphs.iter_mut().enumerate() {
+            glyph.x += extra * i as f32;
+            glyph.advance += extra;
+        }
+        pen += extra * glyphs.len() as f32;
+    }
+    ShapedText { glyphs, width: pen }
+}
+
+/// Whether a character is part of whatever comes before it rather than a thing
+/// of its own: joiners, variation selectors, skin tones and combining marks.
+fn joins_neighbours(c: char) -> bool {
+    matches!(c,
+        '\u{200C}' | '\u{200D}'          // zero-width non-joiner, joiner
+        | '\u{FE0E}' | '\u{FE0F}'        // text and emoji presentation
+        | '\u{1F3FB}'..='\u{1F3FF}'      // skin tones
+        | '\u{0300}'..='\u{036F}'        // combining marks
+        | '\u{20D0}'..='\u{20FF}'        // combining marks for symbols
+        | '\u{E0020}'..='\u{E007F}'      // tag characters (flags)
+    )
+}
+
+/// The pieces of a line in the order they are drawn, and whether each runs
+/// right to left. Plain left-to-right text is one piece, which is the usual
+/// case and costs nothing.
+fn visual_runs(text: &str) -> Vec<(std::ops::Range<usize>, bool)> {
+    if text.is_ascii() {
+        return vec![(0..text.len(), false)];
+    }
+    let info = unicode_bidi::BidiInfo::new(text, None);
+    let Some(paragraph) = info.paragraphs.first() else {
+        return vec![(0..text.len(), false)];
+    };
+    let (levels, ranges) = info.visual_runs(paragraph, paragraph.range.clone());
+    ranges
+        .into_iter()
+        .map(|range| {
+            let rtl = levels.get(range.start).is_some_and(|level| level.is_rtl());
+            (range, rtl)
+        })
+        .collect()
 }
 
 /// The font file behind a face, used by the GPU backend.
 #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
 pub(crate) fn font_data(face: usize) -> Option<std::sync::Arc<[u8]>> {
     with_fonts(|fs| fs.font_data(face))
-}
-
-/// The glyph id of `c` in `face`, used by the GPU backend.
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
-pub(crate) fn glyph_index(face: usize, c: char) -> u16 {
-    with_fonts(|fs| fs.glyph_index(face, c))
 }
 
 /// Extra horizontal advance added after `c` by letter and word spacing.
@@ -666,10 +1078,7 @@ pub(crate) fn spacing_after(c: char, style: &TextStyle) -> f32 {
 
 /// Width in logical pixels of a single run of text (no wrapping).
 pub fn measure_text(text: &str, style: &TextStyle) -> f32 {
-    let px = style.resolved_size();
-    let choice = choose_face(style);
-    let extra = if choice.fake_bold { (px / 20.0).round().max(1.0) * 0.5 } else { 0.0 };
-    with_fonts(|fs| text.chars().map(|c| fs.advance(choice.face, c, px) + spacing_after(c, style) + extra).sum())
+    shape(text, style).width
 }
 
 // ---------------------------------------------------------------------------
@@ -680,6 +1089,8 @@ pub fn measure_text(text: &str, style: &TextStyle) -> f32 {
 pub struct TextLine {
     pub text: String,
     pub width: f32,
+    /// The line turned into glyphs, ready to draw.
+    pub glyphs: Rc<ShapedText>,
 }
 
 /// The result of laying out a paragraph: wrapped lines plus metrics.
@@ -693,12 +1104,113 @@ pub struct TextLayout {
     pub style: TextStyle,
 }
 
+/// What a laid-out paragraph depends on. Two paragraphs with the same key have
+/// the same layout, so it is worked out once and shared.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct LayoutKey {
+    text: String,
+    /// The style, as bits: `TextStyle` holds floats, which cannot be hashed.
+    style: [u64; 4],
+    width: u32,
+    max_lines: Option<usize>,
+    overflow: TextOverflow,
+}
+
+/// Laying out a paragraph means measuring every word, so it is by far the most
+/// expensive part of a frame. Most paragraphs are the same from frame to frame
+/// — a label that did not change, a list row that scrolled — so the result is
+/// kept until the text, the style, the width or the fonts change.
+struct LayoutCache {
+    entries: HashMap<LayoutKey, (Rc<TextLayout>, u64)>,
+    /// Bumped by every lookup, so the oldest entries can be found.
+    clock: u64,
+}
+
+/// Enough paragraphs for several screens, and small: a layout is a few strings.
+const LAYOUT_CACHE_CAPACITY: usize = 4096;
+
+thread_local! {
+    static LAYOUTS: RefCell<LayoutCache> = RefCell::new(LayoutCache { entries: HashMap::new(), clock: 0 });
+}
+
+/// Drops every cached layout. Called when a font is added, because the same
+/// text may now be measured differently.
+pub(crate) fn clear_layout_cache() {
+    LAYOUTS.with(|c| c.borrow_mut().entries.clear());
+    clear_shape_cache();
+}
+
+/// How many paragraphs are laid out and waiting to be reused. Mostly of
+/// interest to the debug tools, and to tests that check the cache is cleared.
+pub fn layout_cache_len() -> usize {
+    LAYOUTS.with(|c| c.borrow().entries.len())
+}
+
 impl TextLayout {
     pub fn new(text: &str, style: &TextStyle, max_width: f32, max_lines: Option<usize>) -> TextLayout {
         Self::with_overflow(text, style, max_width, max_lines, TextOverflow::Ellipsis)
     }
 
     pub fn with_overflow(
+        text: &str,
+        style: &TextStyle,
+        max_width: f32,
+        max_lines: Option<usize>,
+        overflow: TextOverflow,
+    ) -> TextLayout {
+        (*Self::shared(text, style, max_width, max_lines, overflow)).clone()
+    }
+
+    /// The same as [`TextLayout::with_overflow`], but shared rather than copied.
+    /// Render objects keep this, so a screen of unchanged text costs nothing to
+    /// lay out again.
+    pub fn shared(
+        text: &str,
+        style: &TextStyle,
+        max_width: f32,
+        max_lines: Option<usize>,
+        overflow: TextOverflow,
+    ) -> Rc<TextLayout> {
+        let key = LayoutKey {
+            text: text.to_string(),
+            style: style_bits(style),
+            // Widths are measured in logical pixels; a quarter of one is finer
+            // than any difference a layout can show.
+            width: (max_width.clamp(0.0, 1.0e6) * 4.0) as u32,
+            max_lines,
+            overflow,
+        };
+        let hit = LAYOUTS.with(|c| {
+            let mut cache = c.borrow_mut();
+            cache.clock += 1;
+            let clock = cache.clock;
+            cache.entries.get_mut(&key).map(|entry| {
+                entry.1 = clock;
+                entry.0.clone()
+            })
+        });
+        if let Some(layout) = hit {
+            // The cache is keyed on what moves the text, not on what colours it,
+            // so a layout shared with a differently coloured paragraph is copied
+            // and given the caller's own style to paint with.
+            if layout.style == *style {
+                return layout;
+            }
+            return Rc::new(TextLayout { style: *style, ..(*layout).clone() });
+        }
+        let layout = Rc::new(Self::measure(text, style, max_width, max_lines, overflow));
+        LAYOUTS.with(|c| {
+            let mut cache = c.borrow_mut();
+            if cache.entries.len() >= LAYOUT_CACHE_CAPACITY {
+                evict_oldest(&mut cache);
+            }
+            let clock = cache.clock;
+            cache.entries.insert(key, (layout.clone(), clock));
+        });
+        layout
+    }
+
+    fn measure(
         text: &str,
         style: &TextStyle,
         max_width: f32,
@@ -740,6 +1252,40 @@ impl TextLayout {
     }
 }
 
+/// Half the cache, oldest first, so one big screen cannot push out everything
+/// that is still on another.
+fn evict_oldest(cache: &mut LayoutCache) {
+    let mut ages: Vec<(u64, LayoutKey)> =
+        cache.entries.iter().map(|(key, (_, used))| (*used, key.clone())).collect();
+    ages.sort_by_key(|(used, _)| *used);
+    for (_, key) in ages.into_iter().take(LAYOUT_CACHE_CAPACITY / 2) {
+        cache.entries.remove(&key);
+    }
+}
+
+/// Every part of a style that changes how text is laid out, as bits that can be
+/// hashed. Colours and decorations are deliberately left out: they change how
+/// text looks, not where it goes, so they must not split the cache.
+fn style_bits(style: &TextStyle) -> [u64; 4] {
+    let f = |v: Option<f32>| v.map(|v| v.to_bits() as u64 | 1 << 32).unwrap_or(0);
+    let family = match style.font_family {
+        Some(family) => {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            family.hash(&mut h);
+            h.finish()
+        }
+        None => 0,
+    };
+    [
+        f(style.font_size),
+        f(style.height),
+        f(style.letter_spacing) ^ (f(style.word_spacing) << 1),
+        family
+            ^ ((style.font_weight.map(|w| w.0 as u64 + 1).unwrap_or(0)) << 32)
+            ^ ((style.font_style.map(|s| s as u64 + 1).unwrap_or(0)) << 48),
+    ]
+}
+
 fn ellipsize(line: &mut TextLine, style: &TextStyle, max_width: f32) {
     let mut t = line.text.trim_end().to_string();
     t.push('…');
@@ -748,44 +1294,89 @@ fn ellipsize(line: &mut TextLine, style: &TextStyle, max_width: f32) {
         t.pop();
         t.push('…');
     }
-    line.width = measure_text(&t, style);
+    line.glyphs = shape(&t, style);
+    line.width = line.glyphs.width;
     line.text = t;
 }
 
+/// Breaks a paragraph into lines that fit `max_width`.
+///
+/// Where a line may be broken is decided by the Unicode line breaking
+/// algorithm, so this works for languages that do not put spaces between words
+/// (Chinese, Japanese, Thai) as well as for those that do, and it never breaks
+/// inside a word, after an opening bracket, or before a closing one.
 fn wrap_paragraph(paragraph: &str, style: &TextStyle, max_width: f32, out: &mut Vec<TextLine>) {
-    let push = |text: String, out: &mut Vec<TextLine>| {
-        let trimmed = text.trim_end().to_string();
-        let width = measure_text(&trimmed, style);
-        out.push(TextLine { text: trimmed, width });
+    let push = |text: &str, out: &mut Vec<TextLine>| {
+        let trimmed = text.trim_end();
+        let glyphs = shape(trimmed, style);
+        out.push(TextLine { text: trimmed.to_string(), width: glyphs.width, glyphs });
     };
-    if !max_width.is_finite() {
-        push(paragraph.to_string(), out);
+    if !max_width.is_finite() || paragraph.is_empty() {
+        push(paragraph, out);
         return;
     }
-    let mut current = String::new();
-    let mut current_w = 0.0;
-    for word in paragraph.split_inclusive(' ') {
-        let word_w = measure_text(word, style);
-        let word_w_trimmed = measure_text(word.trim_end(), style);
-        if current_w + word_w_trimmed > max_width && !current.is_empty() {
-            push(std::mem::take(&mut current), out);
-            current_w = 0.0;
+
+    let mut line_start = 0;
+    let mut last_fit: Option<usize> = None;
+    for (end, _) in unicode_linebreak::linebreaks(paragraph) {
+        let candidate = &paragraph[line_start..end];
+        if measure_text(candidate.trim_end(), style) <= max_width {
+            last_fit = Some(end);
+            continue;
         }
-        if word_w_trimmed > max_width {
-            // A single word that doesn't fit: break it between characters.
-            for c in word.chars() {
-                let cw = measure_text(c.encode_utf8(&mut [0; 4]), style);
-                if current_w + cw > max_width && !current.is_empty() {
-                    push(std::mem::take(&mut current), out);
-                    current_w = 0.0;
+        match last_fit {
+            // Break at the last opportunity that fitted.
+            Some(fit) if fit > line_start => {
+                push(&paragraph[line_start..fit], out);
+                line_start = fit;
+                // The piece that did not fit may still be too wide on its own.
+                if measure_text(paragraph[line_start..end].trim_end(), style) <= max_width {
+                    last_fit = Some(end);
+                } else {
+                    line_start = break_oversized(&paragraph[line_start..end], line_start, style, max_width, out);
+                    last_fit = None;
                 }
-                current.push(c);
-                current_w += cw;
             }
-        } else {
-            current.push_str(word);
-            current_w += word_w;
+            // One unbreakable piece wider than the box: break between characters.
+            _ => {
+                line_start = break_oversized(&paragraph[line_start..end], line_start, style, max_width, out);
+                last_fit = None;
+            }
         }
     }
-    push(current, out);
+    if line_start < paragraph.len() {
+        push(&paragraph[line_start..], out);
+    }
+}
+
+/// Breaks a piece with no break opportunity in it (a very long word, a URL)
+/// between characters. Returns where the caller should carry on from.
+fn break_oversized(
+    piece: &str,
+    offset: usize,
+    style: &TextStyle,
+    max_width: f32,
+    out: &mut Vec<TextLine>,
+) -> usize {
+    let mut start = 0;
+    let mut width = 0.0;
+    let mut last = 0;
+    for (i, c) in piece.char_indices() {
+        let cw = measure_text(c.encode_utf8(&mut [0; 4]), style);
+        if width + cw > max_width && i > start {
+            let text = &piece[start..i];
+            let glyphs = shape(text, style);
+            out.push(TextLine { text: text.to_string(), width: glyphs.width, glyphs });
+            start = i;
+            width = 0.0;
+        }
+        width += cw;
+        last = i + c.len_utf8();
+    }
+    if start < last {
+        let text = &piece[start..last];
+        let glyphs = shape(text, style);
+        out.push(TextLine { text: text.to_string(), width: glyphs.width, glyphs });
+    }
+    offset + piece.len()
 }

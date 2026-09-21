@@ -23,7 +23,8 @@
 //! Linux, the photo picker / document picker / camera on Android.
 
 #[cfg_attr(target_os = "android", path = "android.rs")]
-#[cfg_attr(not(target_os = "android"), path = "desktop.rs")]
+#[cfg_attr(any(target_family = "wasm", target_os = "ios"), path = "web.rs")]
+#[cfg_attr(not(any(target_os = "android", target_family = "wasm", target_os = "ios")), path = "desktop.rs")]
 mod platform;
 
 use std::fmt;

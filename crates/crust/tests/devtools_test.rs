@@ -50,7 +50,7 @@ fn hot_restart_resets_state_without_restarting_the_app() {
     let mut tester = WidgetTester::new(MaterialApp::new().home(Counter));
     tester.tap_text("Add");
     tester.tap_text("Add");
-    assert!(tester.has_text("Count: 2"));
+    assert!(tester.has_text("Count: 2"), "after two taps: {:?}", tester.texts());
 
     let before = devtools::restart_count();
     devtools::hot_restart();
@@ -175,4 +175,107 @@ fn tools_drive_the_app_over_the_control_port() {
     tester.pump();
     assert!(tester.has_text("Count: 0"));
     devtools::set_flag("debug_paint", false);
+}
+
+// ---------------------------------------------------------------------------
+// Keeping state across a reload
+// ---------------------------------------------------------------------------
+
+/// A counter that would rather not go back to zero when the app is rebuilt.
+struct Survivor;
+
+struct SurvivorState {
+    count: i32,
+    restored: bool,
+}
+
+impl StatefulWidget for Survivor {
+    type State = SurvivorState;
+    fn create_state(&self) -> SurvivorState {
+        SurvivorState { count: 0, restored: false }
+    }
+}
+
+impl State for SurvivorState {
+    type Widget = Survivor;
+
+    fn save(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "count": self.count }))
+    }
+
+    fn restore(&mut self, saved: serde_json::Value) {
+        self.count = saved["count"].as_i64().unwrap_or(0) as i32;
+        self.restored = true;
+    }
+
+    fn build(&self, context: &mut StateContext<'_, Self>) -> Widget {
+        flutter! {
+            Scaffold(
+                body: Center(
+                    child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: <Widget>[
+                            Text("Count: ${self.count}"),
+                            Text(self.restored ? "restored" : "fresh"),
+                            ElevatedButton(
+                                onPressed: () { setState(() { self.count++; }); },
+                                child: const Text("Add"),
+                            ),
+                        ],
+                    ),
+                ),
+            )
+        }
+    }
+}
+
+#[test]
+fn a_reload_keeps_what_the_app_asked_to_keep() {
+    let mut tester = WidgetTester::new(MaterialApp::new().home(Survivor));
+    tester.tap_text("Add");
+    tester.tap_text("Add");
+    tester.tap_text("Add");
+    assert!(tester.has_text("Count: 3"));
+    assert!(tester.has_text("fresh"));
+
+    // What `crust run` asks for before it rebuilds the app.
+    let asked = devtools::handle_command(&serde_json::json!({"command": "save_state"}));
+    assert_eq!(asked["ok"], true);
+    tester.pump();
+    let saved = devtools::handle_command(&serde_json::json!({"command": "save_state"}));
+    let state = saved["result"]["state"].as_object().expect("something to keep").clone();
+    assert_eq!(state.len(), 1, "one widget asked to be kept: {state:?}");
+
+    // The app starts again with a fresh tree and is handed what was kept —
+    // the same steps a rebuilt app goes through, without a new process.
+    let restored: std::collections::HashMap<u64, serde_json::Value> =
+        state.into_iter().filter_map(|(k, v)| k.parse().ok().map(|k| (k, v))).collect();
+    crust::framework::restore_state(restored);
+    devtools::hot_restart();
+    tester.pump();
+    assert!(tester.has_text("Count: 3"), "the count should have survived: {:?}", tester.texts());
+    assert!(tester.has_text("restored"));
+
+    // And it carries on from there.
+    tester.tap_text("Add");
+    assert!(tester.has_text("Count: 4"));
+    assert!(!crust::framework::has_saved_state(), "everything saved was handed back");
+}
+
+#[test]
+fn a_widget_that_saves_nothing_starts_fresh() {
+    crust::framework::restore_state(Default::default());
+    let mut tester = WidgetTester::new(MaterialApp::new().home(Counter));
+    tester.tap_text("Add");
+    assert!(tester.has_text("Count: 1"));
+
+    // The first ask turns the collecting on; the answer comes a frame later.
+    devtools::handle_command(&serde_json::json!({"command": "save_state"}));
+    tester.pump();
+    let saved = devtools::handle_command(&serde_json::json!({"command": "save_state"}));
+    assert_eq!(saved["result"]["state"].as_object().map(|m| m.len()), Some(0));
+
+    devtools::hot_restart();
+    tester.pump();
+    assert!(tester.has_text("Count: 0"), "nothing was kept, so it starts over");
 }
