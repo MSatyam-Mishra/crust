@@ -54,8 +54,11 @@ impl<T> IntoTask<T> for &Option<Task<T>> {
 pub struct FutureBuilder<T: Clone + 'static> {
     future: Option<Task<T>>,
     initial_data: Option<T>,
-    builder: Rc<dyn Fn(&mut BuildContext, &AsyncSnapshot<T>) -> Widget>,
+    builder: SnapshotBuilder<T>,
 }
+
+/// Builds a widget from the latest [`AsyncSnapshot`].
+type SnapshotBuilder<T> = Rc<dyn Fn(&mut BuildContext, &AsyncSnapshot<T>) -> Widget>;
 
 impl<T: Clone + 'static> FutureBuilder<T> {
     pub fn new<F, W, M>(future: impl IntoTask<T>, builder: F) -> Self

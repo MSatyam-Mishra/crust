@@ -1,0 +1,41 @@
+name: gallery
+description: "Networking, images and data tables in Crust."
+
+# Prevent accidental publishing to crates.io.
+publish_to: 'none'
+
+# The version follows semver; the part after `+` is the build number.
+version: 1.0.0+1
+
+environment:
+  rust: '>=1.80'
+
+# Dependencies are Rust crates. Use Dart-style constraints (^1.2.3, any,
+# '>=1.0.0 <2.0.0'), or path:/git: entries. `crust pub add <crate>` edits
+# this section for you.
+dependencies:
+  crust:
+    sdk: crust
+
+dev_dependencies:
+
+# Crust-specific configuration.
+crust:
+  # Draw with the GPU (wgpu + Vello); remove this line for the CPU rasterizer.
+  renderer: gpu
+
+  # Files bundled with your app. Load them with RootBundle::load_string(...)
+  # or Image::asset(...).
+  assets:
+    - assets/
+
+  # Custom fonts, used with TextStyle(fontFamily: "MyFont") or
+  # ThemeData(fontFamily: "MyFont"). Files are compiled into the app.
+  # fonts:
+  #   - family: MyFont
+  #     fonts:
+  #       - asset: assets/fonts/MyFont-Regular.ttf
+  #       - asset: assets/fonts/MyFont-Bold.ttf
+  #         weight: 700
+  #       - asset: assets/fonts/MyFont-Italic.ttf
+  #         style: italic

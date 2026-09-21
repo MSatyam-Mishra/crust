@@ -31,6 +31,8 @@ pub struct Pubspec {
 pub struct CrustSection {
     #[serde(default)]
     pub assets: Vec<String>,
+    /// `cpu` (default) or `gpu` for the wgpu + Vello backend.
+    pub renderer: Option<String>,
     #[serde(default)]
     pub android: Option<AndroidSection>,
 }
@@ -206,11 +208,22 @@ fn dependency_to_toml(name: &str, value: &Value, base: Option<&Path>) -> Result<
     Ok(format!("{{ {} }}", fields.join(", ")))
 }
 
-fn dependency_section(title: &str, deps: &Option<BTreeMap<String, Value>>, base: Option<&Path>) -> Result<String> {
+fn dependency_section(
+    title: &str,
+    deps: &Option<BTreeMap<String, Value>>,
+    base: Option<&Path>,
+    features: &[&str],
+) -> Result<String> {
     let mut out = format!("[{title}]\n");
     if let Some(deps) = deps {
         for (name, value) in deps {
-            out.push_str(&format!("{name} = {}\n", dependency_to_toml(name, value, base)?));
+            let mut entry = dependency_to_toml(name, value, base)?;
+            // `crust: renderer: gpu` turns on the framework's GPU backend.
+            if name == "crust" && !features.is_empty() {
+                let list = features.iter().map(|f| toml_str(f)).collect::<Vec<_>>().join(", ");
+                entry = format!("{}, features = [{list}] }}", entry.trim_end().trim_end_matches('}').trim_end());
+            }
+            out.push_str(&format!("{name} = {entry}\n"));
         }
     }
     Ok(out)
@@ -271,9 +284,12 @@ pub fn generate_manifest(spec: &Pubspec, target: Target) -> Result<String> {
             Some(root)
         }
     };
-    out.push_str(&dependency_section("dependencies", &spec.dependencies, base)?);
+    // The GPU backend is a cargo feature of the framework.
+    let gpu = spec.crust.as_ref().and_then(|c| c.renderer.as_deref()) == Some("gpu");
+    let features: &[&str] = if gpu { &["gpu"] } else { &[] };
+    out.push_str(&dependency_section("dependencies", &spec.dependencies, base, features)?);
     out.push('\n');
-    out.push_str(&dependency_section("dev-dependencies", &spec.dev_dependencies, base)?);
+    out.push_str(&dependency_section("dev-dependencies", &spec.dev_dependencies, base, &[])?);
     if let Target::Desktop { windows_resources: true, .. } = target {
         out.push_str("\n[build-dependencies]\nembed-resource = \"3\"\n");
     }

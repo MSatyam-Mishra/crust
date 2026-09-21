@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=gallery
+Comment=Networking, images and data tables in Crust.
+Exec=gallery
+Icon=gallery
+Terminal=false
+Categories=Utility;

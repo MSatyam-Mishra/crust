@@ -29,6 +29,10 @@
 //! parse JSON into [`serde_json::Value`] (`response.data["name"]`), or into your
 //! own types with [`Response::data_as`].
 
+// A `DioException` carries the failed `Response` (like Dio does), so it is a
+// large error type on purpose; boxing it would make `e.response` awkward.
+#![allow(clippy::result_large_err)]
+
 mod multipart;
 mod options;
 pub(crate) mod transport;
@@ -348,6 +352,8 @@ impl CancelToken {
 // Interceptors
 // ---------------------------------------------------------------------------
 
+// The variants differ in size (a `Response` is big), but decisions are short-lived.
+#[allow(clippy::large_enum_variant)]
 enum Decision<T> {
     Next(T),
     Resolve(Response),
@@ -547,7 +553,7 @@ impl Interceptor for LogInterceptor {
         if self.request {
             let mut s = format!("*** Request ***\nuri: {}\nmethod: {}", options.uri(), options.method);
             if self.request_header && !options.headers.is_empty() {
-                s.push_str(&format!("\nheaders:\n{}", options.headers).trim_end().to_string());
+                s.push_str(format!("\nheaders:\n{}", options.headers).trim_end());
             }
             if self.request_body && !options.data.is_none() {
                 s.push_str(&format!("\ndata: {:?}", options.data));
@@ -559,7 +565,7 @@ impl Interceptor for LogInterceptor {
     fn on_response(&self, response: Response, handler: ResponseInterceptorHandler) {
         let mut s = format!("*** Response ***\nuri: {}\nstatusCode: {}", response.real_uri, response.status_code);
         if self.response_header {
-            s.push_str(&format!("\nheaders:\n{}", response.headers).trim_end().to_string());
+            s.push_str(format!("\nheaders:\n{}", response.headers).trim_end());
         }
         if self.response_body {
             s.push_str(&format!("\nResponse Text:\n{response}"));

@@ -101,12 +101,18 @@
   "setState": {
     "prefix": "setstate",
     "description": "Update state and rebuild (flutter! syntax)",
-    "body": ["setState(() {", "    $0", "});"]
+    "body": [
+      "setState(() {",
+      "    $0",
+      "});"
+    ]
   },
   "set_state (Rust)": {
     "prefix": "set_state",
     "description": "A callback that updates state and rebuilds (Rust syntax)",
-    "body": ["context.set_state(|s| ${1:s.counter += 1})$0"]
+    "body": [
+      "context.set_state(|s| ${1:s.counter += 1})$0"
+    ]
   },
   "Widget test": {
     "prefix": "widgettest",
@@ -156,6 +162,121 @@
   "Padding": {
     "prefix": "padding",
     "description": "Padding around a child (flutter! syntax)",
-    "body": ["Padding(", "    padding: EdgeInsets.all(${1:16}),", "    child: $0,", ")"]
+    "body": [
+      "Padding(",
+      "    padding: EdgeInsets.all(${1:16}),",
+      "    child: $0,",
+      ")"
+    ]
+  },
+  "Async button callback": {
+    "prefix": "asyncpressed",
+    "description": "An async onPressed handler with try/catch (flutter! syntax)",
+    "body": [
+      "onPressed: () async {",
+      "    try {",
+      "        ${1:final response = await dio.get(\"/users\");}",
+      "        setState(() { $0 });",
+      "    } catch (e) {",
+      "        setState(() { self.error = \"${e}\"; });",
+      "    }",
+      "},"
+    ]
+  },
+  "Dio client": {
+    "prefix": "dio",
+    "description": "A Dio HTTP client with base options",
+    "body": [
+      "let dio = Dio::with_options(",
+      "    BaseOptions::new()",
+      "        .base_url(\"${1:https://api.example.com}\")",
+      "        .connect_timeout(Duration::from_secs(${2:5})),",
+      ");$0"
+    ]
+  },
+  "HTTP GET": {
+    "prefix": "dioget",
+    "description": "Fetch JSON and update state",
+    "body": [
+      "let response = dio.get(\"${1:/users}\").query_parameters(json!({\"${2:page}\": ${3:1}})).await?;",
+      "let ${4:data} = response.data.clone();$0"
+    ]
+  },
+  "FutureBuilder": {
+    "prefix": "futurebuilder",
+    "description": "Build UI from a Task's snapshot",
+    "body": [
+      "FutureBuilder::new(self.${1:task}.clone(), |context, snapshot| {",
+      "    if snapshot.has_error {",
+      "        return Text::new(format!(\"Error: {}\", snapshot.error.clone().unwrap())).into_widget();",
+      "    }",
+      "    match &snapshot.data {",
+      "        Some(${2:value}) => ${3:Text::new(format!(\"{value}\"))}.into_widget(),",
+      "        None => CircularProgressIndicator::new().into_widget(),",
+      "    }",
+      "})$0"
+    ]
+  },
+  "Data table": {
+    "prefix": "datatable",
+    "description": "A Material DataTable (flutter! syntax)",
+    "body": [
+      "DataTable(",
+      "    columns: <Widget>[",
+      "        DataColumn(label: const Text(\"${1:Name}\")),",
+      "        DataColumn(label: const Text(\"${2:Age}\"), numeric: true),",
+      "    ],",
+      "    rows: <Widget>[",
+      "        for (item in self.${3:items})",
+      "            DataRow(cells: <Widget>[",
+      "                DataCell(Text(${4:item.name.clone()})),",
+      "                DataCell(Text(${5:item.age.to_string()})),",
+      "            ]),",
+      "    ],",
+      ")$0"
+    ]
+  },
+  "Pick an image": {
+    "prefix": "pickimage",
+    "description": "Pick a photo from the gallery or camera",
+    "body": [
+      "let picker = ImagePicker::new();",
+      "if let Some(photo) = picker.pick_image().source(ImageSource::${1|Gallery,Camera|}).await? {",
+      "    $0",
+      "}"
+    ]
+  },
+  "Pick a file": {
+    "prefix": "pickfile",
+    "description": "Pick a file with the system picker",
+    "body": [
+      "if let Some(result) = FilePicker::platform().pick_files().await? {",
+      "    let file = result.files.first().unwrap();$0",
+      "}"
+    ]
+  },
+  "Network image": {
+    "prefix": "networkimage",
+    "description": "An image from the network with loading and error states",
+    "body": [
+      "Image.network(",
+      "    \"${1:https://example.com/photo.jpg}\",",
+      "    fit: BoxFit.cover,",
+      "    loadingBuilder: (context, child, progress) {",
+      "        if (progress == null) { return child; }",
+      "        return const CircularProgressIndicator();",
+      "    },",
+      "    errorBuilder: (context, error, stackTrace) => const Icon(Icons.brokenImage),",
+      ")$0"
+    ]
+  },
+  "Spawn a task": {
+    "prefix": "spawn",
+    "description": "Run async work on the UI thread",
+    "body": [
+      "crust::spawn(async move {",
+      "    $0",
+      "});"
+    ]
   }
 }

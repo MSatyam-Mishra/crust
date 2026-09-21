@@ -11,6 +11,9 @@ pub struct BorderSide {
 }
 
 impl BorderSide {
+    /// No line at all (`BorderSide.none`).
+    pub const NONE: BorderSide = BorderSide { color: Color(0x0000_0000), width: 0.0 };
+
     pub const fn new(color: Color, width: f32) -> Self {
         Self { color, width }
     }

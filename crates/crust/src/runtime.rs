@@ -644,9 +644,9 @@ mod tests {
     #[test]
     fn await_wrap_picks_result_or_value() {
         let r: Result<i32, std::io::Error> = Ok(3);
-        assert_eq!((&AwaitWrap::new(r)).__crust_await().unwrap(), 3);
+        assert_eq!(AwaitWrap::new(r).__crust_await().unwrap(), 3);
         let e: Result<i32, std::io::Error> = Err(std::io::Error::other("x"));
-        assert!((&AwaitWrap::new(e)).__crust_await().is_err());
+        assert!(AwaitWrap::new(e).__crust_await().is_err());
         assert_eq!((&AwaitWrap::new(5u8)).__crust_await().unwrap(), 5);
         assert_eq!((&AwaitWrap::new(Some(1))).__crust_await().unwrap(), Some(1));
     }

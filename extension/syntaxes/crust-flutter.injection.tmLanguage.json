@@ -158,7 +158,7 @@
     },
     "keyword": {
       "name": "keyword.control.crust",
-      "match": "\\b(if|else|for|in|while|match|return|let|mut|const|new|final|var|move|async|await|break|continue)\\b"
+      "match": "\\b(if|else|for|in|while|match|return|let|mut|const|new|final|var|move|async|await|break|continue|try|catch|finally|on|throw|rethrow|is|as)\\b"
     },
     "constant": {
       "name": "constant.language.crust",

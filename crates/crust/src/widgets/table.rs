@@ -73,8 +73,8 @@ impl TableCellVerticalAlignment {
     pub const FILL: Self = Self::Fill;
 }
 
-/// The lines drawn around and inside a table.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// The lines drawn around and inside a table. Every side defaults to no line.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TableBorder {
     pub top: BorderSide,
     pub right: BorderSide,
@@ -84,7 +84,25 @@ pub struct TableBorder {
     pub vertical_inside: BorderSide,
 }
 
+impl Default for TableBorder {
+    fn default() -> Self {
+        TableBorder {
+            top: BorderSide::NONE,
+            right: BorderSide::NONE,
+            bottom: BorderSide::NONE,
+            left: BorderSide::NONE,
+            horizontal_inside: BorderSide::NONE,
+            vertical_inside: BorderSide::NONE,
+        }
+    }
+}
+
 impl TableBorder {
+    /// No lines at all.
+    pub fn none() -> TableBorder {
+        TableBorder::default()
+    }
+
     /// The same line everywhere (`TableBorder.all`).
     pub fn all(color: crate::color::Color, width: f32) -> TableBorder {
         let side = BorderSide::new(color, width);
@@ -301,11 +319,7 @@ struct RenderTable {
 
 impl RenderTable {
     fn rows(&self) -> usize {
-        if self.columns == 0 {
-            0
-        } else {
-            self.cells.len() / self.columns
-        }
+        self.cells.len().checked_div(self.columns).unwrap_or(0)
     }
 
     fn cell(&self, row: usize, column: usize) -> Option<&dyn RenderObject> {
@@ -337,6 +351,7 @@ impl RenderObject for RenderTable {
         let mut widths = vec![0.0f32; self.columns];
         let mut flex_total = 0.0;
         let mut used = 0.0;
+        #[allow(clippy::needless_range_loop)] // the loop fills `widths[column]`
         for column in 0..self.columns {
             match self.widths[column] {
                 TableColumnWidth::Fixed(w) => widths[column] = w,
@@ -354,9 +369,9 @@ impl RenderObject for RenderTable {
         // 2. Share what is left between the flexible columns.
         if flex_total > 0.0 {
             let left = (available - used).max(0.0);
-            for column in 0..self.columns {
+            for (column, width) in widths.iter_mut().enumerate() {
                 if let TableColumnWidth::Flex(f) = self.widths[column] {
-                    widths[column] = left * (f.max(0.0) / flex_total);
+                    *width = left * (f.max(0.0) / flex_total);
                 }
             }
         } else if available.is_finite() {
@@ -373,21 +388,19 @@ impl RenderObject for RenderTable {
         // 3. Row heights from the cells laid out at their column's width.
         let rows = self.rows();
         let mut heights = vec![0.0f32; rows];
-        for row in 0..rows {
-            for column in 0..self.columns {
-                let width = widths[column];
+        for (row, height) in heights.iter_mut().enumerate() {
+            for (column, width) in widths.iter().enumerate() {
                 if let Some(cell) = self.cells[row * self.columns + column].as_mut() {
-                    let size = cell.layout(BoxConstraints::new(width, width, 0.0, f32::INFINITY));
-                    heights[row] = heights[row].max(size.height);
+                    let size = cell.layout(BoxConstraints::new(*width, *width, 0.0, f32::INFINITY));
+                    *height = height.max(size.height);
                 }
             }
         }
 
         // 4. Cells that must fill their row are laid out again.
         if self.alignment == TableCellVerticalAlignment::Fill {
-            for row in 0..rows {
-                for column in 0..self.columns {
-                    let (w, h) = (widths[column], heights[row]);
+            for (row, &h) in heights.iter().enumerate() {
+                for (column, &w) in widths.iter().enumerate() {
                     if let Some(cell) = self.cells[row * self.columns + column].as_mut() {
                         cell.layout(BoxConstraints::new(w, w, h, h));
                     }

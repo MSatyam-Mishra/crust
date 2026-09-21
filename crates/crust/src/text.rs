@@ -319,8 +319,17 @@ pub(crate) struct Glyph {
 
 struct Face {
     font: fontdue::Font,
+    /// The original font file, needed by the GPU backend (which rasterizes
+    /// outlines itself) and kept alive for the lifetime of the app.
+    bytes: std::sync::Arc<[u8]>,
     weight: u16,
     italic: bool,
+}
+
+/// A parsed font together with the file it came from.
+struct LoadedFont {
+    font: fontdue::Font,
+    bytes: std::sync::Arc<[u8]>,
 }
 
 /// The face chosen for a style, plus what has to be synthesized.
@@ -389,16 +398,17 @@ fn is_variable_font(bytes: &[u8]) -> bool {
     (0..num_tables).any(|i| bytes.get(12 + i * 16..12 + i * 16 + 4) == Some(b"fvar"))
 }
 
-fn parse_font(bytes: &[u8]) -> Option<fontdue::Font> {
-    fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()
+fn parse_font(bytes: &[u8]) -> Option<LoadedFont> {
+    let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()?;
+    Some(LoadedFont { font, bytes: std::sync::Arc::from(bytes) })
 }
 
-fn load_font(path: &str) -> Option<fontdue::Font> {
+fn load_font(path: &str) -> Option<LoadedFont> {
     parse_font(&std::fs::read(path).ok()?)
 }
 
 /// Loads a font only if it is a static (non-variable) face.
-fn load_static_font(path: &str) -> Option<fontdue::Font> {
+fn load_static_font(path: &str) -> Option<LoadedFont> {
     let bytes = std::fs::read(path).ok()?;
     if is_variable_font(&bytes) {
         return None;
@@ -453,7 +463,7 @@ impl FontSystem {
         }
     }
 
-    fn system_fonts() -> (fontdue::Font, Option<fontdue::Font>) {
+    fn system_fonts() -> (LoadedFont, Option<LoadedFont>) {
         // 1. Explicit override.
         if let Ok(path) = std::env::var("CRUST_FONT") {
             if let Some(regular) = load_font(&path) {
@@ -472,9 +482,19 @@ impl FontSystem {
         panic!("crust: no usable font found. Set the CRUST_FONT environment variable to the path of a .ttf file.");
     }
 
-    fn add_face(&mut self, font: fontdue::Font, weight: u16, italic: bool) -> usize {
-        self.faces.push(Face { font, weight, italic });
+    fn add_face(&mut self, loaded: LoadedFont, weight: u16, italic: bool) -> usize {
+        self.faces.push(Face { font: loaded.font, bytes: loaded.bytes, weight, italic });
         self.faces.len() - 1
+    }
+
+    /// The font file behind a face, for renderers that rasterize outlines.
+    fn font_data(&self, face: usize) -> Option<std::sync::Arc<[u8]>> {
+        self.faces.get(face).map(|f| f.bytes.clone())
+    }
+
+    /// The glyph a character maps to in a face (0 when it is missing).
+    fn glyph_index(&self, face: usize, c: char) -> u16 {
+        self.faces.get(face).map(|f| f.font.lookup_glyph_index(c)).unwrap_or(0)
     }
 
     fn register(&mut self, family: &str, bytes: &[u8], weight: u16, italic: bool) -> bool {
@@ -615,6 +635,21 @@ pub(crate) fn choose_face(style: &TextStyle) -> FaceChoice {
 
 pub(crate) fn glyph(face: usize, c: char, px: f32) -> Rc<Glyph> {
     with_fonts(|fs| fs.glyph(face, c, px))
+}
+
+/// The advance width of `c` in logical pixels.
+pub(crate) fn advance(face: usize, c: char, px: f32) -> f32 {
+    with_fonts(|fs| fs.advance(face, c, px))
+}
+
+/// The font file behind a face, used by the GPU backend.
+pub(crate) fn font_data(face: usize) -> Option<std::sync::Arc<[u8]>> {
+    with_fonts(|fs| fs.font_data(face))
+}
+
+/// The glyph id of `c` in `face`, used by the GPU backend.
+pub(crate) fn glyph_index(face: usize, c: char) -> u16 {
+    with_fonts(|fs| fs.glyph_index(face, c))
 }
 
 /// Extra horizontal advance added after `c` by letter and word spacing.

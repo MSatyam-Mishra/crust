@@ -18,7 +18,7 @@ pub struct Path {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum PathCmd {
+pub(crate) enum PathCmd {
     MoveTo(f32, f32),
     LineTo(f32, f32),
     QuadTo(f32, f32, f32, f32),
@@ -135,6 +135,11 @@ impl Path {
         Path { cmds }
     }
 
+    /// The commands that make up this path (used by the GPU backend).
+    pub(crate) fn commands(&self) -> &[PathCmd] {
+        &self.cmds
+    }
+
     fn to_skia(&self) -> Option<tiny_skia::Path> {
         let mut pb = PathBuilder::new();
         for c in &self.cmds {
@@ -194,8 +199,8 @@ impl ImageData {
         let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
         let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
         img.apply_orientation(orientation);
-        let limit_w = max_width.unwrap_or(MAX_DECODED_DIMENSION).min(MAX_DECODED_DIMENSION).max(1);
-        let limit_h = max_height.unwrap_or(MAX_DECODED_DIMENSION).min(MAX_DECODED_DIMENSION).max(1);
+        let limit_w = max_width.unwrap_or(MAX_DECODED_DIMENSION).clamp(1, MAX_DECODED_DIMENSION);
+        let limit_h = max_height.unwrap_or(MAX_DECODED_DIMENSION).clamp(1, MAX_DECODED_DIMENSION);
         if img.width() > limit_w || img.height() > limit_h {
             img = img.resize(limit_w, limit_h, image::imageops::FilterType::Triangle);
         }
@@ -204,7 +209,7 @@ impl ImageData {
 
     /// Wraps straight (non-premultiplied) RGBA pixels.
     pub fn from_rgba(width: u32, height: u32, mut rgba: Vec<u8>) -> Option<ImageData> {
-        for px in rgba.chunks_exact_mut(4) {
+        for px in rgba.as_chunks_mut::<4>().0 {
             let a = px[3] as u16;
             if a < 255 {
                 for c in &mut px[..3] {
@@ -216,6 +221,11 @@ impl ImageData {
         Pixmap::from_vec(rgba, size).map(|pixmap| ImageData { pixmap })
     }
 
+    /// The decoded pixels as premultiplied RGBA, for the GPU backend.
+    pub(crate) fn rgba_bytes(&self) -> Vec<u8> {
+        self.pixmap.data().to_vec()
+    }
+
     /// Width and height in pixels.
     pub fn dimensions(&self) -> (u32, u32) {
         (self.pixmap.width(), self.pixmap.height())
@@ -224,6 +234,44 @@ impl ImageData {
     pub fn size(&self) -> Size {
         Size::new(self.pixmap.width() as f32, self.pixmap.height() as f32)
     }
+}
+
+/// One painting operation, recorded when the canvas builds a display list for
+/// the GPU backend instead of rasterizing straight away.
+#[derive(Clone, Debug)]
+pub(crate) enum Command {
+    Clear(Color),
+    Rect { rect: Rect, radius: f32, color: Color },
+    StrokeRect { rect: Rect, radius: f32, color: Color, width: f32 },
+    Circle { center: Offset, radius: f32, color: Color },
+    StrokeCircle { center: Offset, radius: f32, color: Color, width: f32 },
+    Line { from: Offset, to: Offset, color: Color, width: f32 },
+    FillPath { path: Path, color: Color },
+    StrokePath { path: Path, color: Color, width: f32 },
+    Shadow { rect: Rect, radius: f32, elevation: f32, color: Color },
+    Image { image: std::rc::Rc<ImageData>, dst: Rect },
+    Glyphs(GlyphRun),
+    PushClip { rect: Rect, radius: f32 },
+    PopClip,
+    PushOpacity(f32),
+    PopOpacity,
+    PushLayer,
+    PopLayer(Matrix),
+}
+
+/// A run of positioned glyphs in one font, size and color.
+#[derive(Clone, Debug)]
+pub(crate) struct GlyphRun {
+    pub face: usize,
+    /// Font size in logical pixels.
+    pub font_size: f32,
+    pub color: Color,
+    /// Synthetic italic: horizontal skew of the glyphs.
+    pub skew: f32,
+    /// Synthetic bold: outline width, or 0.
+    pub bold_stroke: f32,
+    /// `(glyph id, x, baseline y)` in logical pixels.
+    pub glyphs: Vec<(u16, f32, f32)>,
 }
 
 pub struct Canvas {
@@ -237,6 +285,10 @@ pub struct Canvas {
     layers: Vec<Layer>,
     /// When enabled (by the widget tester), records every text run painted.
     text_log: Option<Vec<(String, Rect)>>,
+    /// When set, painting is recorded instead of rasterized (GPU backend).
+    display: Option<Vec<Command>>,
+    /// Physical size, which a recording canvas keeps without a pixmap.
+    physical: (u32, u32),
 }
 
 /// The canvas state saved while painting into an offscreen group.
@@ -349,6 +401,34 @@ impl Canvas {
             opacity: Vec::new(),
             layers: Vec::new(),
             text_log: None,
+            display: None,
+            physical: (width.max(1), height.max(1)),
+        }
+    }
+
+    /// A canvas that records what would be painted, for the GPU backend.
+    pub(crate) fn recording(width: u32, height: u32, scale: f32) -> Canvas {
+        let mut canvas = Canvas::new(1, 1, scale);
+        canvas.display = Some(Vec::new());
+        canvas.physical = (width.max(1), height.max(1));
+        canvas
+    }
+
+    pub(crate) fn take_display_list(&mut self) -> Vec<Command> {
+        match &mut self.display {
+            Some(list) => std::mem::take(list),
+            None => Vec::new(),
+        }
+    }
+
+    /// Records `command`; returns false when the canvas rasterizes instead.
+    fn record(&mut self, command: Command) -> bool {
+        match &mut self.display {
+            Some(list) => {
+                list.push(command);
+                true
+            }
+            None => false,
         }
     }
 
@@ -366,7 +446,7 @@ impl Canvas {
     }
 
     pub(crate) fn physical_size(&self) -> (u32, u32) {
-        (self.pixmap.width(), self.pixmap.height())
+        self.physical
     }
 
     pub(crate) fn pixels(&self) -> &[u8] {
@@ -379,6 +459,9 @@ impl Canvas {
     }
 
     pub fn clear(&mut self, color: Color) {
+        if self.record(Command::Clear(color)) {
+            return;
+        }
         self.pixmap.fill(sk_color(color, 1.0));
     }
 
@@ -398,6 +481,9 @@ impl Canvas {
     }
 
     pub fn draw_rect(&mut self, rect: Rect, color: Color) {
+        if self.record(Command::Rect { rect, radius: 0.0, color }) {
+            return;
+        }
         if color.is_transparent() || rect.is_empty() {
             return;
         }
@@ -409,6 +495,9 @@ impl Canvas {
     }
 
     pub fn draw_rrect(&mut self, rect: Rect, radius: f32, color: Color) {
+        if self.record(Command::Rect { rect, radius, color }) {
+            return;
+        }
         if radius <= 0.0 {
             return self.draw_rect(rect, color);
         }
@@ -418,30 +507,46 @@ impl Canvas {
     }
 
     pub fn stroke_rrect(&mut self, rect: Rect, radius: f32, color: Color, width: f32) {
+        if self.record(Command::StrokeRect { rect, radius, color, width }) {
+            return;
+        }
         let mut p = Path::new();
         p.add_rrect(rect.deflate(width / 2.0), (radius - width / 2.0).max(0.0));
         self.stroke_path(&p, color, width);
     }
 
     pub fn draw_circle(&mut self, center: Offset, radius: f32, color: Color) {
+        if self.record(Command::Circle { center, radius, color }) {
+            return;
+        }
         let mut p = Path::new();
         p.add_circle(center, radius);
         self.fill_path(&p, color);
     }
 
     pub fn stroke_circle(&mut self, center: Offset, radius: f32, color: Color, width: f32) {
+        if self.record(Command::StrokeCircle { center, radius, color, width }) {
+            return;
+        }
         let mut p = Path::new();
         p.add_circle(center, radius);
         self.stroke_path(&p, color, width);
     }
 
     pub fn draw_line(&mut self, from: Offset, to: Offset, color: Color, width: f32) {
+        if self.record(Command::Line { from, to, color, width }) {
+            return;
+        }
         let mut p = Path::new();
         p.move_to(from.dx, from.dy).line_to(to.dx, to.dy);
         self.stroke_path(&p, color, width);
     }
 
     pub fn fill_path(&mut self, path: &Path, color: Color) {
+        if self.display.is_some() {
+            self.record(Command::FillPath { path: path.clone(), color });
+            return;
+        }
         if color.is_transparent() {
             return;
         }
@@ -453,6 +558,10 @@ impl Canvas {
     }
 
     pub fn stroke_path(&mut self, path: &Path, color: Color, width: f32) {
+        if self.display.is_some() {
+            self.record(Command::StrokePath { path: path.clone(), color, width });
+            return;
+        }
         if color.is_transparent() {
             return;
         }
@@ -474,6 +583,9 @@ impl Canvas {
         if elevation <= 0.0 {
             return;
         }
+        if self.record(Command::Shadow { rect, radius, elevation, color }) {
+            return;
+        }
         let steps = 6;
         let base = rect.translate(Offset::new(0.0, elevation * 0.5));
         for i in 0..steps {
@@ -484,7 +596,11 @@ impl Canvas {
         }
     }
 
-    pub fn draw_image(&mut self, image: &ImageData, dst: Rect) {
+    pub fn draw_image(&mut self, image: &std::rc::Rc<ImageData>, dst: Rect) {
+        if self.display.is_some() {
+            self.record(Command::Image { image: image.clone(), dst });
+            return;
+        }
         let (iw, ih) = (image.pixmap.width() as f32, image.pixmap.height() as f32);
         if iw == 0.0 || ih == 0.0 || dst.is_empty() {
             return;
@@ -526,6 +642,11 @@ impl Canvas {
         }
 
         let choice = text::choose_face(style);
+        if self.display.is_some() {
+            self.record_glyphs(text, x, baseline, style, color, choice);
+            self.draw_text_decorations(x, baseline, style, color, width);
+            return;
+        }
         let px = size * self.scale;
         let mut pen = x * self.scale;
         let base = baseline * self.scale;
@@ -547,24 +668,53 @@ impl Canvas {
             pen += g.metrics.advance_width + text::spacing_after(c, style) * self.scale + bold_advance;
         }
 
-        // Decorations.
+        self.draw_text_decorations(x, baseline, style, color, width);
+    }
+
+    /// Underline, overline and strike-through for a text run.
+    fn draw_text_decorations(&mut self, x: f32, baseline: f32, style: &TextStyle, color: Color, width: f32) {
         let decoration = style.decoration.unwrap_or_default();
-        if !decoration.is_none() {
-            let line_color = style.decoration_color.unwrap_or(color);
-            let thickness = style.decoration_thickness.unwrap_or(1.0) * (size / 14.0).max(1.0);
-            let mut line = |y: f32| {
-                self.draw_rect(Rect::from_ltwh(x, y - thickness / 2.0, width, thickness), line_color);
-            };
-            if decoration.underline {
-                line(baseline + size * 0.12);
-            }
-            if decoration.overline {
-                line(baseline - size * 0.9);
-            }
-            if decoration.line_through {
-                line(baseline - size * 0.3);
-            }
+        if decoration.is_none() {
+            return;
         }
+        let size = style.resolved_size();
+        let line_color = style.decoration_color.unwrap_or(color);
+        let thickness = style.decoration_thickness.unwrap_or(1.0) * (size / 14.0).max(1.0);
+        let mut line = |y: f32| {
+            self.draw_rect(Rect::from_ltwh(x, y - thickness / 2.0, width, thickness), line_color);
+        };
+        if decoration.underline {
+            line(baseline + size * 0.12);
+        }
+        if decoration.overline {
+            line(baseline - size * 0.9);
+        }
+        if decoration.line_through {
+            line(baseline - size * 0.3);
+        }
+    }
+
+    /// Records a run of glyphs (positions in logical pixels) for the GPU backend.
+    fn record_glyphs(&mut self, text: &str, x: f32, baseline: f32, style: &TextStyle, color: Color, choice: text::FaceChoice) {
+        let size = style.resolved_size();
+        // The same synthetic bold advance the CPU path uses, so lines are as wide.
+        let bold = if choice.fake_bold { (size / 20.0).round().max(1.0) * 0.5 } else { 0.0 };
+        let mut pen = x;
+        let mut glyphs = Vec::with_capacity(text.len());
+        for c in text.chars() {
+            glyphs.push((text::glyph_index(choice.face, c), pen, baseline));
+            pen += text::advance(choice.face, c, size) + text::spacing_after(c, style) + bold;
+        }
+        let opacity = self.global_opacity();
+        self.record(Command::Glyphs(GlyphRun {
+            face: choice.face,
+            font_size: size,
+            color: color.with_opacity(color.opacity() * opacity),
+            // Synthetic italic leans the glyphs by about 12 degrees.
+            skew: if choice.fake_italic { -0.21 } else { 0.0 },
+            bold_stroke: if choice.fake_bold { (size / 24.0).max(0.5) } else { 0.0 },
+            glyphs,
+        }));
     }
 
     fn physical_clip(&self) -> (i32, i32, i32, i32) {
@@ -634,11 +784,17 @@ impl Canvas {
             None => rect,
         };
         self.clips.push((bounds, rect, radius));
+        if self.record(Command::PushClip { rect, radius }) {
+            return;
+        }
         self.rebuild_mask();
     }
 
     pub fn pop_clip(&mut self) {
         self.clips.pop();
+        if self.record(Command::PopClip) {
+            return;
+        }
         self.rebuild_mask();
     }
 
@@ -668,10 +824,12 @@ impl Canvas {
     /// Multiplies the opacity of everything painted until [`Canvas::pop_opacity`].
     pub fn push_opacity(&mut self, opacity: f32) {
         self.opacity.push(opacity.clamp(0.0, 1.0));
+        self.record(Command::PushOpacity(opacity.clamp(0.0, 1.0)));
     }
 
     pub fn pop_opacity(&mut self) {
         self.opacity.pop();
+        self.record(Command::PopOpacity);
     }
 
     /// Starts painting into an offscreen group. Everything drawn until the
@@ -679,6 +837,9 @@ impl Canvas {
     /// which is how rotation, scale and group opacity are applied to text and
     /// images as well as to shapes.
     pub fn push_layer(&mut self) {
+        if self.record(Command::PushLayer) {
+            return;
+        }
         let Some(fresh) = Pixmap::new(self.pixmap.width(), self.pixmap.height()) else { return };
         let saved = Layer {
             pixmap: std::mem::replace(&mut self.pixmap, fresh),
@@ -692,6 +853,9 @@ impl Canvas {
     /// Composites the group started by [`Canvas::push_layer`] back onto the
     /// canvas through `matrix` (in logical pixels).
     pub fn pop_layer(&mut self, matrix: Matrix) {
+        if self.record(Command::PopLayer(matrix)) {
+            return;
+        }
         let Some(saved) = self.layers.pop() else { return };
         let layer = std::mem::replace(&mut self.pixmap, saved.pixmap);
         self.clips = saved.clips;

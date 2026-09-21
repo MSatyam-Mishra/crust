@@ -48,6 +48,7 @@ pub use crate::http::{
     json, BaseOptions, CancelToken, Dio, DioException, DioExceptionType, FormData, Headers, IntoPairs, Json,
     MultipartFile, Options, RequestOptions, Response, ResponseType,
 };
+pub use crate::paths;
 pub use crate::picker::{
     CameraDevice, FilePicker, FilePickerResult, FileType, ImagePicker, ImageSource, PlatformException, PlatformFile,
     XFile,

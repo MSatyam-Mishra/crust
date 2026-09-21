@@ -2,7 +2,7 @@
   "name": "crust",
   "displayName": "Crust",
   "description": "Crust support for VS Code: create projects, run on devices, lint, and highlight flutter!/swift! widget code.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "crust-dev",
   "license": "MIT",
   "icon": "images/icon.png",

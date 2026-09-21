@@ -110,6 +110,13 @@ fn data_table_sorts_and_selects() {
     tester.tap_at(crust::geometry::Offset::new(24.0, row.center().dy));
     assert_eq!(selected.borrow().as_slice(), [true, false, false]);
 
+    // Every row shares the table's column positions.
+    let names = ["Ada", "Grace", "Linus"].map(|n| tester.find_text(n).unwrap());
+    assert!(names.iter().all(|r| (r.left - names[0].left).abs() < 0.5), "name column: {names:?}");
+    let ages = ["36", "45", "54"].map(|a| tester.find_text(a).unwrap());
+    assert!(ages.iter().all(|r| (r.right() - ages[0].right()).abs() < 0.5), "age column: {ages:?}");
+    assert!(ages[0].left > names[0].right(), "the age column follows the name column");
+
     // Tapping the "Age" heading sorts by age.
     tester.tap_text("Age");
     assert_eq!(*sort.borrow(), (1, true));

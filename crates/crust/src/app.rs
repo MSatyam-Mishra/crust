@@ -1,7 +1,7 @@
 //! The desktop runner: owns the OS window and feeds its events into the [`Pipeline`].
 
 use std::num::NonZeroU32;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -93,13 +93,16 @@ pub fn run_app_with<M>(options: WindowOptions, app: impl IntoWidget<M>) {
         keyboard_shown: false,
         last_safe_area: None,
         animating: false,
+        #[cfg(feature = "gpu")]
+        gpu: None,
     };
     event_loop.run_app(&mut runner).expect("crust: event loop terminated with an error");
 }
 
 struct Surface {
-    window: Rc<Window>,
-    surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    window: Arc<Window>,
+    /// The CPU backend's pixel buffer; `None` when the GPU backend draws.
+    surface: Option<softbuffer::Surface<Arc<Window>, Arc<Window>>>,
 }
 
 struct Runner {
@@ -116,6 +119,18 @@ struct Runner {
     last_safe_area: Option<crate::geometry::EdgeInsets>,
     /// Something painted in the last frame asked for another frame.
     animating: bool,
+    /// The GPU backend, when it is available and wanted.
+    #[cfg(feature = "gpu")]
+    gpu: Option<crate::gpu::GpuBackend>,
+}
+
+/// Whether the GPU backend should be used: on by default when the `gpu`
+/// feature is compiled in, unless `CRUST_RENDERER=cpu` says otherwise.
+fn wants_gpu() -> bool {
+    match std::env::var("CRUST_RENDERER") {
+        Ok(value) => value.eq_ignore_ascii_case("gpu"),
+        Err(_) => cfg!(feature = "gpu"),
+    }
 }
 
 /// Target interval between animation frames.
@@ -154,14 +169,21 @@ impl Runner {
             self.title = title;
         }
 
+        #[cfg(feature = "gpu")]
+        if self.gpu.is_some() {
+            self.draw_frame_gpu(w.get(), h.get());
+            return;
+        }
+
         let mut canvas = match self.canvas.take() {
             Some(c) if c.physical_size() == (w.get(), h.get()) && c.scale() == self.scale => c,
             _ => Canvas::new(w.get(), h.get(), self.scale),
         };
         self.pipeline.paint(&mut canvas);
         self.animating = crate::runtime::take_animation_request();
-        if surface.surface.resize(w, h).is_ok() {
-            if let Ok(mut buffer) = surface.surface.buffer_mut() {
+        let Some(surface) = self.surface.as_mut().and_then(|s| s.surface.as_mut()) else { return };
+        if surface.resize(w, h).is_ok() {
+            if let Ok(mut buffer) = surface.buffer_mut() {
                 for (dst, px) in buffer.iter_mut().zip(canvas.pixels().as_chunks::<4>().0) {
                     *dst = 0xFF00_0000 | ((px[0] as u32) << 16) | ((px[1] as u32) << 8) | px[2] as u32;
                 }
@@ -169,6 +191,38 @@ impl Runner {
             }
         }
         self.canvas = Some(canvas);
+    }
+
+    /// Paints the frame by recording a display list and replaying it into Vello.
+    #[cfg(feature = "gpu")]
+    fn draw_frame_gpu(&mut self, width: u32, height: u32) {
+        let mut canvas = Canvas::recording(width, height, self.scale);
+        self.pipeline.paint(&mut canvas);
+        self.animating = crate::runtime::take_animation_request();
+        let commands = canvas.take_display_list();
+        let background = crate::pipeline::background_color(&commands);
+        let Some(gpu) = self.gpu.as_mut() else { return };
+        gpu.resize(width, height);
+        if let Err(e) = gpu.render(&commands, self.scale, background) {
+            eprintln!("crust: {e}; falling back to the CPU renderer");
+            self.gpu = None;
+            self.create_cpu_surface();
+        }
+    }
+
+    /// Creates the software surface used by the CPU backend.
+    fn create_cpu_surface(&mut self) {
+        let Some(surface) = self.surface.as_mut() else { return };
+        if surface.surface.is_some() {
+            return;
+        }
+        let window = surface.window.clone();
+        match softbuffer::Context::new(window.clone())
+            .and_then(|context| softbuffer::Surface::new(&context, window.clone()))
+        {
+            Ok(s) => surface.surface = Some(s),
+            Err(e) => eprintln!("crust: could not create a drawing surface: {e}"),
+        }
     }
 
     /// System UI insets in logical pixels (Android: derived from the content rect,
@@ -307,14 +361,27 @@ impl ApplicationHandler<()> for Runner {
             .with_inner_size(LogicalSize::new(self.options.width as f64, self.options.height as f64))
             .with_resizable(self.options.resizable)
             .with_window_icon(window_icon());
-        let window = Rc::new(event_loop.create_window(attrs).expect("crust: failed to create window"));
-        let context = softbuffer::Context::new(window.clone()).expect("crust: failed to create graphics context");
-        let surface = softbuffer::Surface::new(&context, window.clone()).expect("crust: failed to create surface");
+        let window = Arc::new(event_loop.create_window(attrs).expect("crust: failed to create window"));
         window.request_redraw();
         // The app may have been suspended for minutes; don't let animations
         // see that as one enormous frame.
         crate::animation::reset_clock();
-        self.surface = Some(Surface { window, surface });
+        self.surface = Some(Surface { window: window.clone(), surface: None });
+
+        // Prefer the GPU backend; fall back to the CPU rasterizer if this
+        // machine has no usable adapter (old drivers, some virtual machines).
+        #[cfg(feature = "gpu")]
+        if wants_gpu() {
+            let size = window.inner_size();
+            match crate::gpu::GpuBackend::new(window.clone(), size.width, size.height) {
+                Ok(gpu) => {
+                    self.gpu = Some(gpu);
+                    return;
+                }
+                Err(e) => eprintln!("crust: GPU renderer unavailable ({e}); using the CPU renderer"),
+            }
+        }
+        self.create_cpu_surface();
     }
 
     /// The content rect can change without a window event (status bar shown,
@@ -338,6 +405,11 @@ impl ApplicationHandler<()> for Runner {
     }
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        // Android destroys the native window while the app is in the background.
+        #[cfg(feature = "gpu")]
+        {
+            self.gpu = None;
+        }
         self.surface = None;
         self.canvas = None;
     }

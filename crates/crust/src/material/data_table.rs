@@ -24,9 +24,8 @@ use crate::material::components::{Card, Checkbox};
 use crate::material::theme::Theme;
 use crate::text::TextStyle;
 use crate::widgets::{
-    Align, Center, Column, ConstrainedBox, Container, CrossAxisAlignment, DefaultTextStyle, Icon, Icons,
-    MainAxisAlignment, MainAxisSize, Padding, Row, SingleChildScrollView, SizedBox, Table, TableBorder,
-    TableCellVerticalAlignment, TableColumnWidth, TableRow, Text,
+    Align, Center, Column, ConstrainedBox, CrossAxisAlignment, DefaultTextStyle, Icon, Icons, MainAxisAlignment,
+    MainAxisSize, Padding, Row, SingleChildScrollView, SizedBox, Table, TableBorder, TableColumnWidth, TableRow, Text,
 };
 
 /// Called when a sortable column heading is tapped: `(column_index, ascending)`.
@@ -361,10 +360,9 @@ impl StatelessWidget for DataTable {
 
         let heading_style = self
             .heading_text_style
-            .clone()
             .unwrap_or_else(|| theme.text_theme.title_small.color(cs.on_surface))
             .font_weight(crate::text::FontWeight::W500);
-        let data_style = self.data_text_style.clone().unwrap_or_else(|| theme.text_theme.body_medium.color(cs.on_surface));
+        let data_style = self.data_text_style.unwrap_or_else(|| theme.text_theme.body_medium.color(cs.on_surface));
 
         // Heading row.
         let mut heading_cells: Vec<Widget> = Vec::new();
@@ -411,15 +409,25 @@ impl StatelessWidget for DataTable {
                 .into_widget(),
             );
         }
-        let heading_row = TableRow::new(vec![SizedBox::new()
-            .height(self.heading_row_height)
-            .child(DefaultTextStyle::new(heading_style, Row::new(heading_cells)))
-            .into_widget()]);
+        // Every cell keeps the row's height, so the columns line up.
+        let heading_cells: Vec<Widget> = heading_cells
+            .into_iter()
+            .map(|cell| {
+                SizedBox::new()
+                    .height(self.heading_row_height)
+                    .child(DefaultTextStyle::new(heading_style, cell))
+                    .into_widget()
+            })
+            .collect();
+        let mut heading_row = TableRow::new(heading_cells);
+        if let Some(color) = self.heading_row_color {
+            heading_row = heading_row.decoration(BoxDecoration::new().color(color));
+        }
 
         // Data rows.
         let divider = BorderSide::new(cs.outline_variant, self.divider_thickness);
         let mut rows: Vec<TableRow> = Vec::new();
-        for (index, row) in self.rows.iter().enumerate() {
+        for row in self.rows.iter() {
             let mut cells: Vec<Widget> = Vec::new();
             if checkboxes {
                 let mut checkbox = Checkbox::new(row.selected);
@@ -446,7 +454,7 @@ impl StatelessWidget for DataTable {
                     .main_axis_alignment(if column.numeric { MainAxisAlignment::End } else { MainAxisAlignment::Start })
                     .into_widget();
                 if cell.placeholder {
-                    content = DefaultTextStyle::new(data_style.clone().color(cs.on_surface.with_opacity(0.38)), content).into_widget();
+                    content = DefaultTextStyle::new(data_style.color(cs.on_surface.with_opacity(0.38)), content).into_widget();
                 }
                 if let Some(on_tap) = &cell.on_tap {
                     let on_tap = on_tap.clone();
@@ -461,52 +469,47 @@ impl StatelessWidget for DataTable {
                 );
             }
 
+            // Tapping any cell of a selectable row toggles it, like Flutter's
+            // TableRowInkWell.
+            let cells: Vec<Widget> = cells
+                .into_iter()
+                .map(|cell| {
+                    let cell = SizedBox::new()
+                        .height(self.data_row_height)
+                        .child(DefaultTextStyle::new(data_style, cell));
+                    match &row.on_select_changed {
+                        Some(cb) => {
+                            let (cb, selected) = (cb.clone(), row.selected);
+                            InkWell::new(cell).on_tap(move || cb(!selected)).into_widget()
+                        }
+                        None => cell.into_widget(),
+                    }
+                })
+                .collect();
+
             let background = row
                 .color
                 .or_else(|| row.selected.then(|| cs.primary.with_opacity(0.08)))
                 .unwrap_or(crate::color::Colors::TRANSPARENT);
-            let mut decoration = BoxDecoration::new().color(background);
-            let last = index + 1 == self.rows.len();
-            if !last || self.show_bottom_border {
-                decoration = decoration.border(crate::decoration::Border { side: divider });
-            }
-            let content = SizedBox::new()
-                .height(self.data_row_height)
-                .child(DefaultTextStyle::new(data_style.clone(), Row::new(cells)));
-            let content: Widget = match &row.on_select_changed {
-                Some(cb) => {
-                    let (cb, selected) = (cb.clone(), row.selected);
-                    InkWell::new(content).on_tap(move || cb(!selected)).into_widget()
-                }
-                None => content.into_widget(),
-            };
-            rows.push(TableRow::new(vec![content]).decoration(decoration));
+            rows.push(TableRow::new(cells).decoration(BoxDecoration::new().color(background)));
         }
 
-        // One outer column so the heading row stays above the data rows.
-        let heading: Widget = match self.heading_row_color {
-            Some(color) => Container::new().color(color).child(heading_row.clone()).into_widget(),
-            None => heading_row.into_widget(),
-        };
-        let mut children: Vec<Widget> = vec![heading];
-        children.extend(rows.into_iter().map(|r| {
-            let decoration = r.decoration.clone();
-            let child = r.children.first().cloned().unwrap_or_else(|| SizedBox::shrink().into_widget());
-            match decoration {
-                Some(d) => Container::new().decoration(d).child(child).into_widget(),
-                None => child,
+        // One table, so every row shares the same column widths.
+        let mut all_rows = vec![heading_row];
+        all_rows.extend(rows);
+        let border = self.border.unwrap_or_else(|| {
+            let mut border = TableBorder::horizontal(divider);
+            if self.show_bottom_border {
+                border.bottom = divider;
             }
-        }));
-
-        let mut table = Column::new(children).cross_axis_alignment(CrossAxisAlignment::Stretch).main_axis_size(MainAxisSize::Min).into_widget();
-        if let Some(border) = self.border {
-            table = Table::new(vec![TableRow::new(vec![table])])
-                .border(border)
-                .default_column_width(TableColumnWidth::Flex(1.0))
-                .default_vertical_alignment(TableCellVerticalAlignment::Fill)
-                .into_widget();
+            border
+        });
+        let mut table = Table::new(all_rows).border(border).default_column_width(TableColumnWidth::Intrinsic);
+        if checkboxes {
+            // The checkbox column is as narrow as the checkbox itself.
+            table = table.column_widths([(0, TableColumnWidth::Fixed(self.horizontal_margin + 28.0))]);
         }
-        table
+        table.into_widget()
     }
 }
 

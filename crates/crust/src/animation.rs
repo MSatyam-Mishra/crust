@@ -569,6 +569,7 @@ impl AnimationController {
 pub struct CurvedAnimation;
 
 impl CurvedAnimation {
+    #[allow(clippy::new_ret_no_self)] // Flutter's CurvedAnimation(parent:, curve:) returns an animation
     pub fn new(parent: &AnimationController, curve: Curve) -> Animation<f32> {
         parent.curved(curve)
     }

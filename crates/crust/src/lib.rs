@@ -35,9 +35,12 @@ pub mod decoration;
 pub mod dsl;
 pub mod framework;
 pub mod geometry;
+#[cfg(feature = "gpu")]
+pub(crate) mod gpu;
 pub mod http;
 pub mod input;
 pub mod material;
+pub mod paths;
 pub mod picker;
 pub mod render;
 pub mod services;

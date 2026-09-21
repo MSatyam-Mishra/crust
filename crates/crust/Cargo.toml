@@ -6,6 +6,12 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+# The GPU renderer backend (wgpu + Vello). Off by default because it adds a
+# large dependency tree; `crust: renderer: gpu` in pubspec.yaml turns it on.
+gpu = ["dep:vello", "dep:pollster", "dep:wgpu"]
+
 [dependencies]
 crust_macros = { path = "../crust_macros", version = "0.1.0" }
 winit = "0.30"
@@ -17,6 +23,9 @@ serde_json = "1"
 ureq = "3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 percent-encoding = "2"
+vello = { version = "0.10", optional = true }
+wgpu = { version = "29", optional = true }
+pollster = { version = "0.4", optional = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 rfd = "0.17"

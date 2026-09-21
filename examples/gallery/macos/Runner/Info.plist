@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- @VERSION_NAME@ and @BUILD_NUMBER@ are filled in from `version:` in pubspec.yaml. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>gallery</string>
+    <key>CFBundleDisplayName</key>
+    <string>gallery</string>
+    <key>CFBundleIdentifier</key>
+    <string>dev.crust.gallery</string>
+    <key>CFBundleExecutable</key>
+    <string>gallery</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@VERSION_NAME@</string>
+    <key>CFBundleVersion</key>
+    <string>@BUILD_NUMBER@</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>10.15</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 dev.crust. All rights reserved.</string>
+</dict>
+</plist>

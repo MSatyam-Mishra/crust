@@ -1,0 +1,36 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.crust.gallery">
+    <!-- versionCode and versionName come from `version:` in pubspec.yaml. -->
+
+    <!-- Needed for Dio requests and Image.network. Remove it if your app is offline only. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Add other permissions your app needs here, for example:
+    <uses-permission android:name="android.permission.CAMERA" />
+    -->
+
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+
+    <application
+        android:label="gallery"
+        android:icon="@mipmap/ic_launcher"
+        android:hasCode="true"
+        android:extractNativeLibs="true">
+        <!-- Crust apps run in a NativeActivity: the UI is drawn by Crust's engine.
+             dev.crust.CrustActivity adds the system image, file and camera pickers. -->
+        <activity
+            android:name="dev.crust.CrustActivity"
+            android:exported="true"
+            android:theme="@style/LaunchTheme"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density">
+            <!-- To lock orientation, add e.g. android:screenOrientation="portrait" above. -->
+
+            <!-- The native library to load: must match `name` in pubspec.yaml. -->
+            <meta-data android:name="android.app.lib_name" android:value="gallery" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

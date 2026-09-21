@@ -13,6 +13,18 @@ use crate::geometry::{Axis, BoxConstraints, EdgeInsets, Offset, Size};
 use crate::input::{KeyEvent, LogicalKey, MouseCursor};
 use crate::render::{HitTarget, HitTestResult, MouseHandlers, RenderObject, TapHandlers, TextSelectionHandlers};
 
+/// The color the display list clears to, used as the GPU backend's base color.
+#[cfg(feature = "gpu")]
+pub(crate) fn background_color(commands: &[crate::canvas::Command]) -> Color {
+    commands
+        .iter()
+        .find_map(|c| match c {
+            crate::canvas::Command::Clear(color) => Some(*color),
+            _ => None,
+        })
+        .unwrap_or(Color(0xFFFF_FFFF))
+}
+
 pub(crate) struct Pipeline {
     root: Widget,
     shared: Rc<AppShared>,
@@ -271,7 +283,8 @@ impl Pipeline {
             return;
         }
         let result = self.hit_test(pos);
-        let scrollables: Vec<(Axis, Rc<dyn Fn(f32)>)> = result
+        type Scrollable = (Axis, Rc<dyn Fn(f32)>);
+        let scrollables: Vec<Scrollable> = result
             .entries
             .iter()
             .filter_map(|e| match &e.target {

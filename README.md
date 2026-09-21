@@ -119,6 +119,12 @@ project with `crust create my_app --syntax flutter|swift|rust`.
 | `cond ? a : b`                                  | `if cond { a } else { b }`                               |
 | `ListView.builder(itemCount:, itemBuilder:)`    | an item list (the builder can use `self` and `context`)  |
 | `Navigator.of(context).push(...)` in a callback | works: `context` is captured as a `ContextHandle`        |
+| `onPressed: () async { ... }`                   | the body runs as a task; errors are reported like Dart   |
+| `await dio.get("/users")`                       | `.await`, with a failed `Result` thrown to `catch`       |
+| `try { } on DioException catch (e) { } finally { }` | error handling inside `async` callbacks              |
+| `{"page": 1, "tags": ["a"]}`                    | a JSON value (`serde_json`), for query parameters and bodies |
+| `snapshot.data!`                                | `…clone().unwrap()`                                      |
+| `response.data[0]["name"]`                      | JSON indexing; interpolation prints it unquoted          |
 
 State fields are `self.field` (Dart's `this.field`). The build method's
 parameter must be named `context`. Anything that isn't Dart-style, such as a
@@ -467,6 +473,139 @@ Named arguments become builder methods; required ones are constructor
 arguments. Rust needs a concrete type for `build`'s return value, so finish
 with `.into_widget()`; the `children![]` macro does it for lists.
 
+## Networking
+
+`crust::http` is a [Dio](https://pub.dev/packages/dio)-style client: base
+options, interceptors, cancellation, upload and download progress, multipart
+form data and JSON responses. Requests run on background threads, so `await`
+never blocks the UI.
+
+```rust
+let dio = Dio::with_options(
+    BaseOptions::new()
+        .base_url("https://api.example.com")
+        .connect_timeout(Duration::from_secs(5))
+        .header("authorization", "Bearer …"),
+);
+dio.interceptors().add(LogInterceptor::new());
+
+let response = dio.get("/users").query_parameters(json!({"page": 1})).await?;
+let users: Vec<User> = response.data_as()?;          // serde
+println!("{}", response.data[0]["name"]);            // or dynamic JSON
+```
+
+In the Flutter syntax it reads like Dart:
+
+```rust
+onPressed: () async {
+    try {
+        final response = await dio.post("/posts", data: {"title": "Hi"});
+        setState(() { self.id = response.data["id"].clone(); });
+    } on DioException catch (e) {
+        setState(() { self.error = "${e}"; });
+    }
+}
+```
+
+| Dio (Dart)                                   | Crust                                                     |
+|----------------------------------------------|-----------------------------------------------------------|
+| `Dio(BaseOptions(baseUrl: ...))`             | `Dio::with_options(BaseOptions::new().base_url(...))`     |
+| `dio.get(path, queryParameters: {...})`      | `dio.get(path).query_parameters(json!({...}))`            |
+| `dio.post(path, data: {...})`                | `dio.post(path).data(json!({...}))` (or `.json(&value)`)  |
+| `dio.download(url, path, onReceiveProgress:)`| `dio.download(url, path).on_receive_progress(...)`        |
+| `FormData.fromMap({...})`, `MultipartFile`   | the same, with `.field(...)` / `.file(...)` builders      |
+| `CancelToken()` / `token.cancel()`           | `CancelToken::new()` / `token.cancel()`                   |
+| `InterceptorsWrapper(onRequest: ...)`        | `InterceptorsWrapper::new().on_request(...)`              |
+| `e.type == DioExceptionType.badResponse`     | `e.kind() == DioExceptionType::BadResponse`               |
+
+`response.data` is a `serde_json::Value`, so `response.data["a"][0]` works;
+`response.data_as::<T>()` deserializes into your own types, and
+`response.bytes()` gives the raw body.
+
+## Images
+
+```rust
+Image::network("https://example.com/cat.jpg").fit(BoxFit::Cover).width(200.0)
+Image::asset("assets/logo.png")
+Image::file(picked.path)            // e.g. from the image picker
+Image::memory(bytes)
+```
+
+PNG, JPEG, GIF, WebP and BMP decode on a background thread, honouring the EXIF
+orientation of camera photos. Network and file images rebuild the widget when
+they arrive; `loading_builder` and `error_builder` cover the states in between,
+exactly like Flutter. Decoded images are cached (100 MB by default,
+`ImageCache::clear()` empties it), and `cache_width` keeps large photos small in
+memory. `AssetImage`, `NetworkImage`, `FileImage` and `MemoryImage` are the
+providers behind them.
+
+## Picking images and files
+
+`crust::picker` covers the `image_picker` and `file_picker` packages:
+
+```rust
+let picker = ImagePicker::new();
+if let Some(photo) = picker.pick_image().source(ImageSource::Camera).max_width(1200.0).await? {
+    state.set_state(move |s| s.photo = Some(photo.path.clone()));
+}
+
+let result = FilePicker::platform().pick_files().r#type(FileType::Custom)
+    .allowed_extensions(["pdf", "docx"]).allow_multiple(true).await?;
+```
+
+Desktop opens the system file dialog; Android opens the photo picker, document
+picker or camera. Files chosen on Android are copied into the app's cache, so
+`XFile::path` is always a real, readable path. `FilePicker::save_file` and
+`get_directory_path` are there too. `crust::paths` provides the directories
+(`temporary_directory`, `application_documents_directory`, …), like
+`path_provider`.
+
+Android pickers need `dev.crust.CrustActivity` in
+`android/app/src/main/AndroidManifest.xml` (new projects get it; `crust build`
+warns if an older project still uses `android.app.NativeActivity`).
+
+## Async
+
+Crust runs futures on the UI thread, like Dart's event loop:
+
+```rust
+crust::spawn(async move {                       // an unawaited Future
+    let data = crust::compute(|| expensive()).await;   // a background thread
+    crust::delayed(Duration::from_millis(300)).await;  // Future.delayed
+    handle.set_state(move |s| s.data = Some(data));
+});
+```
+
+`Task<T>` is a shared handle to a running future; `FutureBuilder` builds UI from
+its `AsyncSnapshot` (`has_data`, `data`, `error`), just like Flutter. In tests,
+`tester.settle_async(timeout)` runs futures to completion and
+`tester.wait_for(timeout, |t| ...)` waits for a condition.
+
+## Tables
+
+`Table` is the layout primitive (`FixedColumnWidth`, `FlexColumnWidth`,
+`IntrinsicColumnWidth`, `FractionColumnWidth`, `TableBorder`, row decorations),
+and `DataTable` is the Material table on top of it: sortable headings,
+selection checkboxes, numeric columns and per-cell taps. `PaginatedDataTable`
+adds paging over a `DataTableSource`.
+
+```rust
+DataTable::new(
+    vec![
+        DataColumn::new(Text::new("Name")).on_sort(|column, ascending| { /* … */ }),
+        DataColumn::new(Text::new("Age")).numeric(true),
+    ],
+    people.iter().map(|p| DataRow::new(vec![
+        DataCell::new(Text::new(&p.name)),
+        DataCell::new(Text::new(p.age.to_string())),
+    ])).collect::<Vec<_>>(),
+)
+.sort_column_index(0)
+```
+
+Wrap a wide table in `SingleChildScrollView::new(table).scroll_direction(Axis::Horizontal)`;
+scrolling works with the wheel, shift+wheel and sideways swipes.
+
 ## Widgets
 
 **Layout:** `Container`, `Padding`, `Center`, `Align`, `SizedBox`,
@@ -475,8 +614,10 @@ with `.into_widget()`; the `children![]` macro does it for lists.
 (`::new` and `::builder`)
 
 **Painting:** `Text`, `DefaultTextStyle`, `Icon` (vector icons, no font
-needed), `Image::asset` / `Image::memory` (PNG), `DecoratedBox`, `ColoredBox`,
-`Opacity`, `ClipRect`, `ClipRRect`, `CustomPaint`
+needed), `Image` (`asset`, `network`, `file`, `memory`), `RawImage`,
+`DecoratedBox`, `ColoredBox`, `Opacity`, `ClipRect`, `ClipRRect`, `CustomPaint`
+
+**Tables:** `Table`, `TableRow`, `TableCell`, `TableBorder`, column widths
 
 **Interaction:** `GestureDetector`, `MouseRegion`, `IgnorePointer`, `EditableText`
 
@@ -488,11 +629,14 @@ needed), `Image::asset` / `Image::memory` (PNG), `DecoratedBox`, `ColoredBox`,
 **Material 3:** `MaterialApp`, `Scaffold`, `AppBar`, `ElevatedButton`,
 `FilledButton`, `OutlinedButton`, `TextButton`, `IconButton`,
 `FloatingActionButton`, `InkWell`, `Material`, `Card`, `ListTile`, `Divider`,
-`CircleAvatar`, `Checkbox`, `Switch`, `TextField`, `Tooltip`, `Theme`/`ThemeData`/
-`ColorScheme::from_seed`, `Navigator` (push, pop, named routes)
+`CircleAvatar`, `Checkbox`, `Switch`, `TextField`, `Tooltip`,
+`CircularProgressIndicator`, `LinearProgressIndicator`, `DataTable`,
+`PaginatedDataTable`, `Theme`/`ThemeData`/`ColorScheme::from_seed`,
+`Navigator` (push, pop, named routes)
 
 **State and data:** `StatefulWidget`, `Provider<T>` (inherited data),
-`Builder`, `MediaQuery`, `TextEditingController`, `RootBundle` (assets)
+`Builder`, `FutureBuilder`, `MediaQuery`, `TextEditingController`,
+`RootBundle` (assets)
 
 ## Testing
 
