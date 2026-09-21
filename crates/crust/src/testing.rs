@@ -107,6 +107,44 @@ impl WidgetTester {
         panic!("pump_and_settle() timed out: an animation is still running after 10s");
     }
 
+    /// Runs pending futures (network requests, timers, pickers) until they all
+    /// finish, pumping frames in between — the async equivalent of
+    /// [`pump`](WidgetTester::pump).
+    ///
+    /// Panics if they are still running after `timeout`.
+    pub fn settle_async(&mut self, timeout: std::time::Duration) {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            crate::runtime::poll_ready();
+            self.pump();
+            if crate::runtime::pending_tasks() == 0 {
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                panic!("{} future(s) were still running after {timeout:?}", crate::runtime::pending_tasks());
+            }
+            crate::runtime::wait_for_wake(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Pumps frames until `condition` holds (e.g. until a network image appears).
+    ///
+    /// Panics if it never does within `timeout`.
+    pub fn wait_for(&mut self, timeout: std::time::Duration, mut condition: impl FnMut(&WidgetTester) -> bool) {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            crate::runtime::poll_ready();
+            self.pump();
+            if condition(self) {
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                panic!("the condition was still false after {timeout:?}; visible texts: {:?}", self.texts());
+            }
+            crate::runtime::wait_for_wake(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// Taps at a position in logical pixels.
     pub fn tap_at(&mut self, position: Offset) {
         self.pipeline.pointer_move(Some(position));

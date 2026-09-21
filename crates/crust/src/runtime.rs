@@ -250,13 +250,6 @@ impl<T> Drop for Sender<T> {
     }
 }
 
-impl<T> Receiver<T> {
-    /// A waker-free check, for code that polls from the UI thread every frame.
-    pub fn try_take(&self) -> Option<T> {
-        self.shared.lock().unwrap().value.take()
-    }
-}
-
 impl<T> Future for Receiver<T> {
     /// `None` if the sender was dropped without sending (e.g. the worker panicked).
     type Output = Option<T>;

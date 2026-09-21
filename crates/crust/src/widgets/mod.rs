@@ -3,13 +3,16 @@
 //! `use crust::widgets::*;` gives you the core framework without Material Design.
 
 mod animated;
+mod async_builder;
 mod basic;
 mod editable_text;
+mod image;
 mod gesture;
 mod icon;
 mod layout;
 mod list;
 mod scroll;
+mod table;
 mod viewport;
 
 pub use self::animated::{
@@ -17,9 +20,14 @@ pub use self::animated::{
     AnimatedSwitcher, FadeTransition, FractionalTranslation, RotationTransition, ScaleTransition, SizeTransition,
     SlideTransition, Transform, TweenAnimationBuilder,
 };
+pub use self::async_builder::{FutureBuilder, IntoTask};
 pub use self::basic::{
-    Align, BoxFit, Builder, Center, ClipRRect, ClipRect, IgnorePointer, ColoredBox, ConstrainedBox, Container, CustomPaint, DecoratedBox,
-    DecorationPosition, DefaultTextStyle, Image, Opacity, Padding, Provider, SafeArea, SizedBox, Text,
+    Align, Builder, Center, ClipRRect, ClipRect, ColoredBox, ConstrainedBox, Container, CustomPaint, DecoratedBox,
+    DecorationPosition, DefaultTextStyle, IgnorePointer, Opacity, Padding, Provider, SafeArea, SizedBox, Text,
+};
+pub use self::image::{
+    AssetImage, BoxFit, FileImage, Image, ImageCache, ImageChunkEvent, ImageProvider, ImageStatus, MemoryImage,
+    NetworkImage, RawImage,
 };
 pub use self::editable_text::{EditableText, TextEditingController, TextSelection};
 pub use self::gesture::{GestureDetector, HitTestBehavior, MouseRegion};
@@ -29,9 +37,24 @@ pub use self::layout::{
     Row, Spacer, Stack, StackFit,
 };
 pub use self::list::{ListView, ListViewState};
+pub use self::table::{
+    FixedColumnWidth, FlexColumnWidth, FractionColumnWidth, IntrinsicColumnWidth, IntoTableRows, Table, TableBorder,
+    TableCell, TableCellVerticalAlignment, TableColumnWidth, TableRow,
+};
 pub use self::scroll::{ScrollState, SingleChildScrollView};
 
 pub use crate::app::{run_app, run_app_with, WindowOptions};
+pub use crate::http::{
+    json, BaseOptions, CancelToken, Dio, DioException, DioExceptionType, FormData, Headers, IntoPairs, Json,
+    MultipartFile, Options, RequestOptions, Response, ResponseType,
+};
+pub use crate::picker::{
+    CameraDevice, FilePicker, FilePickerResult, FileType, ImagePicker, ImageSource, PlatformException, PlatformFile,
+    XFile,
+};
+pub use crate::runtime::{
+    block_on, compute, delayed, spawn, AsyncError, AsyncSnapshot, ConnectionState, DynError, Task,
+};
 pub use crate::animation::{
     Animation, AnimationController, AnimationStatus, ColorTween, Curve, CurvedAnimation, Curves, Lerp, Tween,
 };

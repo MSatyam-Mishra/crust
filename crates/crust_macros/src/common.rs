@@ -110,8 +110,28 @@ pub fn parse_args(stream: TokenStream) -> Vec<Arg> {
         .collect()
 }
 
-/// `camelCase` / `PascalCase` → `snake_case`. Acronyms stay together: `fromLTRB` → `from_ltrb`.
+/// Rust keywords that can appear as Dart field or method names (`e.type`).
+const KEYWORDS: &[&str] = &[
+    "as", "async", "await", "become", "box", "break", "const", "continue", "crate", "do", "dyn", "else", "enum",
+    "extern", "false", "final", "fn", "for", "if", "impl", "in", "let", "loop", "macro", "match", "mod", "move",
+    "mut", "override", "priv", "pub", "ref", "return", "static", "struct", "super", "trait", "true", "type",
+    "typeof", "union", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
+];
+
+/// `camelCase` / `PascalCase` → `snake_case`, escaping Rust keywords
+/// (`type` → `r#type`). Acronyms stay together: `fromLTRB` → `from_ltrb`.
 pub fn snake(name: &str) -> String {
+    let out = raw_snake(name);
+    if KEYWORDS.contains(&out.as_str()) {
+        // `self`, `Self` and `crate` cannot be raw identifiers.
+        if !matches!(out.as_str(), "self" | "Self" | "crate" | "super") {
+            return format!("r#{out}");
+        }
+    }
+    out
+}
+
+fn raw_snake(name: &str) -> String {
     let chars: Vec<char> = name.chars().collect();
     let mut out = String::new();
     for (i, &c) in chars.iter().enumerate() {
@@ -136,7 +156,7 @@ pub fn snake(name: &str) -> String {
 
 /// `deepPurple` → `DEEP_PURPLE`, `arrow_back` → `ARROW_BACK`.
 pub fn screaming(name: &str) -> String {
-    snake(name).to_ascii_uppercase()
+    raw_snake(name).to_ascii_uppercase()
 }
 
 /// If `ts` is a lone integer literal (optionally negated), returns it as a float literal.
@@ -235,6 +255,14 @@ pub fn string_branch(src: &[TT], translated: TokenStream) -> TokenStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keywords_become_raw_identifiers() {
+        assert_eq!(snake("type"), "r#type");
+        assert_eq!(snake("match"), "r#match");
+        assert_eq!(snake("value"), "value");
+        assert_eq!(screaming("type"), "TYPE");
+    }
 
     #[test]
     fn snake_case() {

@@ -1,11 +1,8 @@
 //! Basic building blocks: text, padding, alignment, sizing, decoration, images...
 
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::assets::RootBundle;
-use crate::canvas::{Canvas, ImageData};
+use crate::canvas::Canvas;
 use crate::color::Color;
 use crate::decoration::BoxDecoration;
 use crate::framework::{BuildContext, ReadContext, IntoWidget, RenderObjectWidget, StatelessWidget, Widget};
@@ -952,128 +949,5 @@ impl RenderObject for RenderCustomPaint {
     }
     fn hit_test(&self, position: Offset, result: &mut HitTestResult) -> bool {
         hit_test_child(&self.child, position, Offset::ZERO, result) || self.size.contains(position)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Image
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BoxFit {
-    Fill,
-    #[default]
-    Contain,
-    Cover,
-}
-
-thread_local! {
-    static IMAGE_CACHE: RefCell<HashMap<String, Option<Rc<ImageData>>>> = RefCell::new(HashMap::new());
-}
-
-/// Displays a PNG image.
-pub struct Image {
-    image: Option<Rc<ImageData>>,
-    width: Option<f32>,
-    height: Option<f32>,
-    fit: BoxFit,
-}
-
-impl Image {
-    /// Loads an image declared under `crust: assets:` in `pubspec.yaml`.
-    pub fn asset(path: &str) -> Self {
-        let image = IMAGE_CACHE.with(|cache| {
-            cache
-                .borrow_mut()
-                .entry(path.to_string())
-                .or_insert_with(|| {
-                    let img = RootBundle::load(path).ok().and_then(|b| ImageData::from_png(&b));
-                    if img.is_none() {
-                        eprintln!("crust: unable to load image asset '{path}'");
-                    }
-                    img.map(Rc::new)
-                })
-                .clone()
-        });
-        Image { image, width: None, height: None, fit: BoxFit::Contain }
-    }
-
-    /// Decodes PNG bytes held in memory.
-    pub fn memory(bytes: &[u8]) -> Self {
-        Image { image: ImageData::from_png(bytes).map(Rc::new), width: None, height: None, fit: BoxFit::Contain }
-    }
-
-    pub fn width(mut self, w: f32) -> Self {
-        self.width = Some(w);
-        self
-    }
-
-    pub fn height(mut self, h: f32) -> Self {
-        self.height = Some(h);
-        self
-    }
-
-    pub fn fit(mut self, fit: BoxFit) -> Self {
-        self.fit = fit;
-        self
-    }
-}
-
-impl RenderObjectWidget for Image {
-    fn create_render_object(&self, _cx: &mut BuildContext) -> Box<dyn RenderObject> {
-        Box::new(RenderImage {
-            image: self.image.clone(),
-            width: self.width,
-            height: self.height,
-            fit: self.fit,
-            size: Size::ZERO,
-        })
-    }
-}
-
-struct RenderImage {
-    image: Option<Rc<ImageData>>,
-    width: Option<f32>,
-    height: Option<f32>,
-    fit: BoxFit,
-    size: Size,
-}
-
-impl RenderObject for RenderImage {
-    fn layout(&mut self, c: BoxConstraints) -> Size {
-        let c = c.tighten(self.width, self.height);
-        let natural = self.image.as_ref().map(|i| i.size()).unwrap_or(Size::ZERO);
-        if natural.width == 0.0 || natural.height == 0.0 {
-            self.size = c.smallest();
-            return self.size;
-        }
-        // Scale down to fit the constraints, preserving aspect ratio.
-        let scale = (c.max_width / natural.width).min(c.max_height / natural.height).min(1.0);
-        self.size = c.constrain(Size::new(natural.width * scale, natural.height * scale));
-        self.size
-    }
-    fn size(&self) -> Size {
-        self.size
-    }
-    fn paint(&self, canvas: &mut Canvas, offset: Offset) {
-        let Some(image) = &self.image else { return };
-        let bounds = Rect::from_offset_size(offset, self.size);
-        let natural = image.size();
-        let dst = match self.fit {
-            BoxFit::Fill => bounds,
-            BoxFit::Contain | BoxFit::Cover => {
-                let sx = bounds.width / natural.width;
-                let sy = bounds.height / natural.height;
-                let s = if self.fit == BoxFit::Contain { sx.min(sy) } else { sx.max(sy) };
-                let size = Size::new(natural.width * s, natural.height * s);
-                Rect::from_offset_size(offset + Alignment::CENTER.inscribe(self.size, size), size)
-            }
-        };
-        canvas.push_clip(bounds);
-        canvas.draw_image(image, dst);
-        canvas.pop_clip();
-    }
-    fn hit_test(&self, position: Offset, _result: &mut HitTestResult) -> bool {
-        self.size.contains(position)
     }
 }

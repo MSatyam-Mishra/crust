@@ -24,8 +24,11 @@ use proc_macro2::{Delimiter, TokenStream};
 use crate::common::*;
 
 /// Named parameters that take integers (everything else numeric is `f32`, like Flutter's `double`).
-const INT_PARAMS: &[&str] =
-    &["itemCount", "maxLines", "minLines", "flex", "index", "initialIndex", "currentIndex", "count", "divisions"];
+const INT_PARAMS: &[&str] = &[
+    "itemCount", "maxLines", "minLines", "flex", "index", "initialIndex", "currentIndex", "count", "divisions",
+    "statusCode", "rowsPerPage", "sortColumnIndex", "imageQuality", "cacheWidth", "cacheHeight", "maxRedirects",
+    "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "limit",
+];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -158,6 +161,70 @@ fn spec(ty: &str, member: Option<&str>) -> Option<Spec> {
         ("Navigator", Some("pop")) => s("Navigator::pop", &[("context", None, A)]),
         ("Navigator", Some("canPop")) => s("Navigator::can_pop", &[("context", None, A)]),
         ("ValueKey", None) => s("ValueKey", &[("value", None, A)]),
+        // Async and networking
+        ("Duration", None) => s(
+            "::crust::dsl::duration",
+            &[
+                ("days", Some("0"), I),
+                ("hours", Some("0"), I),
+                ("minutes", Some("0"), I),
+                ("seconds", Some("0"), I),
+                ("milliseconds", Some("0"), I),
+                ("microseconds", Some("0"), I),
+            ],
+        ),
+        ("Future", Some("delayed")) => s("::crust::delayed", &[("duration", None, A)]),
+        ("Dio", None) => s("::crust::http::Dio::with_options", &[("options", Some("::crust::http::BaseOptions::new()"), A)]),
+        ("BaseOptions", None) => s("::crust::http::BaseOptions::new", &[]),
+        ("Options", None) => s("::crust::http::Options::new", &[]),
+        ("Headers", None) => s("::crust::http::Headers::new", &[]),
+        ("CancelToken", None) => s("::crust::http::CancelToken::new", &[]),
+        ("FormData", None) => s("::crust::http::FormData::new", &[]),
+        ("InterceptorsWrapper", None) => s("::crust::http::InterceptorsWrapper::new", &[]),
+        ("LogInterceptor", None) => s("::crust::http::LogInterceptor::new", &[]),
+        ("ImagePicker", None) => s("::crust::picker::ImagePicker::new", &[]),
+        ("XFile", None) => s("::crust::picker::XFile::new", &[("path", None, A)]),
+        ("File", None) => s("::std::path::PathBuf::from", &[("path", None, A)]),
+        ("FutureBuilder", None) => s("FutureBuilder::new", &[("future", None, A), ("builder", None, A)]),
+        // Images
+        ("Image", Some("network")) => s("Image::network", &[("src", None, A)]),
+        ("Image", Some("file")) => s("Image::file", &[("file", None, A)]),
+        ("Image", None) => s("Image::new", &[("image", None, A)]),
+        ("NetworkImage", None) => s("::crust::widgets::NetworkImage", &[("url", None, A)]),
+        ("AssetImage", None) => s("::crust::widgets::AssetImage", &[("name", None, A)]),
+        ("FileImage", None) => s("::crust::widgets::FileImage", &[("file", None, A)]),
+        ("MemoryImage", None) => s("::crust::widgets::MemoryImage", &[("bytes", None, A)]),
+        // Progress indicators
+        ("CircularProgressIndicator", None) => s("CircularProgressIndicator::new", &[]),
+        ("LinearProgressIndicator", None) => s("LinearProgressIndicator::new", &[]),
+        // Tables
+        ("Table", None) => s("Table::new", &[("children", Some("::std::vec::Vec::new()"), A)]),
+        ("TableRow", None) => s("TableRow::new", &[("children", Some("::std::vec::Vec::new()"), A)]),
+        ("TableCell", None) => s("TableCell::new", &[("child", None, A)]),
+        ("TableBorder", Some("all")) => s(
+            "TableBorder::all",
+            &[("color", Some("::crust::color::Colors::BLACK"), A), ("width", Some("1.0"), F)],
+        ),
+        ("TableBorder", Some("symmetric")) => s(
+            "TableBorder::symmetric",
+            &[
+                ("inside", Some("::crust::decoration::BorderSide::default()"), A),
+                ("outside", Some("::crust::decoration::BorderSide::default()"), A),
+            ],
+        ),
+        ("FixedColumnWidth", None) => s("FixedColumnWidth", &[("width", None, F)]),
+        ("FlexColumnWidth", None) => s("FlexColumnWidth", &[("flex", Some("1.0"), F)]),
+        ("FractionColumnWidth", None) => s("FractionColumnWidth", &[("fraction", None, F)]),
+        ("IntrinsicColumnWidth", None) => s("IntrinsicColumnWidth", &[]),
+        ("DataTable", None) => s(
+            "DataTable::new",
+            &[("columns", Some("::std::vec::Vec::new()"), A), ("rows", Some("::std::vec::Vec::new()"), A)],
+        ),
+        ("DataColumn", None) => s("DataColumn::new", &[("label", None, A)]),
+        ("DataRow", None) => s("DataRow::new", &[("cells", Some("::std::vec::Vec::new()"), A)]),
+        ("DataRow", Some("byIndex")) => s("DataRow::by_index", &[("index", Some("0"), I), ("cells", None, A)]),
+        ("DataCell", None) => s("DataCell::new", &[("child", None, A)]),
+        ("PaginatedDataTable", None) => s("PaginatedDataTable::new", &[("columns", None, A), ("source", None, A)]),
         ("Key", None) => s("Key::new", &[("value", None, A)]),
         _ => return None,
     })
@@ -181,6 +248,10 @@ struct Cx {
     ref_vars: Vec<String>,
     /// Inside a Rust macro call like `format!(...)`: rewrite names but not strings.
     in_macro: bool,
+    /// Inside an `async` callback: `await` may throw and is caught for the user.
+    in_async: bool,
+    /// The closure being translated is a `builder:`, so it returns a `Widget`.
+    widget_closure: bool,
 }
 
 #[derive(Default)]
@@ -188,6 +259,8 @@ struct Used {
     state: bool,
     ctx: bool,
     widget: bool,
+    /// Widget fields read inside callbacks; each is cloned when the callback is created.
+    widget_fields: Vec<String>,
 }
 
 impl Used {
@@ -195,6 +268,11 @@ impl Used {
         self.state |= other.state;
         self.ctx |= other.ctx;
         self.widget |= other.widget;
+        for field in &other.widget_fields {
+            if !self.widget_fields.contains(field) {
+                self.widget_fields.push(field.clone());
+            }
+        }
     }
 }
 
@@ -236,6 +314,10 @@ fn block(ts: &[TT], cx: &Cx, u: &mut Used, widget_tail: bool) -> TokenStream {
             out.extend(code(";"));
             continue;
         }
+        if is_ident(stmt.first(), "try") && is_group(stmt.get(1), Delimiter::Brace) {
+            out.extend(try_catch(&stmt, cx, u));
+            continue;
+        }
         if cx.return_widget && is_ident(stmt.first(), "return") {
             out.extend(code("return"));
             out.extend(into_widget(expr(&stmt[1..], cx, u)));
@@ -265,8 +347,12 @@ fn statements(ts: &[TT]) -> Vec<(Vec<TT>, bool)> {
             continue;
         }
         cur.push(t.clone());
-        let control = matches!(ident_str(cur.first()).as_deref(), Some("if" | "for" | "while"));
-        if control && is_group(Some(t), Delimiter::Brace) && !is_ident(ts.get(i + 1), "else") {
+        let control = matches!(ident_str(cur.first()).as_deref(), Some("if" | "for" | "while" | "try"));
+        let continues = is_ident(ts.get(i + 1), "else")
+            || is_ident(ts.get(i + 1), "catch")
+            || is_ident(ts.get(i + 1), "finally")
+            || is_ident(ts.get(i + 1), "on");
+        if control && is_group(Some(t), Delimiter::Brace) && !continues {
             out.push((std::mem::take(&mut cur), false));
         }
     }
@@ -357,6 +443,13 @@ fn seq(ts: &[TT], cx: &Cx, u: &mut Used) -> TokenStream {
                         i += 2;
                         continue;
                     }
+                    "await" => {
+                        let end = postfix_end(ts, i + 1);
+                        let operand = expr(&ts[i + 1..end], cx, u);
+                        out.extend(await_expr(operand, cx.in_async));
+                        i = end;
+                        continue;
+                    }
                     "setState" if is_group(next, Delimiter::Parenthesis) => {
                         let g = group_of(next, Delimiter::Parenthesis).unwrap();
                         out.extend(set_state(g.stream(), cx, u));
@@ -439,6 +532,33 @@ fn seq(ts: &[TT], cx: &Cx, u: &mut Used) -> TokenStream {
                     continue;
                 }
 
+                // `widget.field` inside a callback uses a copy made when the
+                // callback was created (the configuration itself is borrowed).
+                if name == "widget" && cx.in_closure && is_punct(next, '.') {
+                    if let Some(field) = ident_str(ts.get(i + 2)) {
+                        let field = snake(&field);
+                        if !u.widget_fields.contains(&field) {
+                            u.widget_fields.push(field.clone());
+                        }
+                        u.widget = true;
+                        out.extend(code(&format!("__crust_widget_{field}")));
+                        i += 3;
+                        i = field_chain(ts, i, cx, u, &mut out);
+                        continue;
+                    }
+                }
+
+                // `self.field` inside a callback reads the current state.
+                if name == "self" && cx.in_closure && !cx.in_set_state && is_punct(next, '.') {
+                    let (read, end) = state_read(ts, i, cx, u);
+                    if let Some(read) = read {
+                        u.state = true;
+                        out.extend(read);
+                        i = end;
+                        continue;
+                    }
+                }
+
                 // Lowercase identifiers.
                 let (base, chain_clone): (TokenStream, bool) = match name.as_str() {
                     "context" if cx.in_closure && !cx.context_shadowed => {
@@ -495,17 +615,20 @@ fn seq(ts: &[TT], cx: &Cx, u: &mut Used) -> TokenStream {
                 }
             }
             TT::Group(g) if g.delimiter() == Delimiter::Parenthesis => {
+                // `() { ... }`, `(v) => ...` and their `async` variants.
+                let is_async = is_ident(ts.get(i + 1), "async");
+                let body_at = if is_async { i + 2 } else { i + 1 };
                 let is_closure = !ends_operand(out.last())
-                    && (is_fat_arrow(ts, i + 1) || is_group(ts.get(i + 1), Delimiter::Brace));
+                    && (is_fat_arrow(ts, body_at) || is_group(ts.get(body_at), Delimiter::Brace));
                 if is_closure {
                     let params = closure_params(g.stream());
-                    let (body, consumed) = if is_fat_arrow(ts, i + 1) {
-                        (ClosureBody::Expr(ts[i + 3..].to_vec()), ts.len() - i)
+                    let (body, consumed) = if is_fat_arrow(ts, body_at) {
+                        (ClosureBody::Expr(ts[body_at + 2..].to_vec()), ts.len() - i)
                     } else {
-                        let b = group_of(ts.get(i + 1), Delimiter::Brace).unwrap();
-                        (ClosureBody::Block(b.stream().into_iter().collect()), 2)
+                        let b = group_of(ts.get(body_at), Delimiter::Brace).unwrap();
+                        (ClosureBody::Block(b.stream().into_iter().collect()), body_at + 1 - i)
                     };
-                    out.extend(closure(&params, body, cx, u));
+                    out.extend(closure(&params, body, cx, u, is_async));
                     i += consumed;
                 } else {
                     let inner: Vec<TT> = g.stream().into_iter().collect();
@@ -517,14 +640,40 @@ fn seq(ts: &[TT], cx: &Cx, u: &mut Used) -> TokenStream {
                 let inner: Vec<TT> = g.stream().into_iter().collect();
                 if ends_operand(out.last()) {
                     out.push(group(Delimiter::Bracket, expr(&inner, cx, u)));
+                    // Indexing in Dart produces a value; in Rust it produces a
+                    // place, so copy it out unless the chain continues or it is
+                    // the target of an assignment.
+                    let next = ts.get(i + 1);
+                    let continues = is_punct(next, '.') || is_group(next, Delimiter::Bracket);
+                    let assigns = (is_punct(next, '=') && !is_punct(ts.get(i + 2), '='))
+                        || (matches!(next, Some(TT::Punct(p)) if "+-*/%".contains(p.as_char()))
+                            && is_punct(ts.get(i + 2), '='));
+                    if !continues && !assigns {
+                        out.extend(code(".clone()"));
+                    }
                 } else {
                     out.extend(list(&inner, cx, u));
                 }
                 i += 1;
             }
+            TT::Group(g) if g.delimiter() == Delimiter::Brace && is_map_literal(g) => {
+                // A Dart map literal: `{"page": 1, "tags": ["a"]}` → JSON.
+                out.extend(map_literal(g, cx, u));
+                i += 1;
+            }
             TT::Group(g) if g.delimiter() == Delimiter::Brace => {
                 let inner: Vec<TT> = g.stream().into_iter().collect();
                 out.push(brace(block(&inner, cx, u, false)));
+                i += 1;
+            }
+            // Dart's null assertion `value!`.
+            TT::Punct(p)
+                if p.as_char() == '!'
+                    && ends_operand(out.last())
+                    && !is_punct(ts.get(i + 1), '=')
+                    && !is_group(ts.get(i + 1), Delimiter::Parenthesis) =>
+            {
+                out.extend(code(".clone().unwrap()"));
                 i += 1;
             }
             TT::Literal(lit) if !cx.in_macro => {
@@ -549,6 +698,9 @@ fn member_access(ts: &[TT], i: usize, member: &str, cx: &Cx, u: &mut Used, out: 
         ("isEmpty", false) => Some(".is_empty()"),
         ("isNotEmpty", false) => Some(".len().gt(&0)"),
         ("toList", true) => Some(".collect::<::std::vec::Vec<_>>()"),
+        ("first", false) => Some(".first().cloned().unwrap()"),
+        ("last", false) => Some(".last().cloned().unwrap()"),
+        ("single", false) => Some(".first().cloned().unwrap()"),
         _ => None,
     };
     if let Some(m) = mapped {
@@ -612,7 +764,7 @@ fn field_chain(ts: &[TT], mut i: usize, cx: &Cx, u: &mut Used, out: &mut Vec<TT>
         if is_punct(ts.get(i), '.') && !is_punct(ts.get(i + 1), '.') {
             let Some(name) = ident_str(ts.get(i + 1)) else { break };
             let is_call = is_group(ts.get(i + 2), Delimiter::Parenthesis);
-            let is_getter = matches!(name.as_str(), "length" | "isEmpty" | "isNotEmpty" | "toList")
+            let is_getter = matches!(name.as_str(), "length" | "isEmpty" | "isNotEmpty" | "toList" | "first" | "last" | "single")
                 || name.starts_with("shade");
             if is_call || is_getter {
                 return i; // let the main loop handle the method call
@@ -682,7 +834,7 @@ fn string_literal(lit: &proc_macro2::Literal, cx: &Cx, u: &mut Used) -> Option<T
     pieces.push(Piece::Text(text));
     Some(format_pieces(pieces, |ts| {
         let v: Vec<TT> = ts.into_iter().collect();
-        expr(&v, cx, u)
+        dart_display(expr(&v, cx, u))
     }))
 }
 
@@ -724,6 +876,8 @@ fn builder_call(name: &str, ts: &[TT], cx: &Cx, u: &mut Used, out: &mut Vec<TT>)
             return;
         }
     }
+    // `builder:`, `itemBuilder:`, `errorBuilder:` … return widgets.
+    let cx = &Cx { widget_closure: name.to_ascii_lowercase().ends_with("builder"), ..cx.clone() };
     if let Some(v) = value(Some(name), Kind::Any, ts, cx, u) {
         out.extend(code(&format!(".{}", snake(name))));
         out.push(paren(v));
@@ -750,6 +904,8 @@ fn construct(ty: &str, member: Option<&str>, args: TokenStream, cx: &Cx, u: &mut
             let mut named: Vec<Arg> = named;
             let mut call_args = Vec::new();
             for (idx, (pname, default, kind)) in sp.params.iter().enumerate() {
+                // `builder:` parameters take a closure that returns a widget.
+                let cx = &Cx { widget_closure: pname.to_ascii_lowercase().ends_with("builder"), ..cx.clone() };
                 let v = if let Some(p) = positional.get(idx) {
                     value(None, *kind, &p.tokens, cx, u)
                 } else if let Some(k) = named.iter().position(|a| a.name.as_deref() == Some(*pname)) {
@@ -884,8 +1040,23 @@ fn list_view_builder(args: Vec<Arg>, cx: &Cx, u: &mut Used) -> TokenStream {
 
 /// `[a, if (c) b else d, for (x in xs) e, ...more]` → `Vec<Widget>`.
 fn list(ts: &[TT], cx: &Cx, u: &mut Used) -> TokenStream {
+    let elements = split_commas(ts);
+    // A list of plain values (`["pdf", "png"]`, `[1, 2]`) is a `Vec` of those
+    // values, not of widgets.
+    let is_value = |e: &Vec<TT>| match e.as_slice() {
+        [TT::Literal(_)] => true,
+        // Tuples, e.g. `columnWidths: [(0, FixedColumnWidth(120))]`.
+        [TT::Group(g)] => g.delimiter() == Delimiter::Parenthesis,
+        _ => false,
+    };
+    if !elements.is_empty() && elements.iter().all(is_value) {
+        let items = elements.into_iter().map(|e| expr(&e, cx, u)).collect();
+        let mut out = code("::std::vec!");
+        out.extend([group(Delimiter::Bracket, comma_list(items))]);
+        return out;
+    }
     let mut body = code("let mut __list: ::std::vec::Vec<::crust::framework::Widget> = ::std::vec::Vec::new();");
-    for element in split_commas(ts) {
+    for element in elements {
         body.extend(list_element(&element, cx, u));
     }
     body.extend(code("__list"));
@@ -984,19 +1155,45 @@ fn closure_params(stream: TokenStream) -> Vec<String> {
         .collect()
 }
 
-fn closure(params: &[String], body: ClosureBody, cx: &Cx, u: &mut Used) -> TokenStream {
+fn closure(params: &[String], body: ClosureBody, cx: &Cx, u: &mut Used, is_async: bool) -> TokenStream {
+    let returns_widget = cx.widget_closure;
     let inner_cx = Cx {
         in_closure: true,
         context_shadowed: cx.context_shadowed || params.iter().any(|p| p == "context"),
         in_set_state: false,
-        return_widget: false,
+        return_widget: returns_widget,
         ref_vars: cx.ref_vars.iter().filter(|v| !params.contains(v)).cloned().collect(),
         in_macro: false,
+        in_async: is_async || cx.in_async,
+        widget_closure: false,
     };
     let mut inner_used = Used::default();
-    let body_ts = match body {
-        ClosureBody::Expr(ts) => expr(&ts, &inner_cx, &mut inner_used),
-        ClosureBody::Block(ts) => TokenStream::from(brace(block(&ts, &inner_cx, &mut inner_used, false))),
+    // An async callback runs its body as a task; anything thrown is reported,
+    // like an unhandled exception in Dart.
+    let body_ts = match (body, is_async) {
+        (ClosureBody::Expr(ts), false) => {
+            let e = expr(&ts, &inner_cx, &mut inner_used);
+            if returns_widget {
+                into_widget(e)
+            } else {
+                e
+            }
+        }
+        (ClosureBody::Block(ts), false) => {
+            TokenStream::from(brace(block(&ts, &inner_cx, &mut inner_used, returns_widget)))
+        }
+        (body, true) => {
+            let mut statements = match body {
+                ClosureBody::Expr(ts) => {
+                    let mut e = expr(&ts, &inner_cx, &mut inner_used);
+                    e.extend(code(";"));
+                    e
+                }
+                ClosureBody::Block(ts) => block(&ts, &inner_cx, &mut inner_used, false),
+            };
+            statements.extend(code("::core::result::Result::<(), ::crust::runtime::DynError>::Ok(())"));
+            TokenStream::from(brace(async_body(statements, &inner_used)))
+        }
     };
     u.merge(&inner_used);
 
@@ -1007,8 +1204,262 @@ fn closure(params: &[String], body: ClosureBody, cx: &Cx, u: &mut Used) -> Token
     if inner_used.ctx {
         out.extend(code("let __crust_ctx = __crust_ctx.clone();"));
     }
+    for field in &inner_used.widget_fields {
+        // Outside a callback the configuration is still borrowed; inside one we
+        // already hold a copy.
+        let source = if cx.in_closure { format!("__crust_widget_{field}") } else { format!("__crust_widget.{field}") };
+        out.extend(code(&format!("let __crust_widget_{field} = {source}.clone();")));
+    }
     out.extend(code(&format!("move |{}|", params.join(", "))));
     out.extend(body_ts);
+    TokenStream::from(brace(out))
+}
+
+/// Wraps the statements of an `async` callback in a task that reports errors.
+fn async_body(statements: TokenStream, used: &Used) -> TokenStream {
+    let mut inner = code("async");
+    inner.extend([brace(statements)]);
+    inner.extend(code(".await"));
+    let mut run = code("let __crust_result: ::core::result::Result<(), ::crust::runtime::DynError> =");
+    run.extend(inner);
+    run.extend(code(";"));
+    run.extend(code(
+        "if let ::core::result::Result::Err(__e) = __crust_result { ::crust::runtime::report_error(&__e); }",
+    ));
+    let mut task = code("async move");
+    task.extend([brace(run)]);
+    let mut spawn = TokenStream::new();
+    // The callback may run many times, so each run gets its own handles.
+    if used.state {
+        spawn.extend(code("let __crust_state = __crust_state.clone();"));
+    }
+    if used.ctx {
+        spawn.extend(code("let __crust_ctx = __crust_ctx.clone();"));
+    }
+    for field in &used.widget_fields {
+        spawn.extend(code(&format!("let __crust_widget_{field} = __crust_widget_{field}.clone();")));
+    }
+    spawn.extend(code("::crust::spawn"));
+    spawn.extend([paren(task)]);
+    spawn.extend(code(";"));
+    spawn
+}
+
+/// `await x`: unwraps a `Result` as a thrown error inside `async` callbacks.
+fn await_expr(operand: TokenStream, in_async: bool) -> TokenStream {
+    let mut awaited = TokenStream::from(paren(operand));
+    awaited.extend(code(".await"));
+    if !in_async {
+        return TokenStream::from(paren(awaited));
+    }
+    let mut wrap = code("::crust::runtime::AwaitWrap::new");
+    wrap.extend([paren(awaited)]);
+    let mut reference = code("&");
+    reference.extend(wrap);
+    let mut call = TokenStream::from(paren(reference));
+    call.extend(code(".__crust_await()?"));
+    let mut body = code(
+        "use ::crust::runtime::{AwaitViaResult as _, AwaitViaValue as _};",
+    );
+    body.extend(call);
+    TokenStream::from(brace(body))
+}
+
+/// The end of the postfix expression starting at `i` (`a.b(c)[0].d`).
+fn postfix_end(ts: &[TT], i: usize) -> usize {
+    let mut j = match ts.get(i) {
+        Some(TT::Ident(_)) | Some(TT::Literal(_)) | Some(TT::Group(_)) => i + 1,
+        _ => return i,
+    };
+    loop {
+        if is_group(ts.get(j), Delimiter::Parenthesis) || is_group(ts.get(j), Delimiter::Bracket) {
+            j += 1;
+        } else if is_punct(ts.get(j), '.') && matches!(ts.get(j + 1), Some(TT::Ident(_))) {
+            j += 2;
+        } else if is_punct(ts.get(j), '!') && !is_punct(ts.get(j + 1), '=') {
+            j += 1;
+        } else {
+            return j;
+        }
+    }
+}
+
+/// Prints an interpolated value the way Dart does (JSON strings unquoted).
+fn dart_display(value: TokenStream) -> TokenStream {
+    let mut arg = code("&");
+    arg.extend([paren(value)]);
+    let mut wrap = code("::crust::dsl::DartStr");
+    wrap.extend([paren(arg)]);
+    let mut reference = code("&");
+    reference.extend(wrap);
+    let mut call = TokenStream::from(paren(reference));
+    call.extend(code(".dart_display()"));
+    let mut body = code(
+        "use ::crust::dsl::{DartDisplayViaJson as _, DartDisplayViaOption as _, DartDisplayViaDisplay as _};",
+    );
+    body.extend(call);
+    TokenStream::from(brace(body))
+}
+
+/// `self.a.b` inside a callback: reads the current state through its handle.
+/// Returns `None` when `self` isn't followed by a field.
+fn state_read(ts: &[TT], i: usize, cx: &Cx, u: &mut Used) -> (Option<TokenStream>, usize) {
+    let mut fields = TokenStream::new();
+    let mut j = i + 1;
+    let mut count = 0;
+    loop {
+        if is_punct(ts.get(j), '.') && !is_punct(ts.get(j + 1), '.') {
+            let Some(name) = ident_str(ts.get(j + 1)) else { break };
+            let is_call = is_group(ts.get(j + 2), Delimiter::Parenthesis);
+            let is_getter = matches!(name.as_str(), "length" | "isEmpty" | "isNotEmpty" | "toList" | "first" | "last");
+            if is_call || is_getter {
+                break;
+            }
+            fields.extend(code(&format!(".{}", snake(&name))));
+            count += 1;
+            j += 2;
+        } else if let Some(g) = group_of(ts.get(j), Delimiter::Bracket) {
+            let inner: Vec<TT> = g.stream().into_iter().collect();
+            fields.extend([group(Delimiter::Bracket, expr(&inner, cx, u))]);
+            j += 1;
+        } else {
+            break;
+        }
+    }
+    if count == 0 {
+        return (None, i);
+    }
+    u.state = true;
+    let mut out = code("__crust_state.read(|__s| __s");
+    out.extend(fields);
+    out.extend(code(".clone()).expect(\"crust: this widget is no longer in the tree\")"));
+    (Some(out), j)
+}
+
+/// Whether a brace group looks like a Dart map literal (`{"a": 1}`).
+fn is_map_literal(g: &proc_macro2::Group) -> bool {
+    let ts: Vec<TT> = g.stream().into_iter().collect();
+    matches!(ts.first(), Some(TT::Literal(l)) if l.to_string().starts_with('"')) && is_single_colon(&ts, 1)
+}
+
+/// `{"a": 1, "b": [x]}` → `::crust::http::json!({"a": (1), "b": [(x)]})`.
+fn map_literal(g: &proc_macro2::Group, cx: &Cx, u: &mut Used) -> TokenStream {
+    let ts: Vec<TT> = g.stream().into_iter().collect();
+    let mut entries = Vec::new();
+    for entry in split_commas(&ts) {
+        let Some(colon) = (0..entry.len()).find(|&k| is_single_colon(&entry, k)) else {
+            return compile_error("a map entry must be written as \"key\": value");
+        };
+        let key = match &entry[..colon] {
+            [TT::Literal(l)] => TokenStream::from(TT::Literal(l.clone())),
+            [TT::Ident(id)] => TokenStream::from(TT::Literal(proc_macro2::Literal::string(&id.to_string()))),
+            other => expr(other, cx, u),
+        };
+        let mut pair = key;
+        pair.extend(code(":"));
+        pair.extend(json_value(&entry[colon + 1..], cx, u));
+        entries.push(pair);
+    }
+    let mut out = code("::crust::http::json!");
+    out.extend([paren(TokenStream::from(brace(comma_list(entries))))]);
+    out
+}
+
+/// One value inside a map literal: nested maps and lists stay JSON.
+fn json_value(ts: &[TT], cx: &Cx, u: &mut Used) -> TokenStream {
+    if let [TT::Group(g)] = ts {
+        if g.delimiter() == Delimiter::Brace && is_map_literal(g) {
+            let inner = map_literal(g, cx, u);
+            // Inside `json!`, a nested object is written with braces again.
+            let ts: Vec<TT> = inner.into_iter().collect();
+            if let Some(TT::Group(paren_group)) = ts.last() {
+                return paren_group.stream();
+            }
+        }
+        if g.delimiter() == Delimiter::Bracket {
+            let items = split_commas(&g.stream().into_iter().collect::<Vec<_>>())
+                .into_iter()
+                .map(|item| json_value(&item, cx, u))
+                .collect();
+            return TokenStream::from(group(Delimiter::Bracket, comma_list(items)));
+        }
+    }
+    TokenStream::from(paren(expr(ts, cx, u)))
+}
+
+/// `try { } on T catch (e) { } catch (e) { } finally { }`.
+fn try_catch(stmt: &[TT], cx: &Cx, u: &mut Used) -> TokenStream {
+    if !cx.in_async {
+        return compile_error("try/catch is only available inside an `async` callback: `() async { try { ... } }`");
+    }
+    let body: Vec<TT> = group_of(stmt.get(1), Delimiter::Brace).unwrap().stream().into_iter().collect();
+    let mut statements = block(&body, cx, u, false);
+    statements.extend(code("::core::result::Result::<(), ::crust::runtime::DynError>::Ok(())"));
+    let mut attempt = code("async");
+    attempt.extend([brace(statements)]);
+    attempt.extend(code(".await"));
+
+    // Collect the clauses that follow.
+    let mut clauses: Vec<(Option<String>, String, Vec<TT>)> = Vec::new();
+    let mut finally: Option<Vec<TT>> = None;
+    let mut i = 2;
+    while i < stmt.len() {
+        if is_ident(stmt.get(i), "finally") {
+            if let Some(g) = group_of(stmt.get(i + 1), Delimiter::Brace) {
+                finally = Some(g.stream().into_iter().collect());
+                i += 2;
+                continue;
+            }
+        }
+        let on_type = if is_ident(stmt.get(i), "on") { ident_str(stmt.get(i + 1)) } else { None };
+        if on_type.is_some() {
+            i += 2;
+        }
+        if is_ident(stmt.get(i), "catch") {
+            let name = group_of(stmt.get(i + 1), Delimiter::Parenthesis)
+                .and_then(|g| ident_str(g.stream().into_iter().next().as_ref()))
+                .unwrap_or_else(|| "_".to_string());
+            let Some(g) = group_of(stmt.get(i + 2), Delimiter::Brace) else {
+                return compile_error("`catch (e)` must be followed by a block");
+            };
+            clauses.push((on_type, name, g.stream().into_iter().collect()));
+            i += 3;
+            continue;
+        }
+        break;
+    }
+
+    // Innermost: anything not caught is reported, like Dart.
+    let mut handler = code("::crust::runtime::report_error(&__crust_error);");
+    for (on_type, name, block_ts) in clauses.into_iter().rev() {
+        let translated = block(&block_ts, cx, u, false);
+        handler = match on_type {
+            Some(ty) => {
+                let mut arm = code(&format!(
+                    "match __crust_error.downcast::<{ty}>() {{ ::core::result::Result::Ok(__crust_boxed) => {{ let {name} = *__crust_boxed; "
+                ));
+                arm.extend(translated);
+                arm.extend(code("}, ::core::result::Result::Err(__crust_error) => {"));
+                arm.extend(handler);
+                arm.extend(code("} }"));
+                arm
+            }
+            None => {
+                let mut arm = code(&format!("let {name} = __crust_error;"));
+                arm.extend(translated);
+                arm
+            }
+        };
+    }
+
+    let mut out = code("let __crust_try =");
+    out.extend(attempt);
+    out.extend(code(";"));
+    out.extend(code("if let ::core::result::Result::Err(__crust_error) = __crust_try"));
+    out.extend([brace(handler)]);
+    if let Some(f) = finally {
+        out.extend([brace(block(&f, cx, u, false))]);
+    }
     TokenStream::from(brace(out))
 }
 

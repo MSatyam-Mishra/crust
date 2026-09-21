@@ -38,6 +38,7 @@ pub mod geometry;
 pub mod http;
 pub mod input;
 pub mod material;
+pub mod picker;
 pub mod render;
 pub mod services;
 pub mod runtime;
@@ -60,7 +61,7 @@ pub fn __set_window_icon(png: &'static [u8]) {
 /// Marks the app's entry point: `#[crust::main] fn main() { run_app(MyApp); }`.
 /// On Android it also generates the `android_main` entry the OS calls.
 pub use crust_macros::main;
-pub use runtime::{block_on, compute, delayed, spawn};
+pub use runtime::{block_on, compute, delayed, spawn, AsyncSnapshot, ConnectionState, Task};
 mod consts;
 mod copy_with;
 mod pipeline;

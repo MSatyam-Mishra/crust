@@ -28,7 +28,10 @@ enum_consts! {
     TextAlign { START = Start, LEFT = Left, CENTER = Center, RIGHT = Right, END = End, LEADING = Start, TRAILING = End }
     StackFit { LOOSE = Loose, EXPAND = Expand, PASSTHROUGH = Passthrough }
     Axis { HORIZONTAL = Horizontal, VERTICAL = Vertical }
-    BoxFit { FILL = Fill, CONTAIN = Contain, COVER = Cover }
+    BoxFit {
+        FILL = Fill, CONTAIN = Contain, COVER = Cover,
+        FIT_WIDTH = FitWidth, FIT_HEIGHT = FitHeight, NONE = None, SCALE_DOWN = ScaleDown,
+    }
     FlexFit { TIGHT = Tight, LOOSE = Loose }
     HitTestBehavior { DEFER_TO_CHILD = DeferToChild, OPAQUE = Opaque, TRANSLUCENT = Translucent }
     MouseCursor { DEFER = Defer, BASIC = Basic, CLICK = Click, TEXT = Text, FORBIDDEN = Forbidden, GRAB = Grab }

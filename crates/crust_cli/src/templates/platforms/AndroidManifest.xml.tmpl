@@ -2,8 +2,10 @@
     package="{{org}}.{{name}}">
     <!-- versionCode and versionName come from `version:` in pubspec.yaml. -->
 
-    <!-- Add permissions your app needs here, for example:
+    <!-- Needed for Dio requests and Image.network. Remove it if your app is offline only. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Add other permissions your app needs here, for example:
+    <uses-permission android:name="android.permission.CAMERA" />
     -->
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
@@ -11,11 +13,12 @@
     <application
         android:label="{{name}}"
         android:icon="@mipmap/ic_launcher"
-        android:hasCode="false"
+        android:hasCode="true"
         android:extractNativeLibs="true">
-        <!-- Crust apps run in a NativeActivity: the UI is drawn by Crust's engine. -->
+        <!-- Crust apps run in a NativeActivity: the UI is drawn by Crust's engine.
+             dev.crust.CrustActivity adds the system image, file and camera pickers. -->
         <activity
-            android:name="android.app.NativeActivity"
+            android:name="dev.crust.CrustActivity"
             android:exported="true"
             android:theme="@style/LaunchTheme"
             android:windowSoftInputMode="adjustResize"

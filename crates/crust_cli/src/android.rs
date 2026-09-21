@@ -212,13 +212,14 @@ fn manifest_xml(spec: &Pubspec, debug: bool) -> String {
     android:versionCode="{code}"
     android:versionName="{name}">
     <uses-sdk android:minSdkVersion="{MIN_SDK}" android:targetSdkVersion="{TARGET_SDK}" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="{label}"
-        android:hasCode="false"
+        android:hasCode="true"
         android:extractNativeLibs="true"
         android:debuggable="{debug}">
         <activity
-            android:name="android.app.NativeActivity"
+            android:name="dev.crust.CrustActivity"
             android:exported="true"
             android:theme="@style/CrustTheme"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density">
@@ -411,6 +412,9 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The compiled `dev.crust.CrustActivity`, added to apps whose manifest uses it.
+const CRUST_ACTIVITY_DEX: &[u8] = include_bytes!("templates/android/classes.dex");
+
 /// Everything packaging needs: compiled libraries plus manifest, theme and assets.
 struct Staged {
     dir: PathBuf,
@@ -421,6 +425,8 @@ struct Staged {
     manifest_flags: Vec<String>,
     /// `lib/<abi>/lib<name>.so` for each ABI, relative to `dir`.
     libs: Vec<(Abi, String)>,
+    /// Whether `classes.dex` (the Crust activity) is part of this build.
+    has_dex: bool,
 }
 
 /// Cross-compiles the app for each ABI and stages the files to package.
@@ -512,7 +518,19 @@ fn stage(root: &Path, spec: &Pubspec, sdk: &Sdk, abis: &[Abi], release: bool, na
         }
         Some(assets_dir)
     };
-    Ok(Staged { dir, manifest, res, assets, manifest_flags, libs })
+    // Apps whose manifest uses dev.crust.CrustActivity get its compiled code,
+    // which is what makes the image, file and camera pickers work.
+    let manifest_text = std::fs::read_to_string(&manifest).unwrap_or_default();
+    let has_dex = manifest_text.contains("dev.crust.CrustActivity");
+    if has_dex {
+        std::fs::write(dir.join("classes.dex"), CRUST_ACTIVITY_DEX)?;
+    } else if manifest_text.contains("android.app.NativeActivity") {
+        println!(
+            "  note: android/app/src/main/AndroidManifest.xml runs android.app.NativeActivity.\n        \
+             Change android:name to \"dev.crust.CrustActivity\" (and android:hasCode to \"true\") to use the image and file pickers."
+        );
+    }
+    Ok(Staged { dir, manifest, res, assets, manifest_flags, libs, has_dex })
 }
 
 // ---------------------------------------------------------------------------
@@ -542,6 +560,12 @@ fn package_apk(sdk: &Sdk, staged: &Staged, libs: &[&(Abi, String)], signing: &Si
     run_tool(&mut package, "aapt package")?;
     for (_, rel) in libs {
         run_tool(Command::new(&aapt).current_dir(&staged.dir).arg("add").arg(&unaligned).arg(rel), "aapt add")?;
+    }
+    if staged.has_dex {
+        run_tool(
+            Command::new(&aapt).current_dir(&staged.dir).arg("add").arg(&unaligned).arg("classes.dex"),
+            "aapt add classes.dex",
+        )?;
     }
     run_tool(
         Command::new(sdk.build_tools.join(exe("zipalign"))).args(["-f", "-p", "4"]).arg(&unaligned).arg(&aligned),
@@ -675,6 +699,10 @@ fn write_module(proto: &Path, staged: &Staged, out: &Path) -> Result<()> {
     for (_, rel) in &staged.libs {
         writer.start_file(rel.as_str(), options)?;
         writer.write_all(&std::fs::read(staged.dir.join(rel))?)?;
+    }
+    if staged.has_dex {
+        writer.start_file("dex/classes.dex", options)?;
+        writer.write_all(CRUST_ACTIVITY_DEX)?;
     }
     writer.finish()?;
     Ok(())

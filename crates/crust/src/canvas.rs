@@ -180,6 +180,14 @@ impl ImageData {
     /// Like [`ImageData::decode`], scaling the image down to fit within
     /// `max_width` × `max_height` (Flutter's `cacheWidth` / `cacheHeight`).
     pub fn decode_sized(bytes: &[u8], max_width: Option<u32>, max_height: Option<u32>) -> Result<ImageData, String> {
+        let rgba = Self::decode_image(bytes, max_width, max_height)?.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        Self::from_rgba(w, h, rgba.into_raw()).ok_or_else(|| "invalid image size".to_string())
+    }
+
+    /// Decodes an image without converting it to a [`Pixmap`], for code that
+    /// needs to re-encode it (the image picker's `max_width` / `image_quality`).
+    pub(crate) fn decode_image(bytes: &[u8], max_width: Option<u32>, max_height: Option<u32>) -> Result<image::DynamicImage, String> {
         use image::ImageDecoder;
         let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
         let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
@@ -191,9 +199,7 @@ impl ImageData {
         if img.width() > limit_w || img.height() > limit_h {
             img = img.resize(limit_w, limit_h, image::imageops::FilterType::Triangle);
         }
-        let rgba = img.to_rgba8();
-        let (w, h) = rgba.dimensions();
-        Self::from_rgba(w, h, rgba.into_raw()).ok_or_else(|| "invalid image size".to_string())
+        Ok(img)
     }
 
     /// Wraps straight (non-premultiplied) RGBA pixels.
