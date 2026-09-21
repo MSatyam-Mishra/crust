@@ -255,9 +255,17 @@ pub fn generate_manifest(spec: &Pubspec, target: Target) -> Result<String> {
     }
     let base = match target {
         Target::Desktop { root, .. } => {
-            out.push_str("\n[[bin]]\n");
-            out.push_str(&format!("name = {}\n", toml_str(&spec.name)));
-            out.push_str("path = \"lib/main.rs\"\n\n");
+            // A project with no `lib/main.rs` is a package: a library other
+            // projects depend on, with nothing to run.
+            if root.is_some_and(|root| !root.join("lib").join("main.rs").exists()) {
+                out.push_str("\n[lib]\n");
+                out.push_str(&format!("name = {}\n", toml_str(&spec.name)));
+                out.push_str("path = \"lib/lib.rs\"\n\n");
+            } else {
+                out.push_str("\n[[bin]]\n");
+                out.push_str(&format!("name = {}\n", toml_str(&spec.name)));
+                out.push_str("path = \"lib/main.rs\"\n\n");
+            }
             // Flutter-style tests live in test/ (Cargo only looks in tests/ by itself).
             if let Some(root) = root {
                 let mut tests: Vec<String> = std::fs::read_dir(root.join("test"))
@@ -374,6 +382,27 @@ mod tests {
         assert!(m.contains("serde = { version = \"^1.0\", features = [\"derive\"] }"));
         assert!(m.contains("local = { path = \"../local\" }"));
         assert!(m.contains("path = \"lib/main.rs\""));
+    }
+
+    #[test]
+    fn a_project_without_a_main_is_built_as_a_library() {
+        let dir = std::env::temp_dir().join(format!("crust-lib-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("lib")).unwrap();
+        std::fs::create_dir_all(dir.join("test")).unwrap();
+        std::fs::write(dir.join("lib").join("lib.rs"), "// a package").unwrap();
+        let spec: Pubspec = serde_yaml::from_str("name: demo\nversion: 0.1.0\ndependencies:\ndev_dependencies:\n").unwrap();
+
+        let m = generate_manifest(&spec, Target::Desktop { windows_resources: false, root: Some(&dir) }).unwrap();
+        assert!(m.contains("[lib]"), "{m}");
+        assert!(m.contains("path = \"lib/lib.rs\""), "{m}");
+        assert!(!m.contains("[[bin]]"), "{m}");
+
+        // The same project with an app in it is built as one.
+        std::fs::write(dir.join("lib").join("main.rs"), "fn main() {}").unwrap();
+        let m = generate_manifest(&spec, Target::Desktop { windows_resources: false, root: Some(&dir) }).unwrap();
+        assert!(m.contains("[[bin]]"), "{m}");
+        assert!(m.contains("path = \"lib/main.rs\""), "{m}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

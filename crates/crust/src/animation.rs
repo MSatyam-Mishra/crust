@@ -870,7 +870,9 @@ pub(crate) fn tick_frame() -> bool {
     }
     let now = std::time::Instant::now();
     let dt = LAST_TICK.with(|l| l.replace(Some(now))).map(|prev| (now - prev).as_secs_f32()).unwrap_or(0.0);
-    advance(dt)
+    // The `slow_animations` debugging flag stretches time, like Flutter's
+    // timeDilation.
+    advance(dt / crate::devtools::time_dilation())
 }
 
 /// Forgets the last frame time so the next tick does not see a huge delta

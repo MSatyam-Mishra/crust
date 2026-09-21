@@ -1,0 +1,23 @@
+//! Tests for the package. `crust test` runs them.
+
+use crust::material::*;
+use crust::testing::WidgetTester;
+
+use {{name}}::{short_count, BadgedButton};
+
+#[test]
+fn large_counts_are_shortened() {
+    assert_eq!(short_count(0), "0");
+    assert_eq!(short_count(99), "99");
+    assert_eq!(short_count(100), "99+");
+}
+
+#[test]
+fn the_badge_appears_only_when_there_is_something_to_show() {
+    let tester = WidgetTester::new(MaterialApp::new().home(Center::new(BadgedButton::new("Inbox"))));
+    assert!(tester.has_text("Inbox"));
+    assert!(!tester.has_text("3"), "an empty badge should not be drawn");
+
+    let tester = WidgetTester::new(MaterialApp::new().home(Center::new(BadgedButton::new("Inbox").count(3))));
+    assert!(tester.has_text("3"));
+}

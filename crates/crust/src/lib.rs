@@ -32,6 +32,7 @@ pub mod assets;
 pub mod canvas;
 pub mod color;
 pub mod decoration;
+pub mod devtools;
 pub mod dsl;
 pub mod framework;
 pub mod geometry;

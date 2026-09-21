@@ -65,10 +65,70 @@
         "category": "Crust"
       },
       {
+        "command": "crust.hotReload",
+        "title": "Hot Reload",
+        "category": "Crust",
+        "icon": "$(zap)"
+      },
+      {
         "command": "crust.hotRestart",
         "title": "Hot Restart",
         "category": "Crust",
         "icon": "$(debug-restart)"
+      },
+      {
+        "command": "crust.devtools",
+        "title": "Debug Tools...",
+        "category": "Crust",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "crust.toggleDebugPaint",
+        "title": "Toggle Debug Paint",
+        "category": "Crust",
+        "icon": "$(symbol-ruler)"
+      },
+      {
+        "command": "crust.togglePerformanceOverlay",
+        "title": "Toggle Performance Overlay",
+        "category": "Crust",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "crust.toggleInspector",
+        "title": "Toggle Widget Inspector",
+        "category": "Crust",
+        "icon": "$(inspect)"
+      },
+      {
+        "command": "crust.toggleRepaintRainbow",
+        "title": "Toggle Repaint Rainbow",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.toggleSlowAnimations",
+        "title": "Toggle Slow Animations",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.dumpWidgetTree",
+        "title": "Dump Widget Tree",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.frameStats",
+        "title": "Show Frame Statistics",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.showSelection",
+        "title": "Show Selected Widget",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.listWindows",
+        "title": "List Windows",
+        "category": "Crust"
       },
       {
         "command": "crust.selectDevice",
@@ -253,9 +313,67 @@
       ],
       "debug/toolBar": [
         {
-          "command": "crust.hotRestart",
+          "command": "crust.hotReload",
           "when": "debugType == crust",
           "group": "navigation@1"
+        },
+        {
+          "command": "crust.hotRestart",
+          "when": "debugType == crust",
+          "group": "navigation@2"
+        },
+        {
+          "command": "crust.toggleInspector",
+          "when": "debugType == crust",
+          "group": "navigation@3"
+        },
+        {
+          "command": "crust.togglePerformanceOverlay",
+          "when": "debugType == crust",
+          "group": "navigation@4"
+        },
+        {
+          "command": "crust.devtools",
+          "when": "debugType == crust",
+          "group": "navigation@5"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "crust.toggleDebugPaint",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.togglePerformanceOverlay",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.toggleInspector",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.toggleRepaintRainbow",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.toggleSlowAnimations",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.dumpWidgetTree",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.frameStats",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.showSelection",
+          "when": "crust:projectLoaded"
+        },
+        {
+          "command": "crust.listWindows",
+          "when": "crust:projectLoaded"
         }
       ],
       "editor/title/run": [
@@ -271,6 +389,20 @@
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "crust.hotReload",
+        "key": "ctrl+f5",
+        "mac": "cmd+f5",
+        "when": "debugType == crust"
+      },
+      {
+        "command": "crust.hotRestart",
+        "key": "ctrl+shift+f5",
+        "mac": "cmd+shift+f5",
+        "when": "debugType == crust"
+      }
+    ],
     "configuration": {
       "title": "Crust",
       "properties": {
@@ -322,7 +454,7 @@
         "crust.hotRestartOnSave": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Restart the running app when a Rust file is saved. Crust apps are compiled, so this rebuilds and relaunches the app (state is not kept, unlike Flutter's hot reload)."
+          "markdownDescription": "Hot reload the running app when a Rust file is saved. Crust apps are compiled, so this rebuilds the changed code and starts the app again (state is not kept, unlike Flutter's hot reload). Use `Ctrl+Shift+F5` to reset state without rebuilding."
         }
       }
     },

@@ -72,6 +72,17 @@ pub fn run_app_with<M>(options: WindowOptions, app: impl IntoWidget<M>) {
     crate::runtime::set_event_loop_waker(move || {
         let _ = proxy.lock().unwrap().send_event(());
     });
+    // `crust run` sets this, so tools can drive the app while it runs. A debug
+    // build on a phone always opens the port: there is no environment to set
+    // there, and `crust run -d <device>` forwards it with `adb forward`.
+    let devtools_wanted = std::env::var_os("CRUST_DEVTOOLS").is_some()
+        || (cfg!(target_os = "android") && cfg!(debug_assertions));
+    if devtools_wanted {
+        match crate::devtools::serve() {
+            Ok(port) => println!("crust: devtools listening on 127.0.0.1:{port}"),
+            Err(e) => eprintln!("crust: could not open the devtools port: {e}"),
+        }
+    }
     let first = NewWindow { id: window::next_id(), options, app: app.into_widget() };
     let mut runner = Runner { windows: Vec::new(), pending: vec![first], modifiers: ModifiersState::empty() };
     event_loop.run_app(&mut runner).expect("crust: event loop terminated with an error");
@@ -603,6 +614,15 @@ impl ApplicationHandler<()> for Runner {
         // been woken by the events just handled.
         self.process_requests(event_loop);
         self.run_futures();
+
+        // A tool sent a command over the control port. The commands run on the
+        // UI thread, as part of a frame, so an idle app has to draw one to
+        // answer.
+        if crate::devtools::has_pending_commands() {
+            for state in &mut self.windows {
+                state.request_redraw();
+            }
+        }
 
         // Wake up for the next animation frame of whichever window needs one
         // first; the interval comes from that window's display.

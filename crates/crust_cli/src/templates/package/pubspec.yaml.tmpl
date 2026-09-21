@@ -1,0 +1,23 @@
+name: {{name}}
+description: "{{description}}"
+
+# A package is published to crates.io, not to an app store. Remove this line
+# when you are ready to publish, and `cargo publish` from this folder.
+publish_to: 'none'
+
+version: 0.1.0
+
+environment:
+  rust: '>=1.80'
+
+dependencies:
+  crust:
+    sdk: crust
+
+dev_dependencies:
+
+crust:
+  # A package has no assets of its own by default. Uncomment to bundle files
+  # with it, and load them with RootBundle::load_string(...).
+  # assets:
+  #   - assets/

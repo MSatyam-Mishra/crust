@@ -86,8 +86,12 @@ function makeVscode(options) {
           show: () => {
             shown.quickPicks.push(qp.title);
             assert.equal(qp.canSelectMany, true, 'platform picker must use checkboxes');
-            // Everything starts checked, like the Flutter extension.
-            assert.deepEqual(qp.selectedItems.map((i) => i.id), qp.items.map((i) => i.id));
+            // The platforms this kind of project is for start checked, like the
+            // Flutter extension checks them all for an application.
+            assert.deepEqual(
+              qp.selectedItems.map((i) => i.id),
+              options.answers.checked ?? qp.items.map((i) => i.id),
+            );
             qp.selectedItems = options.answers.platforms(qp.items);
             setImmediate(() => handlers.accept());
           },
@@ -249,7 +253,8 @@ test('New Project wizard creates a project with the checked platforms', { skip: 
   const mock = makeVscode({
     cliPath: crust,
     answers: {
-      quickPick: (items) => items.find((i) => i.id === 'swift'),
+      // First the kind of project, then the syntax.
+      quickPick: (items) => items.find((i) => i.id === 'app') ?? items.find((i) => i.id === 'swift'),
       platforms: (items) => items.filter((i) => i.id === 'android' || i.id === 'linux'),
       folder: parent,
       input: (opts) => (/name/i.test(opts.title) ? 'wizard_app' : 'dev.crust.tests'),
@@ -271,6 +276,35 @@ test('New Project wizard creates a project with the checked platforms', { skip: 
   assert.match(manifestXml, /dev\.crust\.tests\.wizard_app/);
   const open = mock.executed.find(([id]) => id === 'vscode.openFolder');
   assert.equal(open[1].fsPath, project);
+  ext.deactivate();
+  fs.rmSync(parent, { recursive: true, force: true });
+});
+
+test('New Project wizard creates a package without asking about platforms', { skip: !crust && 'crust CLI not installed' }, async () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'crust-wizard-pkg-'));
+  const mock = makeVscode({
+    cliPath: crust,
+    answers: {
+      quickPick: (items) => items.find((i) => i.id === 'package'),
+      // A package has no platform folders, so this picker must never open.
+      platforms: () => assert.fail('a package should not ask about platforms'),
+      folder: parent,
+      input: (opts) => (/name/i.test(opts.title) ? 'wizard_widgets' : 'dev.crust.tests'),
+    },
+  });
+  const ext = loadExtension(mock);
+  await ext.activate(fakeContext());
+  await mock.registered.get('crust.newProject')();
+
+  const project = path.join(parent, 'wizard_widgets');
+  assert.deepEqual(mock.shown.errors, []);
+  assert.ok(fs.existsSync(path.join(project, 'lib', 'lib.rs')), 'lib/lib.rs created');
+  assert.ok(!fs.existsSync(path.join(project, 'lib', 'main.rs')), 'a package has no app');
+  for (const platform of ['android', 'windows', 'linux', 'macos']) {
+    assert.ok(!fs.existsSync(path.join(project, platform)), `${platform}/ not created`);
+  }
+  // The syntax question is skipped too: this template has only one.
+  assert.ok(!mock.shown.quickPicks.some((t) => /which syntax/i.test(t ?? '')), 'no syntax step');
   ext.deactivate();
   fs.rmSync(parent, { recursive: true, force: true });
 });

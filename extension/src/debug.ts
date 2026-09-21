@@ -2,8 +2,9 @@
 // shows its output in the Debug Console, and gives the debug toolbar
 // Restart and Stop buttons, like the Flutter extension.
 //
-// Crust apps are compiled Rust, so there is no stateful hot reload: Restart
-// (and "Hot Restart" on save) rebuilds incrementally and relaunches the app.
+// While the app runs, the session stays attached to the CLI, so the commands
+// in the debug toolbar (hot reload, hot restart, debug paint, the inspector...)
+// are single keys typed into it, like `flutter run`.
 
 import * as cp from 'child_process';
 import * as vscode from 'vscode';
@@ -98,6 +99,13 @@ export class CrustDebugAdapter implements vscode.DebugAdapter {
       case 'threads':
         this.respond(request, { threads: [] });
         break;
+      // Custom request: the commands send devtools keys to the attached CLI.
+      case 'crust.key': {
+        const key = (request.arguments as { key?: string } | undefined)?.key ?? '';
+        const sent = this.sendKey(key);
+        this.respond(request, { sent }, sent, sent ? undefined : 'The app is not running.');
+        break;
+      }
       case 'terminate':
       case 'disconnect':
         await this.stop();
@@ -145,6 +153,23 @@ export class CrustDebugAdapter implements vscode.DebugAdapter {
     });
     this.event('process', { name: `crust ${args.join(' ')}`, startMethod: 'launch', systemProcessId: child.pid });
     this.respond(request);
+  }
+
+  /**
+   * Types one devtools key into the attached `crust run` session: `r` to hot
+   * reload, `R` to hot restart, `p` to outline every widget, and so on.
+   */
+  sendKey(key: string): boolean {
+    const stdin = this.child?.stdin;
+    if (!stdin || key.length !== 1) {
+      return false;
+    }
+    try {
+      stdin.write(`${key}\n`);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** Stops the CLI and the app it started. */

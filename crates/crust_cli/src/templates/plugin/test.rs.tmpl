@@ -1,0 +1,21 @@
+//! Tests for the plugin. `crust test` runs them on this computer, so they can
+//! only check the desktop implementation; the platform code itself is best
+//! checked by running an app that uses it on the device.
+
+use {{name}}::DeviceInfo;
+
+#[test]
+fn the_platform_is_named() {
+    let info = DeviceInfo::read();
+    assert!(!info.platform.is_empty());
+}
+
+#[test]
+fn the_battery_is_a_percentage_or_nothing() {
+    let info = DeviceInfo::read();
+    match info.battery_percent() {
+        Some(percent) => assert!(percent <= 100),
+        // A desktop with no battery, which is fine.
+        None => assert!(info.battery.is_none()),
+    }
+}

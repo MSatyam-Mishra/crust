@@ -1,0 +1,74 @@
+//! {{description}}
+//!
+//! This is a package: a library other Crust apps depend on. It has no `main`
+//! and no platform folders. Apps use it by adding it to their pubspec.yaml:
+//!
+//! ```yaml
+//! dependencies:
+//!   {{name}}:
+//!     path: ../{{name}}
+//! ```
+
+use std::rc::Rc;
+
+use crust::material::*;
+
+/// A button with a count in the corner, as an example of what a package
+/// exports: widgets, and the plain Rust that supports them.
+pub struct BadgedButton {
+    label: String,
+    count: u32,
+    on_pressed: Option<VoidCallback>,
+}
+
+impl BadgedButton {
+    pub fn new(label: impl Into<String>) -> BadgedButton {
+        BadgedButton { label: label.into(), count: 0, on_pressed: None }
+    }
+
+    /// The number in the badge. Zero hides it.
+    pub fn count(mut self, count: u32) -> BadgedButton {
+        self.count = count;
+        self
+    }
+
+    /// Called when the button is tapped. Without it the button is disabled.
+    pub fn on_pressed(mut self, f: impl Fn() + 'static) -> BadgedButton {
+        self.on_pressed = Some(Rc::new(f));
+        self
+    }
+}
+
+impl StatelessWidget for BadgedButton {
+    fn build(&self, context: &mut BuildContext) -> Widget {
+        let theme = Theme::of(context);
+        let mut button = ElevatedButton::new(Text::new(self.label.clone()));
+        if let Some(pressed) = self.on_pressed.clone() {
+            button = button.on_pressed(move || pressed());
+        }
+
+        let mut children: Vec<Widget> = vec![button.into_widget()];
+        if self.count > 0 {
+            let badge = Container::new()
+                .padding(EdgeInsets::symmetric(2.0, 7.0))
+                .decoration(
+                    BoxDecoration::new().color(theme.color_scheme.error).border_radius(BorderRadius::circular(10.0)),
+                )
+                .child(
+                    Text::new(short_count(self.count))
+                        .style(TextStyle::new().color(theme.color_scheme.on_error).font_size(11.0)),
+                );
+            children.push(Positioned::new(badge).right(0.0).top(0.0).into_widget());
+        }
+        Stack::new(children).into_widget()
+    }
+}
+
+/// Counts above 99 are shown as `99+`, the way notification badges do.
+pub fn short_count(count: u32) -> String {
+    if count > 99 {
+        "99+".to_string()
+    } else {
+        count.to_string()
+    }
+}

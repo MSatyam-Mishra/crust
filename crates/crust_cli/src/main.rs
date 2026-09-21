@@ -1,6 +1,7 @@
 //! `crust` — the command-line tool for Crust apps (the equivalent of the `flutter` tool).
 
 mod android;
+mod devtools;
 mod icons;
 mod platforms;
 mod pubspec;
@@ -38,9 +39,13 @@ enum Cmd {
         /// bundle id (`<org>.<name>`).
         #[arg(long, default_value = "com.example")]
         org: String,
-        /// Platform folders to create (comma separated).
-        #[arg(long, default_value = "android,windows,linux,macos")]
-        platforms: String,
+        /// Platform folders to create (comma separated). The default depends on
+        /// the template: none for a package, `android` for a watch or TV app.
+        #[arg(long)]
+        platforms: Option<String>,
+        /// What kind of project to make. Without it, `crust create` asks.
+        #[arg(short = 't', long, value_enum)]
+        template: Option<Template>,
     },
     /// Regenerate every platform's app icons from one square PNG (1024px recommended).
     Icons {
@@ -66,6 +71,9 @@ enum Cmd {
         /// Android: return after launching instead of streaming the app's logs.
         #[arg(long)]
         detach: bool,
+        /// Rebuild and restart automatically whenever a source file changes.
+        #[arg(long)]
+        watch: bool,
         /// Extra arguments passed to the app.
         #[arg(last = true)]
         args: Vec<String>,
@@ -213,6 +221,105 @@ enum Arch {
     X86_64,
 }
 
+/// What kind of project `crust create` makes, like `flutter create --template`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum Template {
+    /// An application: the counter app, and a good place to start.
+    App,
+    /// An application with nothing in it but a "Hello" screen.
+    Empty,
+    /// An application with several screens: a list, a details page and settings.
+    Skeleton,
+    /// A game: a world stepped every frame and drawn on a canvas.
+    Game,
+    /// A package: a library of widgets and code other Crust apps depend on.
+    Package,
+    /// A plugin: a package with a different implementation on each platform.
+    Plugin,
+    /// A watch app for Wear OS: a small, round, dark screen.
+    Wear,
+    /// A big-screen app for Android TV: rows of cards, large type.
+    Tv,
+}
+
+impl Template {
+    /// The name shown in the menu.
+    fn label(self) -> &'static str {
+        match self {
+            Template::App => "Application",
+            Template::Empty => "Empty application",
+            Template::Skeleton => "Application with several screens",
+            Template::Game => "Game",
+            Template::Package => "Package (a library for other apps)",
+            Template::Plugin => "Plugin (a package with platform code)",
+            Template::Wear => "Wearable app (Wear OS)",
+            Template::Tv => "TV app (Android TV)",
+        }
+    }
+
+    /// The line under the name in the menu.
+    fn detail(self) -> &'static str {
+        match self {
+            Template::App => "The counter app: one screen, a button and state",
+            Template::Empty => "One screen that says hello, and nothing else",
+            Template::Skeleton => "A list, a details page, settings and a theme",
+            Template::Game => "A game loop, a canvas and one-tap controls",
+            Template::Package => "No app, no platform folders: lib/lib.rs and tests",
+            Template::Plugin => "One Rust API, a different body per platform",
+            Template::Wear => "A round-screen layout and large tap targets",
+            Template::Tv => "Rows of cards, overscan margins, dark theme",
+        }
+    }
+
+    /// The value for `--template`.
+    fn id(self) -> &'static str {
+        match self {
+            Template::App => "app",
+            Template::Empty => "empty",
+            Template::Skeleton => "skeleton",
+            Template::Game => "game",
+            Template::Package => "package",
+            Template::Plugin => "plugin",
+            Template::Wear => "wear",
+            Template::Tv => "tv",
+        }
+    }
+
+    /// Packages and plugins are libraries: no `lib/main.rs`, no platform folders.
+    fn is_library(self) -> bool {
+        matches!(self, Template::Package | Template::Plugin)
+    }
+
+    /// Only `app` and `empty` come in all three syntaxes; the rest are written
+    /// in the `flutter!` syntax, which they can be rewritten from.
+    fn honours_syntax(self) -> bool {
+        matches!(self, Template::App | Template::Empty)
+    }
+
+    /// The platforms this kind of project is for, when the user did not say.
+    fn default_platforms(self) -> &'static str {
+        match self {
+            // A watch or a TV is an Android device.
+            Template::Wear | Template::Tv => "android",
+            Template::Package | Template::Plugin => "",
+            _ => "android,windows,linux,macos",
+        }
+    }
+
+    fn all() -> [Template; 8] {
+        [
+            Template::App,
+            Template::Empty,
+            Template::Skeleton,
+            Template::Game,
+            Template::Package,
+            Template::Plugin,
+            Template::Wear,
+            Template::Tv,
+        ]
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Syntax {
     /// `flutter! { Scaffold(appBar: AppBar(...), body: ...) }`
@@ -270,8 +377,18 @@ fn main() {
     }
     let cli = Cli::parse();
     let result = match cli.command {
-        Cmd::Create { name, description, syntax, org, platforms } => {
-            platforms::parse_list(&platforms).and_then(|p| create(&name, &description, syntax, &org, &p))
+        Cmd::Create { name, description, syntax, org, platforms, template } => {
+            // `crust create .` only adds platform folders, so it needs no kind.
+            let chosen = match (template, name.as_str()) {
+                (Some(template), _) => Ok(template),
+                (None, ".") => Ok(Template::App),
+                (None, _) => ask_template(),
+            };
+            chosen.and_then(|template| {
+                let list = platforms.unwrap_or_else(|| template.default_platforms().to_string());
+                let list = platforms::parse_list(&list)?;
+                create(&name, &description, syntax, &org, &list, template)
+            })
         }
         Cmd::Icons { image } => update_icons(image.as_deref()),
         Cmd::Pub { command } => match command {
@@ -282,11 +399,11 @@ fn main() {
             PubCmd::Outdated => project_root().and_then(|r| tools::pub_outdated(&r)),
             PubCmd::Deps { all } => project_root().and_then(|r| tools::pub_deps(&r, all)),
         },
-        Cmd::Run { release, device, split, detach, args } => {
+        Cmd::Run { release, device, split, detach, watch, args } => {
             if matches!(device.as_str(), "desktop" | "windows" | "macos" | "linux") {
-                run(release, &args)
+                run(release, watch, &args)
             } else {
-                run_android(release, split, detach, &device)
+                run_android(release, split, detach, watch, &device)
             }
         }
         Cmd::Stop { device } => project_root().and_then(|root| {
@@ -353,6 +470,20 @@ fn project_root() -> Result<PathBuf> {
             bail!("no pubspec.yaml found in this directory or any parent. Create a project with `crust create <name>`");
         }
     }
+}
+
+/// The project to run or build. A package has no app in it, so saying so here
+/// is friendlier than a cargo error about a missing binary.
+fn app_root() -> Result<PathBuf> {
+    let root = project_root()?;
+    if !root.join("lib").join("main.rs").exists() {
+        let name = Pubspec::load(&root).map(|s| s.name).unwrap_or_else(|_| "this project".to_string());
+        bail!(
+            "{name} is a package, not an application: it has no lib/main.rs.\n       \
+             Run `crust test` here, or `crust run` in an app that depends on it."
+        );
+    }
+    Ok(root)
 }
 
 fn cargo(root: &Path, args: &[&str]) -> Result<()> {
@@ -447,18 +578,132 @@ fn pub_remove(package: &str, dev: bool) -> Result<()> {
     pub_get(&root, false)
 }
 
-fn run(release: bool, args: &[String]) -> Result<()> {
-    let root = project_root()?;
+/// Builds, runs and stays attached to the app: output is forwarded, and the
+/// keys `crust run` prints drive the running app (like `flutter run`).
+fn run(release: bool, watch: bool, args: &[String]) -> Result<()> {
+    let root = app_root()?;
     pub_get(&root, false)?;
-    let mut cargo_args = vec!["run"];
+    // One reader for the whole session: a rebuild restarts the app, not the
+    // terminal, and keys typed during a rebuild wait for the new app.
+    let keys = devtools::key_reader();
+    let mut pending = Vec::new();
+    loop {
+        match run_attached(&root, release, watch, args, &keys, &mut pending)? {
+            devtools::Action::Rebuild => println!("\nRebuilding..."),
+            _ => return Ok(()),
+        }
+    }
+}
+
+/// One build-and-run cycle. Returns `Rebuild` when the app should be built again.
+fn run_attached(
+    root: &Path,
+    release: bool,
+    watch: bool,
+    args: &[String],
+    keys: &std::sync::mpsc::Receiver<char>,
+    pending_keys: &mut Vec<char>,
+) -> Result<devtools::Action> {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+
+    let mut command = Command::new("cargo");
+    command.current_dir(root).arg("run").env("CRUST_DEVTOOLS", "1");
     if release {
-        cargo_args.push("--release");
+        command.arg("--release");
     }
     if !args.is_empty() {
-        cargo_args.push("--");
-        cargo_args.extend(args.iter().map(String::as_str));
+        command.arg("--").args(args);
     }
-    cargo(&root, &cargo_args)
+    command.stdout(std::process::Stdio::piped());
+    let mut child = command.spawn().context("failed to run cargo")?;
+
+    let port = Arc::new(Mutex::new(None));
+    let finished = Arc::new(AtomicBool::new(false));
+    if let Some(stdout) = child.stdout.take() {
+        devtools::forward_output(stdout, port.clone(), finished.clone());
+    }
+
+    // The app prints its control port once it is up.
+    let mut session = None;
+    let mut watcher = devtools::Watcher::new(root);
+    let action;
+    let mut keys_closed = false;
+    loop {
+        if session.is_none() {
+            // Take the port out of the shared slot, so the log forwarder is
+            // never blocked while we connect.
+            let found = port.lock().unwrap().take();
+            if let Some(found) = found {
+                match devtools::Session::connect(found) {
+                    Ok(open) => {
+                        session = Some(open);
+                        println!("\n✓ Running. Type h for the list of keys.");
+                        devtools::print_help();
+                    }
+                    Err(e) => println!("crust: the app's devtools port is unreachable ({e})"),
+                }
+            }
+        }
+        if let Some(open) = session.as_mut() {
+            // Keys are taken one at a time: whatever follows an `r` belongs to
+            // the app that comes after the rebuild.
+            let mut next = devtools::Action::Continue;
+            while !pending_keys.is_empty() {
+                next = devtools::handle_key(pending_keys.remove(0), open);
+                if next != devtools::Action::Continue {
+                    break;
+                }
+            }
+            if next != devtools::Action::Continue {
+                action = next;
+                break;
+            }
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            if !status.success() {
+                println!("The app exited with {status}.");
+            }
+            return Ok(devtools::Action::Quit);
+        }
+        if watch && watcher.changed() {
+            println!("\nSource changed; rebuilding...");
+            action = devtools::Action::Rebuild;
+            break;
+        }
+        if keys_closed {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            continue;
+        }
+        match keys.recv_timeout(std::time::Duration::from_millis(120)) {
+            Ok(key) => {
+                // Keys typed before the app is up wait for it.
+                pending_keys.push(key);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            // Standard input closed: an editor or a script has finished typing.
+            // Keep the session going — the keys it sent may still be waiting for
+            // the app to come up — until the app exits or a key ends it.
+            Err(_) => keys_closed = true,
+        }
+    }
+    stop_child(&mut child);
+    let _ = finished;
+    Ok(action)
+}
+
+/// Ends the app and everything it started.
+fn stop_child(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/pid", &child.id().to_string(), "/T", "/F"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn copy_recursive(from: &Path, to: &Path) -> Result<()> {
@@ -477,11 +722,20 @@ fn copy_recursive(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-fn run_android(release: bool, split: bool, detach: bool, device: &str) -> Result<()> {
-    let root = project_root()?;
+fn run_android(release: bool, split: bool, detach: bool, watch: bool, device: &str) -> Result<()> {
+    let root = app_root()?;
     let spec = Pubspec::load(&root)?;
     let serial = tools::android_serial(device)?;
-    android::run(&root, &spec, release, split, &serial, detach)
+    // One reader for the whole session, so a rebuild does not leave an older
+    // one competing for the keys.
+    let keys = devtools::key_reader();
+    let mut pending = Vec::new();
+    loop {
+        match android::run(&root, &spec, release, split, &serial, detach, watch, &keys, &mut pending)? {
+            devtools::Action::Rebuild => println!("\nRebuilding..."),
+            _ => return Ok(()),
+        }
+    }
 }
 
 fn build_android(platform: Platform, release: bool, arch: &[Arch], split_per_abi: bool, universal: bool) -> Result<()> {
@@ -532,7 +786,7 @@ fn build(platform: Platform, release: bool, arch: &[Arch], split_per_abi: bool, 
             ),
         }
     }
-    let root = project_root()?;
+    let root = app_root()?;
     let spec = Pubspec::load(&root)?;
     pub_get(&root, false)?;
     let mut args = vec!["build"];
@@ -788,8 +1042,76 @@ const GITIGNORE_TEMPLATE: &str = include_str!("templates/gitignore.tmpl");
 const README_TEMPLATE: &str = include_str!("templates/README.md.tmpl");
 const TEST_FLUTTER_TEMPLATE: &str = include_str!("templates/widget_test_flutter.rs.tmpl");
 const TEST_SWIFT_TEMPLATE: &str = include_str!("templates/widget_test_swift.rs.tmpl");
+const EMPTY_FLUTTER_TEMPLATE: &str = include_str!("templates/empty/main_flutter.rs.tmpl");
+const EMPTY_SWIFT_TEMPLATE: &str = include_str!("templates/empty/main_swift.rs.tmpl");
+const EMPTY_RUST_TEMPLATE: &str = include_str!("templates/empty/main_rust.rs.tmpl");
+const SKELETON_MAIN_TEMPLATE: &str = include_str!("templates/skeleton/main.rs.tmpl");
+const SKELETON_ITEMS_TEMPLATE: &str = include_str!("templates/skeleton/items.rs.tmpl");
+const SKELETON_SETTINGS_TEMPLATE: &str = include_str!("templates/skeleton/settings.rs.tmpl");
+const GAME_MAIN_TEMPLATE: &str = include_str!("templates/game/main.rs.tmpl");
+const WEAR_MAIN_TEMPLATE: &str = include_str!("templates/wear/main.rs.tmpl");
+const TV_MAIN_TEMPLATE: &str = include_str!("templates/tv/main.rs.tmpl");
+const PACKAGE_PUBSPEC_TEMPLATE: &str = include_str!("templates/package/pubspec.yaml.tmpl");
+const PACKAGE_README_TEMPLATE: &str = include_str!("templates/package/README.md.tmpl");
+const PACKAGE_LIB_TEMPLATE: &str = include_str!("templates/package/lib.rs.tmpl");
+const PACKAGE_TEST_TEMPLATE: &str = include_str!("templates/package/test.rs.tmpl");
+const PLUGIN_LIB_TEMPLATE: &str = include_str!("templates/plugin/lib.rs.tmpl");
+const PLUGIN_PLATFORM_TEMPLATE: &str = include_str!("templates/plugin/platform.rs.tmpl");
+const PLUGIN_TEST_TEMPLATE: &str = include_str!("templates/plugin/test.rs.tmpl");
 
-fn create(name: &str, description: &str, syntax: Syntax, org: &str, platform_list: &[String]) -> Result<()> {
+/// One answer to the question below: a number, a name such as `game`, or
+/// nothing at all, which takes the first (and most common) kind.
+fn parse_template_choice(answer: &str) -> Option<Template> {
+    let all = Template::all();
+    let answer = answer.trim().to_lowercase();
+    if answer.is_empty() {
+        return Some(Template::App);
+    }
+    if let Ok(number) = answer.parse::<usize>() {
+        return all.get(number.checked_sub(1)?).copied();
+    }
+    all.iter().find(|t| t.id() == answer).copied()
+}
+
+/// Asks which kind of project to make, the way `crust create` does when
+/// `--template` was not given. Without a terminal (a script, an editor) the
+/// answer is the application template.
+fn ask_template() -> Result<Template> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        return Ok(Template::App);
+    }
+    println!("What kind of project do you want to create?");
+    println!();
+    let all = Template::all();
+    for (i, template) in all.iter().enumerate() {
+        println!("  {}) {:<36} {}", i + 1, template.label(), template.detail());
+    }
+    println!();
+    loop {
+        print!("Choose 1-{} [1]: ", all.len());
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line)? == 0 {
+            // Standard input ended: take the default rather than loop forever.
+            return Ok(Template::App);
+        }
+        if let Some(template) = parse_template_choice(&line) {
+            return Ok(template);
+        }
+        println!("Please answer with a number from 1 to {}, or a name such as `game`.", all.len());
+    }
+}
+
+fn create(
+    name: &str,
+    description: &str,
+    syntax: Syntax,
+    org: &str,
+    platform_list: &[String],
+    template: Template,
+) -> Result<()> {
     // `crust create .` in an existing project: add missing platform folders.
     if name == "." {
         let root = project_root()?;
@@ -815,37 +1137,180 @@ fn create(name: &str, description: &str, syntax: Syntax, org: &str, platform_lis
     if root.exists() && std::fs::read_dir(&root)?.next().is_some() {
         bail!("directory '{}' already exists and is not empty", root.display());
     }
+    if !template.honours_syntax() && syntax != Syntax::Flutter {
+        println!("Note: the {} template is written in the `flutter!` syntax.", template.id());
+        println!("      All three syntaxes work in one app, so you can rewrite any part of it.");
+    }
     let fill = |t: &str| t.replace("{{name}}", name).replace("{{description}}", description);
     std::fs::create_dir_all(root.join("lib"))?;
-    std::fs::create_dir_all(root.join("assets"))?;
-    std::fs::write(root.join("pubspec.yaml"), fill(PUBSPEC_TEMPLATE))?;
-    let main_template = match syntax {
-        Syntax::Flutter => MAIN_FLUTTER_TEMPLATE,
-        Syntax::Swift => MAIN_SWIFT_TEMPLATE,
-        Syntax::Rust => MAIN_RUST_TEMPLATE,
-    };
-    std::fs::write(root.join("lib").join("main.rs"), fill(main_template))?;
-    std::fs::write(root.join(".gitignore"), fill(GITIGNORE_TEMPLATE))?;
-    std::fs::write(root.join("README.md"), fill(README_TEMPLATE))?;
-    std::fs::write(root.join("assets").join(".gitkeep"), "")?;
     std::fs::create_dir_all(root.join("test"))?;
-    let test_template = if matches!(syntax, Syntax::Swift) { TEST_SWIFT_TEMPLATE } else { TEST_FLUTTER_TEMPLATE };
-    std::fs::write(root.join("test").join("widget_test.rs"), test_template)?;
+    std::fs::write(root.join(".gitignore"), fill(GITIGNORE_TEMPLATE))?;
+
+    // Every template writes its own sources; the list is printed at the end.
+    let mut files: Vec<String> = vec!["pubspec.yaml".into()];
+    let write = |relative: &str, text: String| -> Result<()> {
+        let path = root.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, text)?;
+        Ok(())
+    };
+
+    if template.is_library() {
+        std::fs::write(root.join("pubspec.yaml"), fill(PACKAGE_PUBSPEC_TEMPLATE))?;
+        std::fs::write(root.join("README.md"), fill(PACKAGE_README_TEMPLATE))?;
+        match template {
+            Template::Plugin => {
+                write("lib/lib.rs", fill(PLUGIN_LIB_TEMPLATE))?;
+                write("lib/platform.rs", fill(PLUGIN_PLATFORM_TEMPLATE))?;
+                write("test/plugin_test.rs", fill(PLUGIN_TEST_TEMPLATE))?;
+                files.extend(["lib/lib.rs".into(), "lib/platform.rs".into(), "test/plugin_test.rs".into()]);
+            }
+            _ => {
+                write("lib/lib.rs", fill(PACKAGE_LIB_TEMPLATE))?;
+                write("test/package_test.rs", fill(PACKAGE_TEST_TEMPLATE))?;
+                files.extend(["lib/lib.rs".into(), "test/package_test.rs".into()]);
+            }
+        }
+    } else {
+        std::fs::write(root.join("pubspec.yaml"), fill(PUBSPEC_TEMPLATE))?;
+        std::fs::write(root.join("README.md"), fill(README_TEMPLATE))?;
+        std::fs::create_dir_all(root.join("assets"))?;
+        std::fs::write(root.join("assets").join(".gitkeep"), "")?;
+        let main_template = match (template, syntax) {
+            (Template::App, Syntax::Flutter) => MAIN_FLUTTER_TEMPLATE,
+            (Template::App, Syntax::Swift) => MAIN_SWIFT_TEMPLATE,
+            (Template::App, Syntax::Rust) => MAIN_RUST_TEMPLATE,
+            (Template::Empty, Syntax::Flutter) => EMPTY_FLUTTER_TEMPLATE,
+            (Template::Empty, Syntax::Swift) => EMPTY_SWIFT_TEMPLATE,
+            (Template::Empty, Syntax::Rust) => EMPTY_RUST_TEMPLATE,
+            (Template::Skeleton, _) => SKELETON_MAIN_TEMPLATE,
+            (Template::Game, _) => GAME_MAIN_TEMPLATE,
+            (Template::Wear, _) => WEAR_MAIN_TEMPLATE,
+            (Template::Tv, _) => TV_MAIN_TEMPLATE,
+            // Libraries were handled above.
+            (Template::Package | Template::Plugin, _) => unreachable!(),
+        };
+        write("lib/main.rs", fill(main_template))?;
+        files.push("lib/main.rs".into());
+        if template == Template::Skeleton {
+            write("lib/items.rs", fill(SKELETON_ITEMS_TEMPLATE))?;
+            write("lib/settings.rs", fill(SKELETON_SETTINGS_TEMPLATE))?;
+            files.extend(["lib/items.rs".into(), "lib/settings.rs".into()]);
+        }
+        files.push("assets/".into());
+        // Only the counter app has the button the stock test taps.
+        if template == Template::App {
+            let test_template =
+                if matches!(syntax, Syntax::Swift) { TEST_SWIFT_TEMPLATE } else { TEST_FLUTTER_TEMPLATE };
+            write("test/widget_test.rs", test_template.to_string())?;
+            files.push("test/widget_test.rs".into());
+        }
+    }
+
     let created = platforms::create(&root, platform_list, &platforms::Names { name, description, org })?;
+    tune_android_manifest(&root, template)?;
     pub_get(&root, false)?;
 
-    println!("Creating project {name}...");
-    println!("  {name}/pubspec.yaml");
-    println!("  {name}/lib/main.rs");
-    println!("  {name}/assets/");
-    println!("  {name}/test/widget_test.rs");
+    println!("Creating {} {name}...", template.label().to_lowercase());
+    for file in &files {
+        println!("  {name}/{file}");
+    }
     for dir in created {
         println!("  {name}/{}/", dir.file_name().unwrap().to_string_lossy());
     }
     println!();
-    println!("All done! In order to run your application, type:");
-    println!();
-    println!("  $ cd {name}");
-    println!("  $ crust run");
+    if template.is_library() {
+        println!("All done! To check that it works, type:");
+        println!();
+        println!("  $ cd {name}");
+        println!("  $ crust test");
+        println!();
+        println!("Apps use it by adding it to their pubspec.yaml:");
+        println!();
+        println!("  dependencies:");
+        println!("    {name}:");
+        println!("      path: ../{name}");
+    } else {
+        println!("All done! In order to run your application, type:");
+        println!();
+        println!("  $ cd {name}");
+        match template {
+            Template::Wear | Template::Tv => {
+                println!("  $ crust run -d <device>      # a watch, a TV, or an emulator");
+                println!();
+                println!("It also runs in a window on this computer with `crust run`.");
+            }
+            _ => println!("  $ crust run"),
+        }
+    }
     Ok(())
+}
+
+/// Watches and televisions are Android devices with their own manifest entries:
+/// without them the launcher does not offer the app.
+fn tune_android_manifest(root: &Path, template: Template) -> Result<()> {
+    let extra = match template {
+        Template::Wear => WEAR_MANIFEST_FEATURES,
+        Template::Tv => TV_MANIFEST_FEATURES,
+        _ => return Ok(()),
+    };
+    let Some(manifest) = platforms::android_manifest(root) else { return Ok(()) };
+    let text = std::fs::read_to_string(&manifest)?;
+    let anchor = "    <uses-sdk";
+    if !text.contains(anchor) || text.contains("hardware.type.watch") || text.contains("software.leanback") {
+        return Ok(());
+    }
+    let mut text = text.replacen(anchor, &format!("{extra}{anchor}"), 1);
+    if template == Template::Tv {
+        // A TV app is started from the leanback launcher, not the phone one.
+        let launcher = "                <category android:name=\"android.intent.category.LAUNCHER\" />";
+        let with_tv = format!(
+            "{launcher}\n                <category android:name=\"android.intent.category.LEANBACK_LAUNCHER\" />"
+        );
+        text = text.replacen(launcher, &with_tv, 1);
+    }
+    std::fs::write(&manifest, text)?;
+    Ok(())
+}
+
+/// Tells Android that this app is a watch face, not a phone app.
+const WEAR_MANIFEST_FEATURES: &str = "    <!-- Wear OS: a watch app that stands on its own. -->\n    <uses-feature android:name=\"android.hardware.type.watch\" />\n\n";
+
+/// Tells Android that this app belongs on a television.
+const TV_MANIFEST_FEATURES: &str = "    <!-- Android TV: shown by the leanback launcher, and no touchscreen. -->\n    <uses-feature android:name=\"android.software.leanback\" android:required=\"true\" />\n    <uses-feature android:name=\"android.hardware.touchscreen\" android:required=\"false\" />\n\n";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_project_kind_can_be_a_number_or_a_name() {
+        assert_eq!(parse_template_choice("1"), Some(Template::App));
+        assert_eq!(parse_template_choice("4"), Some(Template::Game));
+        assert_eq!(parse_template_choice("8\n"), Some(Template::Tv));
+        // Enter alone takes the application, the way the prompt says.
+        assert_eq!(parse_template_choice("  "), Some(Template::App));
+        assert_eq!(parse_template_choice("Package"), Some(Template::Package));
+        assert_eq!(parse_template_choice("wear"), Some(Template::Wear));
+        // Out of range, or not a kind at all: ask again.
+        assert_eq!(parse_template_choice("0"), None);
+        assert_eq!(parse_template_choice("9"), None);
+        assert_eq!(parse_template_choice("nope"), None);
+    }
+
+    #[test]
+    fn each_kind_knows_the_platforms_it_is_for() {
+        for template in Template::all() {
+            let list = platforms::parse_list(template.default_platforms()).unwrap_or_else(|e| panic!("{}: {e}", template.id()));
+            match template {
+                Template::Package | Template::Plugin => assert!(list.is_empty(), "{}", template.id()),
+                Template::Wear | Template::Tv => assert_eq!(list, ["android"], "{}", template.id()),
+                _ => assert_eq!(list.len(), 4, "{}", template.id()),
+            }
+            // Libraries are the ones without an app in them.
+            assert_eq!(template.is_library(), list.is_empty(), "{}", template.id());
+        }
+    }
 }

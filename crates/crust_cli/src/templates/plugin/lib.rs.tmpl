@@ -1,0 +1,38 @@
+//! {{description}}
+//!
+//! A plugin is a package with a different implementation on each platform,
+//! behind one Rust API. Apps depend on it like any other package:
+//!
+//! ```yaml
+//! dependencies:
+//!   {{name}}:
+//!     path: ../{{name}}
+//! ```
+//!
+//! The example here reports what the app is running on. Replace it with the
+//! platform code you need — Win32 and AppKit calls on desktop, JNI on Android.
+
+mod platform;
+
+pub use platform::{battery_level, platform_name};
+
+/// Everything this plugin can say about the device it runs on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeviceInfo {
+    /// A readable platform name, such as "Android 14" or "Windows".
+    pub platform: String,
+    /// The battery charge, 0.0 to 1.0, or `None` where it cannot be read.
+    pub battery: Option<f32>,
+}
+
+impl DeviceInfo {
+    /// Asks the platform underneath.
+    pub fn read() -> DeviceInfo {
+        DeviceInfo { platform: platform_name(), battery: battery_level() }
+    }
+
+    /// The battery as a percentage, for showing to people.
+    pub fn battery_percent(&self) -> Option<u8> {
+        self.battery.map(|value| (value.clamp(0.0, 1.0) * 100.0).round() as u8)
+    }
+}

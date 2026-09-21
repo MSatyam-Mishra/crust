@@ -272,6 +272,11 @@ impl WidgetTester {
         canvas.take_display_list().iter().map(|c| c.name().to_string()).collect()
     }
 
+    /// The size of the test surface, in logical pixels.
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
     /// Every text run painted in the last frame, top to bottom.
     pub fn texts(&self) -> Vec<String> {
         self.texts.iter().map(|(t, _)| t.clone()).collect()

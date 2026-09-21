@@ -46,6 +46,7 @@ function fakeSpawner() {
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
+    child.stdin = { written: [], write(text) { this.written.push(text); return true; } };
     child.pid = 1000 + calls.length;
     child.exitCode = null;
     child.kill = () => {
@@ -82,6 +83,26 @@ function session(debug, spawner) {
   const response = (command) => messages.find((m) => m.type === 'response' && m.command === command);
   return { adapter, messages, request, events, response };
 }
+
+test('the debug tools type keys into the attached session', async () => {
+  const debug = loadDebug();
+  const spawner = fakeSpawner();
+  const s = session(debug, spawner);
+  await s.request('initialize', {});
+
+  // Nothing is running yet, so there is nowhere to send the key.
+  await s.request('crust.key', { key: 'r' });
+  assert.equal(s.response('crust.key').success, false);
+
+  await s.request('launch', { cwd: '/proj' });
+  const run = spawner.calls[0];
+  for (const key of ['r', 'R', 'p', 'i']) {
+    await s.request('crust.key', { key });
+  }
+  assert.deepEqual(run.child.stdin.written, ['r\n', 'R\n', 'p\n', 'i\n']);
+  const answers = s.messages.filter((m) => m.type === 'response' && m.command === 'crust.key');
+  assert.equal(answers[answers.length - 1].success, true);
+});
 
 test('launch runs crust run and streams output to the Debug Console', async () => {
   const debug = loadDebug();

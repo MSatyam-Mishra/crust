@@ -1,0 +1,117 @@
+//! The list page and the details page it opens.
+
+use crust::material::*;
+
+use crate::settings::SettingsPage;
+
+/// One row of the list. Replace this with your own data.
+#[derive(Clone)]
+pub struct Item {
+    pub name: String,
+    pub detail: String,
+}
+
+fn sample_items() -> Vec<Item> {
+    (1..=20)
+        .map(|i| Item {
+            name: format!("Item {i}"),
+            detail: format!("Everything there is to know about item {i}."),
+        })
+        .collect()
+}
+
+pub struct ItemsPage {
+    pub dark: bool,
+    pub on_dark_changed: ValueChanged<bool>,
+}
+
+impl StatefulWidget for ItemsPage {
+    type State = ItemsPageState;
+
+    fn create_state(&self) -> ItemsPageState {
+        ItemsPageState { items: sample_items() }
+    }
+}
+
+pub struct ItemsPageState {
+    items: Vec<Item>,
+}
+
+impl State for ItemsPageState {
+    type Widget = ItemsPage;
+
+    fn build(&self, context: &mut StateContext<Self>) -> Widget {
+        let widget = context.widget();
+        let dark = widget.dark;
+        let on_dark_changed = widget.on_dark_changed.clone();
+        flutter! {
+            return Scaffold(
+                appBar: AppBar(
+                    title: const Text("Items"),
+                    actions: <Widget>[
+                        IconButton(
+                            icon: const Icon(Icons.settings),
+                            tooltip: "Settings",
+                            onPressed: () {
+                                // The callback runs more than once, so the page
+                                // is built from copies, not from what it captured.
+                                let on_dark_changed = on_dark_changed.clone();
+                                Navigator.of(context).push(MaterialPageRoute::new(move |_| SettingsPage {
+                                    dark,
+                                    on_dark_changed: on_dark_changed.clone(),
+                                }));
+                            },
+                        ),
+                    ],
+                ),
+                body: ListView.builder(
+                    itemCount: self.items.len(),
+                    itemBuilder: (context, index) {
+                        let item = self.items[index].clone();
+                        let detail = item.detail.clone();
+                        let name = item.name.clone();
+                        return ListTile(
+                            leading: CircleAvatar(child: Text("${index + 1}")),
+                            title: Text(item.name),
+                            subtitle: Text(item.detail),
+                            onTap: () {
+                                let (name, detail) = (name.clone(), detail.clone());
+                                Navigator.of(context).push(MaterialPageRoute::new(move |_| ItemDetailPage {
+                                    name: name.clone(),
+                                    detail: detail.clone(),
+                                }));
+                            },
+                        );
+                    },
+                ),
+            );
+        }
+    }
+}
+
+/// The details of one item, pushed on top of the list.
+pub struct ItemDetailPage {
+    pub name: String,
+    pub detail: String,
+}
+
+impl StatelessWidget for ItemDetailPage {
+    fn build(&self, context: &mut BuildContext) -> Widget {
+        flutter! {
+            Scaffold(
+                appBar: AppBar(title: Text(self.name.clone())),
+                body: Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                            Text(self.name.clone(), style: Theme.of(context).textTheme.headlineMedium),
+                            const SizedBox(height: 12),
+                            Text(self.detail.clone()),
+                        ],
+                    ),
+                ),
+            )
+        }
+    }
+}

@@ -155,9 +155,47 @@ cargo install --path crates/crust_cli
 crust doctor
 
 # 3. Create and run an app (Flutter syntax by default)
-crust create my_app            # or: --syntax swift / --syntax rust
+crust create my_app            # asks what kind of project to make
 cd my_app
 crust run
+```
+
+### Project types
+
+`crust create` asks what kind of project you want, the way `flutter create
+--template` chooses one. Pass `--template` (`-t`) to skip the question:
+
+| Template   | What you get                                                    |
+|------------|-----------------------------------------------------------------|
+| `app`      | The counter app: one screen, a button and state (the default)   |
+| `empty`    | One screen that says hello, and nothing else                    |
+| `skeleton` | A list, a details page, settings and a shared theme             |
+| `game`     | A game loop, a canvas and one-tap controls                      |
+| `package`  | A library for other Crust apps: `lib/lib.rs`, no platform folders |
+| `plugin`   | A package with a different implementation on each platform      |
+| `wear`     | A Wear OS watch app: round-screen layout, large tap targets      |
+| `tv`       | An Android TV app: rows of cards, overscan margins              |
+
+```sh
+crust create my_app -t skeleton
+crust create my_game -t game
+crust create my_widgets -t package        # no android/, windows/, ... folders
+crust create my_watch -t wear             # android/ only, watch manifest
+```
+
+`app` and `empty` come in all three syntaxes (`--syntax flutter|swift|rust`);
+the others are written in the `flutter!` syntax, and since all three mix in one
+app you can rewrite any part of them. Each type picks sensible platforms
+(`--platforms` overrides): everything for an application, `android` for a watch
+or TV app, none for a package.
+
+A package or plugin has no `lib/main.rs`, so there is nothing to run: `crust
+test` checks it, and apps depend on it by path:
+
+```yaml
+dependencies:
+  my_widgets:
+    path: ../my_widgets
 ```
 
 ## Fonts and text styles
@@ -398,7 +436,7 @@ crust:
 
 | Flutter                    | Crust                        | What it does                                       |
 |----------------------------|------------------------------|----------------------------------------------------|
-| `flutter create app`       | `crust create app [--syntax] [--platforms] [--org]` | New project (flutter / swift / rust syntax) |
+| `flutter create app`       | `crust create app [-t template] [--syntax] [--platforms] [--org]` | New project; asks the type when `-t` is left out |
 | `flutter create .`         | `crust create . --platforms android` | Add missing platform folders               |
 | `flutter run`              | `crust run [--release]`      | Build and run                                      |
 | `flutter run -d <device>`  | `crust run -d emulator-5554` | Install and launch on a device or emulator         |
@@ -659,6 +697,74 @@ fn counter_increments() {
 The tester also supports `tap_text`, `enter_text`, `send_key`, `scroll_at`
 and `hover`. See [crates/crust/tests/widget_test.rs](crates/crust/tests/widget_test.rs).
 
+## Hot reload and the debug tools
+
+`crust run` stays attached to the app, the way `flutter run` does, and single
+keys drive it:
+
+```
+$ crust run
+✓ Running. Type h for the list of keys.
+
+  r  Hot reload: rebuild the changed code and restart the app
+  R  Hot restart: reset widget state instantly (no rebuild)
+  p  Debug paint (outline every widget)      P  Performance overlay
+  i  Widget inspector (tap to select)        b  Repaint rainbow
+  S  Slow animations                         t  Dump the widget tree
+  f  Frame statistics                        l  Show the selected widget
+  W  List windows                            h  This help
+  q  Quit
+```
+
+Crust is compiled, so `r` rebuilds the changed code (usually a second or two)
+and starts the app again; `R` throws away every `State` and rebuilds the tree
+in place, without recompiling. `crust run --watch` does the `r` for you
+whenever a source file changes.
+
+The same keys work when the app runs on a phone (`crust run -d <device>`):
+the CLI forwards the app's control port off the device with `adb forward`.
+
+**In VS Code** the debug toolbar carries the same tools: Hot Reload
+(`Ctrl+F5`), Hot Restart (`Ctrl+Shift+F5`), the widget inspector, the
+performance overlay, and a **Debug Tools...** button with the rest. Output —
+tree dumps, frame statistics — appears in the Debug Console.
+
+**From code**, the flags are ordinary functions, so tests and apps can turn
+them on too:
+
+```rust
+use crust::devtools;
+
+devtools::set_flag("debug_paint", true);
+devtools::hot_restart();                  // reset all state
+let stats = devtools::frame_stats();      // fps, build and paint times
+println!("{}", devtools::dump_tree());    // the widget tree, indented
+```
+
+The inspector paints a label over the selected widget and swallows the tap that
+selected it, so tapping a button inspects it instead of pressing it.
+
+### The control port
+
+With `CRUST_DEVTOOLS=1` the app opens a TCP port on localhost and prints it:
+
+```
+crust: devtools listening on 127.0.0.1:52344
+```
+
+The protocol is one JSON object per line, so any editor or script can drive a
+running app:
+
+```
+{"id": 1, "command": "toggle", "flag": "performance_overlay"}
+{"ok": true, "result": {"flag": "performance_overlay", "value": true}}
+```
+
+The commands are `ping`, `flags`, `toggle`, `set`, `hot_restart`, `dump_tree`,
+`widgets`, `inspect`, `selection`, `frame_stats`, `windows` and `quit`.
+Commands run on the UI thread as part of a frame, so an idle app draws one to
+answer.
+
 ## Architecture
 
 ```
@@ -918,7 +1024,9 @@ Next steps, roughly in order:
       (desktop; Android still falls back to the CPU renderer)
 - [x] Multiple desktop windows, each with its own widget tree
 - [x] Frames paced by the display (120 Hz and higher)
-- [ ] Hot reload
+- [x] Hot reload (`r` rebuilds), hot restart, and the debug tools over a
+      control port, in the CLI and the VS Code toolbar
+- [ ] Stateful hot reload without a rebuild (Rust is compiled; `R` resets state)
 - [ ] Web target (render into a `<canvas>` via WebAssembly; still no DOM widgets)
 - [ ] iOS target
 - [ ] Android IME composition

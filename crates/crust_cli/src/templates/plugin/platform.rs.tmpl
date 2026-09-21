@@ -1,0 +1,89 @@
+//! The per-platform half of the plugin. Everything above this file is the same
+//! everywhere; everything here is chosen at compile time with `cfg`.
+
+/// A readable name for the platform the app is running on.
+pub fn platform_name() -> String {
+    #[cfg(target_os = "android")]
+    {
+        // The Android SDK version, from the build properties. Anything richer
+        // (the model, the manufacturer) needs a JNI call into `android.os.Build`.
+        let sdk = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+        return format!("Android (kernel {})", sdk.trim());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        match std::env::consts::OS {
+            "windows" => "Windows".to_string(),
+            "macos" => "macOS".to_string(),
+            "linux" => "Linux".to_string(),
+            other => other.to_string(),
+        }
+    }
+}
+
+/// The battery charge from 0.0 to 1.0, or `None` when the platform will not say.
+pub fn battery_level() -> Option<f32> {
+    #[cfg(windows)]
+    {
+        return windows_battery();
+    }
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    {
+        return linux_battery();
+    }
+    #[allow(unreachable_code)]
+    {
+        // macOS reads this through IOKit; add it when you need it.
+        None
+    }
+}
+
+#[cfg(windows)]
+fn windows_battery() -> Option<f32> {
+    #[repr(C)]
+    struct SystemPowerStatus {
+        ac_line_status: u8,
+        battery_flag: u8,
+        battery_life_percent: u8,
+        system_status_flag: u8,
+        battery_life_time: u32,
+        battery_full_life_time: u32,
+    }
+    extern "system" {
+        fn GetSystemPowerStatus(status: *mut SystemPowerStatus) -> i32;
+    }
+    let mut status = SystemPowerStatus {
+        ac_line_status: 0,
+        battery_flag: 0,
+        battery_life_percent: 255,
+        system_status_flag: 0,
+        battery_life_time: 0,
+        battery_full_life_time: 0,
+    };
+    // SAFETY: the struct matches SYSTEM_POWER_STATUS, and the call only writes
+    // into it.
+    let ok = unsafe { GetSystemPowerStatus(&mut status) } != 0;
+    // 255 means "unknown" — a desktop with no battery.
+    if !ok || status.battery_life_percent > 100 {
+        return None;
+    }
+    Some(status.battery_life_percent as f32 / 100.0)
+}
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn linux_battery() -> Option<f32> {
+    // Android and Linux both expose the battery in sysfs. Android also has
+    // BatteryManager over JNI, which reports charging state as well.
+    for path in [
+        "/sys/class/power_supply/battery/capacity",
+        "/sys/class/power_supply/BAT0/capacity",
+        "/sys/class/power_supply/BAT1/capacity",
+    ] {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Ok(percent) = text.trim().parse::<f32>() {
+                return Some(percent / 100.0);
+            }
+        }
+    }
+    None
+}

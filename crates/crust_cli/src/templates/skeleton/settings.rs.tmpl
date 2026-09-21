@@ -1,0 +1,38 @@
+//! The settings page. It does not own the settings: it is given the current
+//! value and a callback, so the whole app rebuilds when something changes.
+
+use crust::material::*;
+
+pub struct SettingsPage {
+    pub dark: bool,
+    pub on_dark_changed: ValueChanged<bool>,
+}
+
+impl StatelessWidget for SettingsPage {
+    fn build(&self, context: &mut BuildContext) -> Widget {
+        let dark = self.dark;
+        let on_dark_changed = self.on_dark_changed.clone();
+        flutter! {
+            Scaffold(
+                appBar: AppBar(title: const Text("Settings")),
+                body: ListView(
+                    children: <Widget>[
+                        ListTile(
+                            title: const Text("Dark theme"),
+                            subtitle: const Text("Use a dark colour scheme"),
+                            trailing: Switch(
+                                value: dark,
+                                onChanged: (value) { on_dark_changed(value); },
+                            ),
+                        ),
+                        const Divider(),
+                        const ListTile(
+                            title: Text("About"),
+                            subtitle: Text("Built with Crust"),
+                        ),
+                    ],
+                ),
+            )
+        }
+    }
+}

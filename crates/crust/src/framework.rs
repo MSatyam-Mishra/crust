@@ -54,6 +54,13 @@ pub(crate) fn take_needs_build() -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ElementId(pub(crate) u64);
 
+impl ElementId {
+    /// The raw identity, used by the inspector to match widgets between frames.
+    pub fn value(&self) -> u64 {
+        self.0
+    }
+}
+
 /// Identifies a widget among its siblings so its state follows it when the list is reordered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Key(u64);
@@ -367,6 +374,17 @@ impl AppShared {
         cell
     }
 
+    /// Throws away every state object, as a hot restart does.
+    pub(crate) fn clear_states(&self) {
+        let states: Vec<StateSlot> = self.states.borrow_mut().drain().map(|(_, slot)| slot).collect();
+        for slot in states {
+            slot.cell.dispose();
+        }
+        self.focused.set(None);
+        self.key_handlers.borrow_mut().clear();
+        self.back_handler.borrow_mut().take();
+    }
+
     /// Disposes every state whose element was not visited in `frame`.
     fn collect_garbage(&self, frame: u64) {
         let dead: Vec<StateSlot> = {
@@ -494,8 +512,13 @@ impl BuildContext {
         }
         widget.inner.widget_type().hash(&mut h);
         self.id = ElementId(h.finish());
+        let id = self.id;
         let render = widget.inner.clone().build_render(self);
         self.id = parent;
+        if crate::devtools::instrumented() {
+            // The inspector needs to know which widget painted what.
+            return Box::new(crate::devtools::DebugNode::new(widget.inner.type_name(), id, render));
+        }
         render
     }
 

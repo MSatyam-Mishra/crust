@@ -1,0 +1,154 @@
+// Hide the console window on Windows in release builds.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+//! {{description}}
+//!
+//! A big-screen app: rows of cards you move through, large type, and a safe
+//! margin so nothing is lost in a television's overscan. It runs on Android TV
+//! and, unchanged, in a window on a desktop.
+//!
+//! A wall of cards is a lot of boxes to draw. If a television feels slow, turn
+//! on the GPU backend in pubspec.yaml:
+//!
+//! ```yaml
+//! crust:
+//!   renderer: gpu
+//! ```
+
+use crust::material::*;
+
+#[crust::main]
+fn main() {
+    run_app(TvApp);
+}
+
+struct TvApp;
+
+impl StatelessWidget for TvApp {
+    fn build(&self, context: &mut BuildContext) -> Widget {
+        flutter! {
+            MaterialApp(
+                title: "{{name}}",
+                theme: ThemeData(colorScheme: ColorScheme.fromSeedDark(Colors.deepOrange), useMaterial3: true),
+                home: const HomeScreen,
+            )
+        }
+    }
+}
+
+/// One thing to watch.
+#[derive(Clone)]
+struct Show {
+    title: String,
+    subtitle: String,
+}
+
+fn shows(row: usize) -> Vec<Show> {
+    (1..=8)
+        .map(|i| Show {
+            title: format!("Title {row}-{i}"),
+            subtitle: format!("{} min", 20 + i * 5),
+        })
+        .collect()
+}
+
+struct HomeScreen;
+
+impl StatefulWidget for HomeScreen {
+    type State = HomeScreenState;
+
+    fn create_state(&self) -> HomeScreenState {
+        HomeScreenState { selected: 0 }
+    }
+}
+
+struct HomeScreenState {
+    /// The card that is highlighted, as a (row, column) pair flattened into one
+    /// index per row of eight.
+    selected: usize,
+}
+
+impl State for HomeScreenState {
+    type Widget = HomeScreen;
+
+    fn build(&self, context: &mut StateContext<Self>) -> Widget {
+        let theme = Theme::of(context);
+        let rows: Vec<Widget> = (0..3).map(|row| self.row(context, row, &theme)).collect();
+        flutter! {
+            return Scaffold(
+                body: Padding(
+                    // Televisions cut off the edges of the picture: keep clear of them.
+                    padding: EdgeInsets.symmetric(vertical: 32, horizontal: 48),
+                    child: ListView(
+                        children: <Widget>[
+                            Text("{{name}}", style: TextStyle(fontSize: 34, fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 24),
+                            ...rows,
+                        ],
+                    ),
+                ),
+            );
+        }
+    }
+}
+
+impl HomeScreenState {
+    /// One horizontal row of cards, scrolled sideways.
+    fn row(&self, context: &mut StateContext<Self>, row: usize, theme: &ThemeData) -> Widget {
+        let cards: Vec<Widget> = shows(row)
+            .into_iter()
+            .enumerate()
+            .map(|(column, show)| {
+                let index = row * 8 + column;
+                let focused = index == self.selected;
+                let border = if focused { theme.color_scheme.primary } else { Colors::TRANSPARENT };
+                flutter! {
+                    Padding(
+                        padding: EdgeInsets.only(right: 16),
+                        child: InkWell(
+                            onTap: () { setState(() { self.selected = index; }); },
+                            child: Container(
+                                width: 260,
+                                height: 170,
+                                decoration: BoxDecoration(
+                                    color: theme.color_scheme.surface_container_high,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: border, width: 3),
+                                ),
+                                padding: EdgeInsets.all(16),
+                                child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                        Text(show.title, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                                        Text(show.subtitle, style: TextStyle(fontSize: 14)),
+                                    ],
+                                ),
+                            ),
+                        ),
+                    )
+                }
+            })
+            .collect();
+
+        flutter! {
+            Padding(
+                padding: EdgeInsets.only(bottom: 32),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                        Text(format!("Row {}", row + 1), style: TextStyle(fontSize: 22)),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                            height: 186,
+                            child: ListView(
+                                scrollDirection: Axis.horizontal,
+                                children: cards,
+                            ),
+                        ),
+                    ],
+                ),
+            )
+        }
+    }
+}

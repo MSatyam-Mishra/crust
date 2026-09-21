@@ -1,0 +1,22 @@
+// Hide the console window on Windows in release builds.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+use crust::swiftui::*;
+
+#[crust::main]
+fn main() {
+    run_app(WindowGroup::new(ContentView).title("{{name}}"));
+}
+
+pub struct ContentView;
+
+impl StatelessWidget for ContentView {
+    fn build(&self, _context: &mut BuildContext) -> Widget {
+        swift! {
+            VStack {
+                Text("Hello, Crust!")
+                    .font(.title)
+            }
+        }
+    }
+}

@@ -108,6 +108,14 @@ impl Pipeline {
 
     /// Rebuilds the widget tree if needed and lays it out for `size` (logical pixels).
     pub fn update(&mut self, size: Size, scale: f32) {
+        // Tools connected to the control port run their commands here, on the
+        // UI thread.
+        crate::devtools::poll_commands();
+        // A hot restart drops every state object and rebuilds from the root.
+        if crate::devtools::take_hot_restart() {
+            self.shared.clear_states();
+            self.dirty = true;
+        }
         // Advance animations first: a running controller dirties the tree, so
         // the rebuild below paints the new frame of the animation.
         if crate::animation::tick_frame() {
@@ -123,6 +131,7 @@ impl Pipeline {
         }
         self.dirty = false;
         self.frame += 1;
+        crate::devtools::begin_build();
         let media = MediaQueryData {
             size,
             device_pixel_ratio: scale,
@@ -131,16 +140,21 @@ impl Pipeline {
         };
         let mut tree = build_root(&self.shared, self.frame, &self.root, media);
         tree.layout(BoxConstraints::tight(size));
+        crate::devtools::end_build();
         self.tree = Some(tree);
         // The tree changed under the cursor, so hover state may have changed too.
         self.refresh_hover();
     }
 
     pub fn paint(&self, canvas: &mut Canvas) {
+        let started = std::time::Instant::now();
+        crate::devtools::begin_frame();
         canvas.clear(Color(0xFFFF_FFFF));
         if let Some(tree) = &self.tree {
             tree.paint(canvas, Offset::ZERO);
         }
+        crate::devtools::paint_overlays(canvas, self.size);
+        crate::devtools::end_frame(started.elapsed());
     }
 
     fn hit_test(&self, position: Offset) -> HitTestResult {
@@ -222,6 +236,10 @@ impl Pipeline {
     }
 
     pub fn pointer_down(&mut self, pos: Offset) {
+        if crate::devtools::flags().inspector {
+            crate::devtools::select_at(pos);
+            return;
+        }
         self.cursor_pos = Some(pos);
         self.pointer_is_down = true;
         let result = self.hit_test(pos);

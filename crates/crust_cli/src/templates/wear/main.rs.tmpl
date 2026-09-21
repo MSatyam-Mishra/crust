@@ -1,0 +1,97 @@
+// Hide the console window on Windows in release builds (handy while you
+// develop a watch app on your desktop).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+//! {{description}}
+//!
+//! A watch app. Watch screens are small and often round, so the layout keeps
+//! everything inside the circle and uses one large tap target instead of
+//! several small controls.
+
+use crust::material::*;
+
+#[crust::main]
+fn main() {
+    run_app(WatchApp);
+}
+
+struct WatchApp;
+
+impl StatelessWidget for WatchApp {
+    fn build(&self, context: &mut BuildContext) -> Widget {
+        flutter! {
+            MaterialApp(
+                title: "{{name}}",
+                // Watches are almost always dark: it saves the battery.
+                theme: ThemeData(colorScheme: ColorScheme.fromSeedDark(Colors.cyan), useMaterial3: true),
+                home: const WatchFace,
+            )
+        }
+    }
+}
+
+/// Keeps its child inside the largest square that fits in a round screen, so
+/// nothing is clipped by the corners of the display.
+struct RoundSafe {
+    child: Widget,
+}
+
+impl StatelessWidget for RoundSafe {
+    fn build(&self, context: &mut BuildContext) -> Widget {
+        let screen = MediaQuery::of(context).size;
+        // 0.707 (√2 / 2) is the square that fits inside a circle.
+        let side = screen.width.min(screen.height) * 0.707;
+        flutter! {
+            Center(
+                child: SizedBox(
+                    width: side,
+                    height: side,
+                    child: self.child.clone(),
+                ),
+            )
+        }
+    }
+}
+
+struct WatchFace;
+
+impl StatefulWidget for WatchFace {
+    type State = WatchFaceState;
+
+    fn create_state(&self) -> WatchFaceState {
+        WatchFaceState { steps: 0 }
+    }
+}
+
+struct WatchFaceState {
+    steps: u32,
+}
+
+impl State for WatchFaceState {
+    type Widget = WatchFace;
+
+    fn build(&self, context: &mut StateContext<Self>) -> Widget {
+        let theme = Theme::of(context);
+        let face = flutter! {
+            Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                    Text("Steps", style: TextStyle(fontSize: 14, color: theme.color_scheme.primary)),
+                    Text("${self.steps}", style: TextStyle(fontSize: 40, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 12),
+                    // One big target: small buttons are hard to hit on a watch.
+                    FilledButton(
+                        onPressed: () { setState(() { self.steps += 100; }); },
+                        child: const Text("+100"),
+                    ),
+                ],
+            )
+        };
+        flutter! {
+            return Scaffold(
+                backgroundColor: Colors.black,
+                body: RoundSafe { child: face },
+            );
+        }
+    }
+}

@@ -1,0 +1,30 @@
+# {{name}}
+
+{{description}}
+
+## Using it
+
+Add it to an app's `pubspec.yaml`:
+
+```yaml
+dependencies:
+  {{name}}:
+    path: ../{{name}}
+```
+
+Then `crust pub get`, and use it:
+
+```rust
+use {{name}}::*;
+```
+
+## Working on it
+
+```sh
+crust test      # run the tests in test/
+crust analyze   # check for problems
+crust format    # format the code
+```
+
+The code lives in `lib/lib.rs`. A package has no `lib/main.rs` and no platform
+folders: apps that depend on it build it for their own platforms.

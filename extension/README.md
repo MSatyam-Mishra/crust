@@ -4,10 +4,14 @@ Tooling for the Crust UI framework, in the spirit of the Flutter and Dart extens
 
 ## Features
 
-- **New Project wizard** (`Crust: New Project`). Choose a template (Flutter syntax, SwiftUI syntax or Rust builders), check the target platforms (Android, Windows, Linux, macOS; all are checked by default), then choose a folder, a name and an organization. The new project opens with `lib/main.rs` ready.
+- **New Project wizard** (`Crust: New Project`). Choose what kind of project to make — application, empty application, application with several screens, game, package, plugin, Wear OS watch app or Android TV app — then the syntax (Flutter, SwiftUI or Rust builders, for the two starter applications), the target platforms, a folder, a name and an organization. Each kind starts the platform step from the platforms it is for, and a package skips it altogether. The new project opens with its main source ready.
 - **Add platforms later** (`Crust: Add Platforms to Project`) adds any missing platform folders.
 - **Device selector** in the status bar. It lists the desktop, connected Android devices and startable emulators.
-- **Run and debug.** F5, the ▷ button in the editor title bar, or the CodeLens above `#[crust::main]` starts the app through the `crust` debug type: output goes to the Debug Console and the debug toolbar gets Restart and Stop (Android apps are stopped on the device too). "Crust: Hot Restart" saves everything and relaunches; `crust.hotRestartOnSave` does it on every save. Crust apps are compiled Rust, so a restart rebuilds incrementally — there is no stateful hot reload.
+- **Run and debug.** F5, the ▷ button in the editor title bar, or the CodeLens above `#[crust::main]` starts the app through the `crust` debug type: output goes to the Debug Console, and the app stays attached (Android apps are stopped on the device too when you stop).
+- **Hot reload and the debug tools** in the debug toolbar, like Flutter's:
+  - **Hot Reload** (`Ctrl+F5`, `Cmd+F5`) saves everything and rebuilds the changed code into a fresh run. Crust is compiled Rust, so this is a quick rebuild, not a stateful reload; `crust.hotRestartOnSave` does it on every save.
+  - **Hot Restart** (`Ctrl+Shift+F5`) throws away every widget's state and rebuilds the tree — instantly, without recompiling.
+  - **Widget Inspector**, **Performance Overlay**, and a **Debug Tools...** button with debug paint, the repaint rainbow, slow animations, a widget-tree dump, frame statistics and the window list. Their output appears in the Debug Console.
 - **Linting.** `crust analyze` runs when you save, and problems appear in the Problems panel. They include pubspec.yaml mistakes (missing assets or fonts), Android manifest mismatches and clippy lints. Rust compiler problems are hidden by default when rust-analyzer is installed, because it already reports them.
 - **Syntax highlighting** inside `flutter! { ... }` and `swift! { ... }`. It covers widgets, named arguments, `Colors.blue`/`.orange` members, `${}`/`{}` string interpolation, `$self.x` bindings and SwiftUI modifiers.
 - **pubspec.yaml** validation and completion (with the YAML extension installed). The package commands mirror Flutter:

@@ -14,6 +14,77 @@ export const PLATFORMS: Choice[] = [
   { id: 'macos', label: 'macOS', detail: 'macos/ — Info.plist and .app bundle icon' },
 ];
 
+/**
+ * The kinds of project `crust create --template` makes. `platforms` is what the
+ * CLI defaults to for that kind, and it is what the platform step starts from;
+ * `library` projects have no platform folders and no syntax choice.
+ */
+export interface TemplateChoice extends Choice {
+  platforms: string[];
+  library?: boolean;
+  /** False when the template only comes in the `flutter!` syntax. */
+  syntax?: boolean;
+}
+
+export const TEMPLATES: TemplateChoice[] = [
+  {
+    id: 'app',
+    label: 'Application',
+    detail: 'The counter app: one screen, a button and state',
+    platforms: ['android', 'windows', 'linux', 'macos'],
+    syntax: true,
+  },
+  {
+    id: 'empty',
+    label: 'Empty application',
+    detail: 'One screen that says hello, and nothing else',
+    platforms: ['android', 'windows', 'linux', 'macos'],
+    syntax: true,
+  },
+  {
+    id: 'skeleton',
+    label: 'Application with several screens',
+    detail: 'A list, a details page, settings and a theme',
+    platforms: ['android', 'windows', 'linux', 'macos'],
+  },
+  {
+    id: 'game',
+    label: 'Game',
+    detail: 'A game loop, a canvas and one-tap controls',
+    platforms: ['android', 'windows', 'linux', 'macos'],
+  },
+  {
+    id: 'package',
+    label: 'Package (a library for other apps)',
+    detail: 'No app, no platform folders: lib/lib.rs and tests',
+    platforms: [],
+    library: true,
+  },
+  {
+    id: 'plugin',
+    label: 'Plugin (a package with platform code)',
+    detail: 'One Rust API, a different body per platform',
+    platforms: [],
+    library: true,
+  },
+  {
+    id: 'wear',
+    label: 'Wearable app (Wear OS)',
+    detail: 'A round-screen layout and large tap targets',
+    platforms: ['android'],
+  },
+  {
+    id: 'tv',
+    label: 'TV app (Android TV)',
+    detail: 'Rows of cards, overscan margins, dark theme',
+    platforms: ['android'],
+  },
+];
+
+export function template(id: string): TemplateChoice {
+  return TEMPLATES.find((t) => t.id === id) ?? TEMPLATES[0];
+}
+
 export const SYNTAXES: Choice[] = [
   { id: 'flutter', label: 'Application (Flutter syntax)', detail: 'Scaffold(appBar: AppBar(...), body: Center(child: Text("Hi")))' },
   { id: 'swift', label: 'Application (SwiftUI syntax)', detail: 'VStack { Text("Hi").font(.title) }.padding()' },
@@ -57,14 +128,17 @@ export interface CreateOptions {
   platforms: string[];
   org: string;
   description?: string;
+  /** A `crust create --template` id; defaults to the application template. */
+  template?: string;
 }
 
 /** Arguments for `crust create`. */
 export function createArgs(o: CreateOptions): string[] {
-  const args = ['create', o.name, '--syntax', o.syntax, '--org', o.org];
-  if (o.platforms.length > 0) {
-    args.push('--platforms', o.platforms.join(','));
-  }
+  const chosen = template(o.template ?? 'app');
+  const args = ['create', o.name, '--template', chosen.id, '--syntax', o.syntax, '--org', o.org];
+  // A package has no platform folders, and `--platforms ""` says so explicitly
+  // rather than letting the CLI fill in its default.
+  args.push('--platforms', o.platforms.join(','));
   if (o.description) {
     args.push('--description', o.description);
   }

@@ -1,0 +1,20 @@
+// Hide the console window on Windows in release builds.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+use crust::material::*;
+
+#[crust::main]
+fn main() {
+    run_app(MyApp);
+}
+
+pub struct MyApp;
+
+impl StatelessWidget for MyApp {
+    fn build(&self, _context: &mut BuildContext) -> Widget {
+        MaterialApp::new()
+            .title("{{name}}")
+            .home(Scaffold::new().body(Center::new(Text::new("Hello, Crust!"))))
+            .into_widget()
+    }
+}

@@ -1,0 +1,59 @@
+// Hide the console window on Windows in release builds.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+//! {{description}}
+//!
+//! A starting point with more than one screen: a list that opens a details
+//! page, a settings page, and a theme the whole app shares.
+
+mod items;
+mod settings;
+
+use std::rc::Rc;
+
+use crust::material::*;
+
+use crate::items::ItemsPage;
+
+#[crust::main]
+fn main() {
+    run_app(MyApp);
+}
+
+/// The root of the app. It owns the settings, so every page sees the same
+/// theme, and a change here rebuilds the whole app.
+pub struct MyApp;
+
+impl StatefulWidget for MyApp {
+    type State = MyAppState;
+
+    fn create_state(&self) -> MyAppState {
+        MyAppState { dark: false }
+    }
+}
+
+pub struct MyAppState {
+    dark: bool,
+}
+
+impl State for MyAppState {
+    type Widget = MyApp;
+
+    fn build(&self, context: &mut StateContext<Self>) -> Widget {
+        let scheme = if self.dark {
+            ColorScheme::from_seed_dark(Colors::INDIGO)
+        } else {
+            ColorScheme::from_seed(Colors::INDIGO)
+        };
+        flutter! {
+            MaterialApp(
+                title: "{{name}}",
+                theme: ThemeData(colorScheme: scheme, useMaterial3: true),
+                home: ItemsPage {
+                    dark: self.dark,
+                    on_dark_changed: Rc::new(context.set_state_with(|s, dark| s.dark = dark)),
+                },
+            )
+        }
+    }
+}

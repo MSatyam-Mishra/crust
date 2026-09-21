@@ -22,18 +22,34 @@ test('validateOrganization', () => {
   assert.ok(logic.validateOrganization('com.1abc'));
 });
 
-test('createArgs passes selected platforms', () => {
+test('createArgs passes the template and the selected platforms', () => {
   assert.deepEqual(logic.createArgs({ name: 'app', syntax: 'swift', platforms: ['android', 'linux'], org: 'com.acme' }), [
-    'create', 'app', '--syntax', 'swift', '--org', 'com.acme', '--platforms', 'android,linux',
+    'create', 'app', '--template', 'app', '--syntax', 'swift', '--org', 'com.acme', '--platforms', 'android,linux',
   ]);
-  assert.deepEqual(logic.createArgs({ name: 'app', syntax: 'rust', platforms: [], org: 'com.acme', description: 'Hi there' }), [
-    'create', 'app', '--syntax', 'rust', '--org', 'com.acme', '--description', 'Hi there',
-  ]);
+  // A package asks for no platform folders at all, and says so.
+  assert.deepEqual(
+    logic.createArgs({ name: 'widgets', syntax: 'flutter', platforms: [], org: 'com.acme', template: 'package', description: 'Hi there' }),
+    ['create', 'widgets', '--template', 'package', '--syntax', 'flutter', '--org', 'com.acme', '--platforms', '', '--description', 'Hi there'],
+  );
 });
 
-test('platform and syntax choices match the CLI', () => {
+test('platform, syntax and template choices match the CLI', () => {
   assert.deepEqual(logic.PLATFORMS.map((p) => p.id), ['android', 'windows', 'linux', 'macos']);
   assert.deepEqual(logic.SYNTAXES.map((s) => s.id), ['flutter', 'swift', 'rust']);
+  assert.deepEqual(
+    logic.TEMPLATES.map((t) => t.id),
+    ['app', 'empty', 'skeleton', 'game', 'package', 'plugin', 'wear', 'tv'],
+  );
+  // Each kind starts the platform step from the platforms it is for.
+  assert.deepEqual(logic.template('wear').platforms, ['android']);
+  assert.deepEqual(logic.template('tv').platforms, ['android']);
+  assert.deepEqual(logic.template('package').platforms, []);
+  assert.equal(logic.template('plugin').library, true);
+  assert.equal(logic.template('game').library, undefined);
+  // Only the two starter applications offer a choice of syntax.
+  assert.deepEqual(logic.TEMPLATES.filter((t) => t.syntax).map((t) => t.id), ['app', 'empty']);
+  // An unknown id falls back to the application template.
+  assert.equal(logic.template('nope').id, 'app');
 });
 
 test('parseDevices and pickDefaultDevice', () => {

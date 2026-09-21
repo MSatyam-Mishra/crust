@@ -772,37 +772,137 @@ fn app_pid(sdk: &Sdk, serial: &str, package: &str) -> Option<String> {
     (!pid.is_empty()).then_some(pid)
 }
 
-/// Streams the app's log output (like `flutter run` stays attached) until the
-/// app exits or this process is stopped.
-fn attach_logs(sdk: &Sdk, serial: &str, package: &str) -> Result<()> {
+/// Streams the app's log output and stays attached, so the keys `crust run`
+/// prints drive the app on the device — the same session as on desktop.
+#[allow(clippy::too_many_arguments)]
+fn attach_session(
+    sdk: &Sdk,
+    serial: &str,
+    package: &str,
+    watch: bool,
+    root: &Path,
+    keys: &std::sync::mpsc::Receiver<char>,
+    pending_keys: &mut Vec<char>,
+) -> Result<crate::devtools::Action> {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+
     let Some(pid) = app_pid(sdk, serial, package) else {
         println!("The app is not running.");
-        return Ok(());
+        return Ok(crate::devtools::Action::Quit);
     };
-    println!("Streaming logs from {package} (pid {pid}). Press Ctrl+C to detach; the app keeps running.");
+    println!("Streaming logs from {package} (pid {pid}).");
     let mut logcat = Command::new(sdk.adb())
         .args(["-s", serial, "logcat", "--pid", &pid, "-v", "brief", "-s", "crust:*", "AndroidRuntime:E", "DEBUG:*"])
+        .stdout(std::process::Stdio::piped())
         .spawn()
         .context("failed to start adb logcat")?;
-    // logcat keeps waiting after the process dies, so watch the pid.
+
+    // The app prints its control port; forward it off the device so tools can
+    // reach it like a local one.
+    let device_port = Arc::new(Mutex::new(None));
+    let finished = Arc::new(AtomicBool::new(false));
+    if let Some(stdout) = logcat.stdout.take() {
+        crate::devtools::forward_output(stdout, device_port.clone(), finished.clone());
+    }
+
+    let mut watcher = crate::devtools::Watcher::new(root);
+    let mut session = None;
+    let mut forwarded: Option<u16> = None;
+    let mut action = crate::devtools::Action::Quit;
+    let mut keys_closed = false;
     loop {
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        if let Ok(Some(_)) = logcat.try_wait() {
-            break;
+        if session.is_none() {
+            if let Some(remote) = *device_port.lock().unwrap() {
+                match forward_port(sdk, serial, remote) {
+                    Ok(local) => {
+                        forwarded = Some(local);
+                        session = crate::devtools::Session::connect(local).ok();
+                        if session.is_some() {
+                            println!("\n✓ Running on {serial}. Type h for the list of keys.");
+                            crate::devtools::print_help();
+                        }
+                    }
+                    Err(e) => {
+                        println!("crust: could not reach the app's devtools ({e})");
+                        *device_port.lock().unwrap() = None;
+                    }
+                }
+            }
+        }
+        if let Some(open) = session.as_mut() {
+            // Keys are taken one at a time: whatever follows an `r` belongs to
+            // the app that comes after the rebuild.
+            let mut next = crate::devtools::Action::Continue;
+            while !pending_keys.is_empty() {
+                next = crate::devtools::handle_key(pending_keys.remove(0), open);
+                if next != crate::devtools::Action::Continue {
+                    break;
+                }
+            }
+            if next != crate::devtools::Action::Continue {
+                action = next;
+                break;
+            }
         }
         if app_pid(sdk, serial, package).as_deref() != Some(pid.as_str()) {
-            let _ = logcat.kill();
             println!("Application finished.");
             break;
         }
+        if watch && watcher.changed() {
+            println!("\nSource changed; rebuilding...");
+            action = crate::devtools::Action::Rebuild;
+            break;
+        }
+        if keys_closed {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            continue;
+        }
+        match keys.recv_timeout(std::time::Duration::from_millis(200)) {
+            // Keys typed before the app is up wait for it.
+            Ok(key) => pending_keys.push(key),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            // Standard input closed: an editor or a script has finished typing.
+            // Keep the session going — the keys it sent may still be waiting for
+            // the app to come up — until the app exits or a key ends it.
+            Err(_) => keys_closed = true,
+        }
     }
-    Ok(())
+    let _ = logcat.kill();
+    if let Some(local) = forwarded {
+        let _ = Command::new(sdk.adb()).args(["-s", serial, "forward", "--remove", &format!("tcp:{local}")]).status();
+    }
+    if action == crate::devtools::Action::Quit {
+        let _ = Command::new(sdk.adb()).args(["-s", serial, "shell", "am", "force-stop", package]).status();
+    }
+    Ok(action)
+}
+
+/// Maps a port on the device to one on this computer, and returns the local one.
+fn forward_port(sdk: &Sdk, serial: &str, device_port: u16) -> Result<u16> {
+    let out = Command::new(sdk.adb())
+        .args(["-s", serial, "forward", "tcp:0", &format!("tcp:{device_port}")])
+        .output()
+        .context("adb forward failed")?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.trim().parse::<u16>().with_context(|| format!("adb forward said: {}", text.trim()))
 }
 
 /// Builds for the connected device, installs and launches the app. With `split`,
 /// installs split APKs generated from an App Bundle, the way Google Play does.
-/// Unless `detach`, stays attached and prints the app's logs until it exits.
-pub fn run(root: &Path, spec: &Pubspec, release: bool, split: bool, serial: &str, detach: bool) -> Result<()> {
+/// Unless `detach`, stays attached: logs stream and the keys drive the app.
+#[allow(clippy::too_many_arguments)]
+pub fn run(
+    root: &Path,
+    spec: &Pubspec,
+    release: bool,
+    split: bool,
+    serial: &str,
+    detach: bool,
+    watch: bool,
+    keys: &std::sync::mpsc::Receiver<char>,
+    pending_keys: &mut Vec<char>,
+) -> Result<crate::devtools::Action> {
     let sdk = Sdk::find()?;
     let serial = serial.to_string();
     let abi = device_abi(&sdk, &serial)?;
@@ -842,14 +942,27 @@ pub fn run(root: &Path, spec: &Pubspec, release: bool, split: bool, serial: &str
     let component = format!("{package}/{}", activity_name(root));
     // Restart cleanly if an older instance is still running.
     let _ = Command::new(sdk.adb()).args(["-s", &serial, "shell", "am", "force-stop", &package]).status();
+    // The app opens its devtools port when this is set.
     run_tool(
-        Command::new(sdk.adb()).args(["-s", &serial, "shell", "am", "start", "-W", "-n", &component]),
+        Command::new(sdk.adb()).args([
+            "-s",
+            &serial,
+            "shell",
+            "am",
+            "start",
+            "-W",
+            "--es",
+            "crust_devtools",
+            "1",
+            "-n",
+            &component,
+        ]),
         "adb shell am start",
     )?;
     println!("✓ Launched {} on {serial}.", spec.name);
     if detach {
         println!("  Logs: crust logs -d {serial}");
-        return Ok(());
+        return Ok(crate::devtools::Action::Quit);
     }
-    attach_logs(&sdk, &serial, &package)
+    attach_session(&sdk, &serial, &package, watch, root, keys, pending_keys)
 }

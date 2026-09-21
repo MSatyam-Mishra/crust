@@ -18,6 +18,8 @@ import {
   PLATFORMS,
   pubspecDependencies,
   SYNTAXES,
+  template,
+  TEMPLATES,
   validateOrganization,
   validateProjectName,
 } from './logic';
@@ -160,41 +162,60 @@ async function newProject(): Promise<void> {
   if (!ensureCli()) {
     return;
   }
-  const steps = 5;
+  const steps = 6;
 
-  const syntax = await vscode.window.showQuickPick(
-    SYNTAXES.map((s) => ({ label: s.label, detail: s.detail, id: s.id })),
-    { title: `Crust: New Project (1/${steps}) — Which template?`, ignoreFocusOut: true },
+  const kind = await vscode.window.showQuickPick(
+    TEMPLATES.map((t) => ({ label: t.label, detail: t.detail, id: t.id })),
+    { title: `Crust: New Project (1/${steps}) — What kind of project?`, ignoreFocusOut: true },
   );
-  if (!syntax) {
+  if (!kind) {
     return;
   }
+  const chosen = template(kind.id);
 
-  // Target platforms: checkboxes, all selected by default (like the Flutter extension).
-  const platforms = await new Promise<string[] | undefined>((resolve) => {
-    const qp = vscode.window.createQuickPick<vscode.QuickPickItem & { id: string }>();
-    qp.title = `Crust: New Project (2/${steps}) — Select target platforms`;
-    qp.placeholder = 'Space toggles a platform, Enter continues. You can add more later with "Crust: Add Platforms".';
-    qp.canSelectMany = true;
-    qp.ignoreFocusOut = true;
-    qp.items = PLATFORMS.map((p) => ({ label: p.label, detail: p.detail, id: p.id }));
-    qp.selectedItems = qp.items;
-    let done = false;
-    qp.onDidAccept(() => {
-      done = true;
-      resolve(qp.selectedItems.map((i) => i.id));
-      qp.hide();
+  // Only the two starter applications come in all three syntaxes.
+  let syntaxId = 'flutter';
+  if (chosen.syntax) {
+    const syntax = await vscode.window.showQuickPick(
+      SYNTAXES.map((s) => ({ label: s.label, detail: s.detail, id: s.id })),
+      { title: `Crust: New Project (2/${steps}) — Which syntax?`, ignoreFocusOut: true },
+    );
+    if (!syntax) {
+      return;
+    }
+    syntaxId = syntax.id;
+  }
+
+  // Target platforms: checkboxes, starting from what this kind of project uses
+  // (like the Flutter extension). A package has none, so the step is skipped.
+  let platforms: string[] = [];
+  if (!chosen.library) {
+    const picked = await new Promise<string[] | undefined>((resolve) => {
+      const qp = vscode.window.createQuickPick<vscode.QuickPickItem & { id: string }>();
+      qp.title = `Crust: New Project (3/${steps}) — Select target platforms`;
+      qp.placeholder = 'Space toggles a platform, Enter continues. You can add more later with "Crust: Add Platforms".';
+      qp.canSelectMany = true;
+      qp.ignoreFocusOut = true;
+      qp.items = PLATFORMS.map((p) => ({ label: p.label, detail: p.detail, id: p.id }));
+      qp.selectedItems = qp.items.filter((i) => chosen.platforms.includes(i.id));
+      let done = false;
+      qp.onDidAccept(() => {
+        done = true;
+        resolve(qp.selectedItems.map((i) => i.id));
+        qp.hide();
+      });
+      qp.onDidHide(() => {
+        if (!done) {
+          resolve(undefined);
+        }
+        qp.dispose();
+      });
+      qp.show();
     });
-    qp.onDidHide(() => {
-      if (!done) {
-        resolve(undefined);
-      }
-      qp.dispose();
-    });
-    qp.show();
-  });
-  if (!platforms) {
-    return;
+    if (!picked) {
+      return;
+    }
+    platforms = picked;
   }
 
   const folders = await vscode.window.showOpenDialog({
@@ -202,7 +223,7 @@ async function newProject(): Promise<void> {
     canSelectFiles: false,
     canSelectMany: false,
     openLabel: 'Select a folder to create the project in',
-    title: `Crust: New Project (3/${steps}) — Parent folder`,
+    title: `Crust: New Project (4/${steps}) — Parent folder`,
   });
   if (!folders || folders.length === 0) {
     return;
@@ -210,9 +231,9 @@ async function newProject(): Promise<void> {
   const parent = folders[0].fsPath;
 
   const name = await vscode.window.showInputBox({
-    title: `Crust: New Project (4/${steps}) — Project name`,
+    title: `Crust: New Project (5/${steps}) — Project name`,
     prompt: 'Lowercase with underscores, e.g. my_app',
-    value: 'crust_application_1',
+    value: `crust_${kind.id === 'app' ? 'application' : kind.id}_1`,
     ignoreFocusOut: true,
     validateInput: (v) => validateProjectName(v) ?? (fs.existsSync(path.join(parent, v)) ? `A folder named "${v}" already exists there.` : undefined),
   });
@@ -221,7 +242,7 @@ async function newProject(): Promise<void> {
   }
 
   const org = await vscode.window.showInputBox({
-    title: `Crust: New Project (5/${steps}) — Organization`,
+    title: `Crust: New Project (6/${steps}) — Organization`,
     prompt: 'Reverse domain used for the Android package and macOS bundle id',
     value: vscode.workspace.getConfiguration('crust').get<string>('newProjectOrganization') || 'com.example',
     ignoreFocusOut: true,
@@ -231,7 +252,11 @@ async function newProject(): Promise<void> {
     return;
   }
 
-  const ok = await runWithProgress(`Creating Crust project ${name}...`, createArgs({ name, syntax: syntax.id, platforms, org }), parent);
+  const ok = await runWithProgress(
+    `Creating Crust project ${name}...`,
+    createArgs({ name, syntax: syntaxId, platforms, org, template: chosen.id }),
+    parent,
+  );
   if (!ok) {
     return;
   }
@@ -399,10 +424,49 @@ async function runApp(release: boolean): Promise<void> {
 
 let restarting = false;
 
-/** Saves everything and relaunches the running app (or starts it). */
-async function hotRestart(): Promise<void> {
+/**
+ * The devtools each have a key in the attached `crust run` session; these are
+ * the ones the toolbar and the command palette offer.
+ */
+export const DEVTOOLS_COMMANDS: { id: string; key: string; label: string; detail: string }[] = [
+  { id: 'crust.toggleDebugPaint', key: 'p', label: 'Debug Paint', detail: 'Outline every widget' },
+  { id: 'crust.togglePerformanceOverlay', key: 'P', label: 'Performance Overlay', detail: 'Frame times, drawn over the app' },
+  { id: 'crust.toggleInspector', key: 'i', label: 'Widget Inspector', detail: 'Tap the app to select a widget' },
+  { id: 'crust.toggleRepaintRainbow', key: 'b', label: 'Repaint Rainbow', detail: 'Colour widgets as they repaint' },
+  { id: 'crust.toggleSlowAnimations', key: 'S', label: 'Slow Animations', detail: 'Run animations five times slower' },
+  { id: 'crust.dumpWidgetTree', key: 't', label: 'Dump Widget Tree', detail: 'Print the tree to the Debug Console' },
+  { id: 'crust.frameStats', key: 'f', label: 'Frame Statistics', detail: 'Frames per second, build and paint times' },
+  { id: 'crust.showSelection', key: 'l', label: 'Show Selected Widget', detail: 'Describe what the inspector selected' },
+  { id: 'crust.listWindows', key: 'W', label: 'List Windows', detail: 'Every window the app has open' },
+];
+
+/**
+ * Types one devtools key into the running session. Returns false when no Crust
+ * app is running, or when it has not finished starting.
+ */
+async function sendDevtoolsKey(key: string): Promise<boolean> {
   const session = vscode.debug.activeDebugSession;
   if (session?.type !== DEBUG_TYPE) {
+    return false;
+  }
+  try {
+    const answer = (await session.customRequest('crust.key', { key })) as { sent?: boolean } | undefined;
+    return answer?.sent !== false;
+  } catch {
+    return false;
+  }
+}
+
+/** Runs a devtools key, and says so when there is nothing to send it to. */
+async function devtools(key: string, label: string): Promise<void> {
+  if (!(await sendDevtoolsKey(key))) {
+    void vscode.window.showWarningMessage(`Crust: start the app before using ${label}.`);
+  }
+}
+
+/** Saves everything and rebuilds the changed code into the running app. */
+async function hotReload(): Promise<void> {
+  if (vscode.debug.activeDebugSession?.type !== DEBUG_TYPE) {
     return runApp(false);
   }
   restarting = true;
@@ -411,7 +475,26 @@ async function hotRestart(): Promise<void> {
   } finally {
     restarting = false;
   }
-  await vscode.commands.executeCommand('workbench.action.debug.restart');
+  await devtools('r', 'Hot Reload');
+}
+
+/** Resets the running app's widget state, without rebuilding it. */
+async function hotRestart(): Promise<void> {
+  if (vscode.debug.activeDebugSession?.type !== DEBUG_TYPE) {
+    return runApp(false);
+  }
+  await devtools('R', 'Hot Restart');
+}
+
+/** The full list of devtools, for the toolbar's "..." button. */
+async function devtoolsMenu(): Promise<void> {
+  const pick = await vscode.window.showQuickPick(
+    DEVTOOLS_COMMANDS.map((c) => ({ label: c.label, detail: c.detail, key: c.key })),
+    { title: 'Crust: Debug Tools' },
+  );
+  if (pick) {
+    await devtools(pick.key, pick.label);
+  }
 }
 
 /** rust-analyzer needs the Cargo.toml that `crust pub get` generates from pubspec.yaml. */
@@ -580,7 +663,12 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     codeLens.refresh();
   });
   register('crust.launchEmulator', () => launchEmulator());
+  register('crust.hotReload', hotReload);
   register('crust.hotRestart', hotRestart);
+  register('crust.devtools', devtoolsMenu);
+  for (const command of DEVTOOLS_COMMANDS) {
+    register(command.id, () => devtools(command.key, command.label));
+  }
   register('crust.runInTerminal', projectCommand((project) => runInTerminal(['run', '-d', selectedDevice?.id ?? 'desktop'], project)));
   register(
     'crust.build',
@@ -700,7 +788,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         config.get<boolean>('hotRestartOnSave', false) &&
         vscode.debug.activeDebugSession?.type === DEBUG_TYPE
       ) {
-        void vscode.commands.executeCommand('workbench.action.debug.restart');
+        // The file was just saved, so the code is already on disk: reload it.
+        void devtools('r', 'Hot Reload');
       }
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => refreshProjectContext()),
