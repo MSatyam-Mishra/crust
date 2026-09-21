@@ -392,12 +392,19 @@ pub struct MediaQueryData {
     pub device_pixel_ratio: f32,
     /// Parts of the screen covered by system UI (status bar, gesture bar, notch).
     pub padding: EdgeInsets,
+    /// How many frames a second this window's display shows, e.g. 120.0.
+    pub refresh_rate: f32,
 }
 
 impl MediaQueryData {
     /// The same data with the safe-area padding removed (it has been consumed).
     pub fn remove_padding(self) -> MediaQueryData {
         MediaQueryData { padding: EdgeInsets::ZERO, ..self }
+    }
+
+    /// One frame of this display.
+    pub fn frame_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs_f32(1.0 / self.refresh_rate.clamp(20.0, 480.0))
     }
 }
 
@@ -408,7 +415,12 @@ impl MediaQuery {
         context
             .read::<MediaQueryData>()
             .map(|m| *m)
-            .unwrap_or(MediaQueryData { size: Size::ZERO, device_pixel_ratio: 1.0, padding: EdgeInsets::ZERO })
+            .unwrap_or(MediaQueryData {
+                size: Size::ZERO,
+                device_pixel_ratio: 1.0,
+                padding: EdgeInsets::ZERO,
+                refresh_rate: 60.0,
+            })
     }
 
     pub fn size_of(context: &impl ReadContext) -> Size {
@@ -418,6 +430,11 @@ impl MediaQuery {
     /// `MediaQuery.paddingOf(context)`: the safe-area insets.
     pub fn padding_of(context: &impl ReadContext) -> EdgeInsets {
         Self::of(context).padding
+    }
+
+    /// The display's refresh rate in hertz; Crust paints at this rate.
+    pub fn refresh_rate_of(context: &impl ReadContext) -> f32 {
+        Self::of(context).refresh_rate
     }
 }
 

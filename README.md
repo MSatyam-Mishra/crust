@@ -703,6 +703,82 @@ examples/
 └── settings/       swift! syntax: NavigationStack, List, Toggle, bindings
 ```
 
+## Multiple windows
+
+Desktop apps can open as many windows as they like. Each window has its own
+widget tree, its own state and its own renderer, but they all share one thread
+and one event loop, so opening a window is cheap and windows can share data
+directly — no second engine, no isolates, no serialization.
+
+```rust
+// Open a window with its own widget tree.
+let editor = WindowController::create(
+    WindowOptions::new().title("Editor").size(900.0, 600.0).center(true),
+    EditorPage { document: document.clone() },   // ordinary shared state
+);
+
+editor.set_always_on_top(true);
+editor.show();
+
+// Everything that is open, and the one this code is running in.
+for window in WindowController::all() { println!("{}", window.id()); }
+let me = WindowController::current();
+
+// Ask before a window closes, like window_manager's setPreventClose.
+me.on_close_requested(|| document.is_saved());
+```
+
+`WindowController` covers `show`, `hide`, `close`, `focus`, `center`,
+`set_title`, `set_size`, `set_position`, `set_minimum_size`, `set_resizable`,
+`set_always_on_top`, `set_fullscreen`, `set_maximized`, `set_minimized`,
+`restore`, `set_decorations`, plus `size`, `position`, `is_visible`,
+`is_focused`, `refresh_rate` and `arguments`.
+
+Windows usually share state through ordinary Rust values, but there is also a
+channel for code that prefers messages, mirroring `desktop_multi_window`'s
+`WindowMethodChannel`:
+
+```rust
+// In the window that answers:
+WindowChannel::new("notes").set_handler(|method, arguments| match method {
+    "add" => { /* … */ Ok(Json::Null) }
+    other => Err(format!("unknown method: {other}")),
+});
+
+// In another window:
+WindowChannel::new("notes").invoke(WindowController::main(), "add", json!("Hello"))?;
+```
+
+| desktop_multi_window (Dart)                  | Crust                                                |
+|----------------------------------------------|------------------------------------------------------|
+| `WindowController.create(WindowConfiguration(...))` | `WindowController::create(WindowOptions::new()…, widget)` |
+| `WindowController.fromCurrentEngine()`       | `WindowController::current()`                        |
+| `WindowController.getAll()`                  | `WindowController::all()`                            |
+| `controller.show()` / `close()` / `center()` | the same methods                                     |
+| `WindowMethodChannel('x').invokeMethod(...)` | `WindowChannel::new("x").invoke(target, ...)`        |
+| `onWindowsChanged.listen(...)`               | `WindowController::on_windows_changed(...)`          |
+| registering plugins per engine               | not needed: one engine, one thread                   |
+
+Android and iOS always have one window; `WindowController::create` says so
+instead of opening one.
+
+## Frame rate
+
+Crust paints at the refresh rate of the screen each window is on: 120 frames a
+second on a 120 Hz display, 144 on a 144 Hz one, 60 on a 60 Hz one. Nothing to
+configure — the rate is read from the monitor when a window opens and whenever
+it moves between screens, and animation frames are scheduled from it.
+
+Apps can read it too:
+
+```rust
+MediaQuery::refresh_rate_of(context)     // 120.0
+WindowController::current().refresh_rate()
+```
+
+Frames are only produced when something actually changes (a rebuild, an
+animation, a video, an incoming network response); an idle window costs nothing.
+
 ## Rendering backends
 
 Crust paints every pixel itself, through one of two backends.
@@ -840,6 +916,8 @@ Next steps, roughly in order:
 - [x] Android App Bundles, split APKs, release signing
 - [x] GPU renderer backend (wgpu + Vello), opt-in with `renderer: gpu`
       (desktop; Android still falls back to the CPU renderer)
+- [x] Multiple desktop windows, each with its own widget tree
+- [x] Frames paced by the display (120 Hz and higher)
 - [ ] Hot reload
 - [ ] Web target (render into a `<canvas>` via WebAssembly; still no DOM widgets)
 - [ ] iOS target

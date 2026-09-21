@@ -34,6 +34,8 @@ pub(crate) struct Pipeline {
     size: Size,
     scale: f32,
     safe_area: EdgeInsets,
+    /// The refresh rate of the display this window is on.
+    refresh_rate: f32,
     cursor_pos: Option<Offset>,
     hovered: Vec<(ElementId, Rc<MouseHandlers>)>,
     pressed: Option<(ElementId, Rc<TapHandlers>)>,
@@ -57,6 +59,7 @@ impl Pipeline {
             size: Size::ZERO,
             scale: 1.0,
             safe_area: EdgeInsets::ZERO,
+            refresh_rate: 60.0,
             cursor_pos: None,
             hovered: Vec::new(),
             pressed: None,
@@ -87,6 +90,14 @@ impl Pipeline {
         self.cursor_pos
     }
 
+    /// Sets the display refresh rate exposed as `MediaQuery.refreshRate`.
+    pub fn set_refresh_rate(&mut self, rate: f32) {
+        if (rate - self.refresh_rate).abs() > 0.5 {
+            self.refresh_rate = rate;
+            self.dirty = true;
+        }
+    }
+
     /// Sets the system-UI insets exposed as `MediaQuery.padding`.
     pub fn set_safe_area(&mut self, padding: EdgeInsets) {
         if padding != self.safe_area {
@@ -112,7 +123,12 @@ impl Pipeline {
         }
         self.dirty = false;
         self.frame += 1;
-        let media = MediaQueryData { size, device_pixel_ratio: scale, padding: self.safe_area };
+        let media = MediaQueryData {
+            size,
+            device_pixel_ratio: scale,
+            padding: self.safe_area,
+            refresh_rate: self.refresh_rate,
+        };
         let mut tree = build_root(&self.shared, self.frame, &self.root, media);
         tree.layout(BoxConstraints::tight(size));
         self.tree = Some(tree);

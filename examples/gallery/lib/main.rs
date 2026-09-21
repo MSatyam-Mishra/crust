@@ -7,7 +7,31 @@ use crust::material::*;
 
 #[crust::main]
 fn main() {
+    // `CRUST_DEMO_WINDOWS=2 gallery` opens the second window straight away and
+    // sends a note to the main one, so the demo runs without clicking.
+    if std::env::var("CRUST_DEMO_WINDOWS").is_ok() {
+        let notes = open_notes_window();
+        crust::spawn(async move {
+            crust::delayed(std::time::Duration::from_millis(1500)).await;
+            let note = Json::String(format!("Note from {}", notes.id()));
+            if let Err(e) = WindowChannel::new("notes").invoke(WindowController::main(), "add", note) {
+                eprintln!("could not send the note: {e}");
+            }
+        });
+    }
     run_app(GalleryApp);
+}
+
+/// Opens another window with its own widget tree and its own state.
+fn open_notes_window() -> WindowController {
+    let number = WindowController::all().len() + 1;
+    WindowController::create(
+        WindowOptions::new()
+            .title(format!("Notes {number}"))
+            .size(420.0, 320.0)
+            .center(true),
+        NotesWindow { number },
+    )
 }
 
 pub struct GalleryApp;
@@ -40,6 +64,10 @@ pub struct GalleryPageState {
     /// Progress of the download below, 0.0..=1.0.
     download: Option<f32>,
     saved_to: String,
+    /// Notes sent from the other windows.
+    notes: Vec<String>,
+    /// Set once the channel handler is registered (build takes `&self`).
+    listening: std::cell::Cell<bool>,
 }
 
 impl StatefulWidget for GalleryPage {
@@ -54,6 +82,8 @@ impl StatefulWidget for GalleryPage {
             file: String::new(),
             download: None,
             saved_to: String::new(),
+            notes: Vec::new(),
+            listening: std::cell::Cell::new(false),
         }
     }
 }
@@ -62,6 +92,20 @@ impl State for GalleryPageState {
     type Widget = GalleryPage;
 
     fn build(&self, context: &mut StateContext<'_, Self>) -> Widget {
+        if !self.listening.replace(true) {
+            let handle = context.state_handle();
+            // Notes arrive from the other windows over a channel.
+            WindowChannel::new("notes").set_handler(move |method, arguments| {
+                if method != "add" {
+                    return Err(format!("unknown method: {method}"));
+                }
+                let note = arguments.as_str().unwrap_or_default().to_string();
+                handle.set_state(move |s| s.notes.push(note));
+                Ok(Json::Null)
+            });
+            // Redraw the window count when a window opens or closes.
+            WindowController::on_windows_changed(crust::framework::mark_needs_build);
+        }
         flutter! {
             return Scaffold(
                 appBar: AppBar(
@@ -215,6 +259,24 @@ impl State for GalleryPageState {
                             ),
 
                         // ---------------------------------------------------------
+                        // Several windows, each with its own widget tree.
+                        // ---------------------------------------------------------
+                        const SizedBox(height: 24),
+                        const Text("Windows", style: TextStyle(fontSize: 20)),
+                        const SizedBox(height: 8),
+                        Row(
+                            children: <Widget>[
+                                FilledButton(
+                                    onPressed: () { open_notes_window(); },
+                                    child: const Text("Open a window"),
+                                ),
+                                const SizedBox(width: 12),
+                                Text(window_summary()),
+                            ],
+                        ),
+                        for (note in self.notes) Padding(padding: EdgeInsets.only(top: 4), child: Text(note)),
+
+                        // ---------------------------------------------------------
                         // A download with progress.
                         // ---------------------------------------------------------
                         const SizedBox(height: 24),
@@ -257,6 +319,76 @@ impl State for GalleryPageState {
                 ),
             );
         }
+    }
+}
+
+/// How many windows are open, and how fast this one is drawn.
+fn window_summary() -> String {
+    let windows = WindowController::all().len();
+    let rate = WindowController::current().refresh_rate();
+    format!("{windows} open • {rate:.0} Hz")
+}
+
+/// A second window: its own state, talking to the main window over a channel.
+pub struct NotesWindow {
+    number: usize,
+}
+
+pub struct NotesWindowState {
+    note: TextEditingController,
+}
+
+impl StatefulWidget for NotesWindow {
+    type State = NotesWindowState;
+
+    fn create_state(&self) -> NotesWindowState {
+        NotesWindowState { note: TextEditingController::with_text("Hello from another window") }
+    }
+}
+
+impl State for NotesWindowState {
+    type Widget = NotesWindow;
+
+    fn build(&self, context: &mut StateContext<'_, Self>) -> Widget {
+        let note = self.note.clone();
+        flutter! {
+            return Scaffold(
+                appBar: AppBar(title: Text("Notes ${widget.number}")),
+                body: Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Column(
+                        children: <Widget>[
+                            Text(window_summary()),
+                            const SizedBox(height: 12),
+                            TextField(controller: note.clone(), decoration: InputDecoration(labelText: "Note")),
+                            const SizedBox(height: 12),
+                            Row(
+                                children: <Widget>[
+                                    FilledButton(
+                                        onPressed: () { send_note(&note); },
+                                        child: const Text("Send to the main window"),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    TextButton(
+                                        onPressed: () { WindowController::current().close(); },
+                                        child: const Text("Close"),
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                ),
+            );
+        }
+    }
+}
+
+/// Sends the note to the main window.
+fn send_note(note: &TextEditingController) {
+    let channel = WindowChannel::new("notes");
+    let text = note.text();
+    if let Err(e) = channel.invoke(WindowController::main(), "add", Json::String(text)) {
+        eprintln!("could not send the note: {e}");
     }
 }
 

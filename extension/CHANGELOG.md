@@ -9,7 +9,7 @@
   activation so the generated `Cargo.toml` exists.
 - Highlighting for `async`, `await`, `try`/`catch`/`finally` in `flutter!` code.
 - New snippets: Dio requests, `FutureBuilder`, `DataTable`, image and file
-  pickers, network images, async callbacks.
+  pickers, network images, async callbacks, multi-window.
 
 ## 0.1.0
 

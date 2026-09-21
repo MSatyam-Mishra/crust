@@ -49,6 +49,7 @@ pub mod swiftui;
 pub mod testing;
 pub mod text;
 pub mod widgets;
+pub mod window;
 
 mod app;
 

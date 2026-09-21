@@ -60,7 +60,7 @@ pub(crate) fn set_event_loop_waker(wake: impl Fn() + Send + Sync + 'static) {
     let _ = EVENT_LOOP_WAKER.set(Box::new(wake));
 }
 
-fn wake_event_loop() {
+pub(crate) fn wake_event_loop() {
     if let Some(wake) = EVENT_LOOP_WAKER.get() {
         wake();
     }

@@ -43,7 +43,8 @@ pub use self::table::{
 };
 pub use self::scroll::{ScrollState, SingleChildScrollView};
 
-pub use crate::app::{run_app, run_app_with, WindowOptions};
+pub use crate::app::{run_app, run_app_with};
+pub use crate::window::{WindowChannel, WindowController, WindowId, WindowOptions};
 pub use crate::http::{
     json, BaseOptions, CancelToken, Dio, DioException, DioExceptionType, FormData, Headers, IntoPairs, Json,
     MultipartFile, Options, RequestOptions, Response, ResponseType,

@@ -15,7 +15,7 @@ Tooling for the Crust UI framework, in the spirit of the Flutter and Dart extens
   - Upgrade Packages, and Upgrade Packages (Major Versions)
   - List Outdated Packages
   - Add, Add Dev and Remove Dependency
-- **Snippets:** `stless`, `stful`, `stlessrs`, `swiftview`, `crustmain`, `setstate`, `set_state`, `widgettest`, `scaffold`, `column`, `row`, `padding`, `dio`, `dioget`, `asyncpressed`, `futurebuilder`, `datatable`, `pickimage`, `pickfile`, `networkimage`, `spawn`.
+- **Snippets:** `stless`, `stful`, `stlessrs`, `swiftview`, `crustmain`, `setstate`, `set_state`, `widgettest`, `scaffold`, `column`, `row`, `padding`, `dio`, `dioget`, `asyncpressed`, `futurebuilder`, `datatable`, `pickimage`, `pickfile`, `networkimage`, `spawn`, `newwindow`, `windowchannel`, `windowinvoke`.
 - **Other commands:** Build... (Windows/macOS/Linux, APK, split APKs, App Bundle), Run Tests, Format, Generate App Icons, Clean, Run Crust Doctor, Launch Emulator, Upgrade Crust SDK.
 
 ## Requirements

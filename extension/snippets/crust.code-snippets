@@ -278,5 +278,32 @@
       "    $0",
       "});"
     ]
+  },
+  "Open a window": {
+    "prefix": "newwindow",
+    "description": "Open another desktop window with its own widget tree",
+    "body": [
+      "let ${1:window} = WindowController::create(",
+      "    WindowOptions::new().title(\"${2:Second window}\").size(${3:800.0}, ${4:600.0}).center(true),",
+      "    ${5:SecondPage},",
+      ");$0"
+    ]
+  },
+  "Window channel handler": {
+    "prefix": "windowchannel",
+    "description": "Answer calls from other windows",
+    "body": [
+      "WindowChannel::new(\"${1:channel}\").set_handler(|method, arguments| match method {",
+      "    \"${2:method}\" => { $0 Ok(Json::Null) }",
+      "    other => Err(format!(\"unknown method: {other}\")),",
+      "});"
+    ]
+  },
+  "Call another window": {
+    "prefix": "windowinvoke",
+    "description": "Call a method in another window",
+    "body": [
+      "WindowChannel::new(\"${1:channel}\").invoke(${2:WindowController::main()}, \"${3:method}\", json!(${4:null}))?;$0"
+    ]
   }
 }
