@@ -69,7 +69,7 @@ impl WidgetTester {
     /// Rebuilds are repeated until the tree stops dirtying itself.
     pub fn pump(&mut self) {
         for _ in 0..16 {
-            self.pipeline.update(self.size, self.scale);
+            let _ = self.pipeline.update(self.size, self.scale);
             if !self.pipeline.needs_frame() {
                 break;
             }
@@ -97,9 +97,10 @@ impl WidgetTester {
         crate::framework::mark_needs_build();
     }
 
-    /// Rebuilds and lays out, without painting.
-    pub fn rebuild(&mut self) {
-        self.pipeline.update(self.size, self.scale);
+    /// Rebuilds and lays out, without painting. Returns whether anything
+    /// actually needed building — a frame that changes nothing does not.
+    pub fn rebuild(&mut self) -> bool {
+        self.pipeline.update(self.size, self.scale)
     }
 
     /// Paints the tree as it stands, without rebuilding it.
@@ -319,6 +320,13 @@ impl WidgetTester {
 
     pub fn window_title(&self) -> Option<String> {
         self.pipeline.window_title()
+    }
+
+    /// The colour of one pixel of the last frame, at a position in logical
+    /// pixels — for tests about what actually reached the screen, such as
+    /// whether something was clipped.
+    pub fn pixel(&self, at: Offset) -> crate::color::Color {
+        self.canvas.pixel(at)
     }
 
     /// Saves the last frame as a PNG (useful for golden tests).

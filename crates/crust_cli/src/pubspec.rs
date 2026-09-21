@@ -329,6 +329,12 @@ pub fn generate_manifest(spec: &Pubspec, target: Target) -> Result<String> {
     if let Target::Desktop { windows_resources: true, .. } = target {
         out.push_str("\n[build-dependencies]\nembed-resource = \"3\"\n");
     }
+    // A reload is a build, and on a debug build most of that build is the
+    // debug information being written out. Line tables keep backtraces
+    // readable at a fraction of the size.
+    out.push_str("\n# Built for reloading: line numbers in backtraces, without the rest of\n");
+    out.push_str("# the debug information, which is most of what a debug build writes.\n");
+    out.push_str("[profile.dev]\ndebug = \"line-tables-only\"\n");
     out.push_str("\n# Each Crust app is its own workspace root.\n[workspace]\n");
     Ok(out)
 }

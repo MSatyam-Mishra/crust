@@ -72,6 +72,48 @@ pub fn __set_window_icon(png: &'static [u8]) {
     let _ = WINDOW_ICON.set(png);
 }
 
+/// Telling the time, in a browser as well as anywhere else.
+///
+/// WebAssembly in a page has no access to the system clock, so
+/// `std::time::Instant::now()` panics there — an app that times anything works
+/// on a desktop and a phone and then stops dead in a tab. These are the same
+/// types, backed by the page's clock when the app runs in a browser:
+///
+/// ```no_run
+/// use crust::time::{Duration, Instant};
+///
+/// let started = Instant::now();
+/// let _ = started.elapsed() < Duration::from_secs(1);
+/// ```
+///
+/// `Instant` is in the prelude, so `use crust::material::*;` is enough.
+pub mod time {
+    pub use web_time::{Duration, Instant, SystemTime, SystemTimeError, UNIX_EPOCH};
+}
+
+/// Prints a line where the platform shows it.
+///
+/// `println!` reaches a terminal on a desktop and logcat on a phone, but a
+/// browser gives WebAssembly no standard output at all, so anything an app
+/// printed in a tab was simply lost. This goes to the browser's console there,
+/// and to standard output everywhere else — the same line, whatever the app is
+/// running on. [`debug_print!`](crate::debug_print) formats its arguments the
+/// way `println!` does.
+pub fn debug_print(message: &str) {
+    #[cfg(target_family = "wasm")]
+    web_sys::console::log_1(&wasm_bindgen::JsValue::from_str(message));
+    #[cfg(not(target_family = "wasm"))]
+    println!("{message}");
+}
+
+/// `println!` for apps that also run in a browser: see [`debug_print`].
+#[macro_export]
+macro_rules! debug_print {
+    ($($arg:tt)*) => {
+        $crate::debug_print(&::std::format!($($arg)*))
+    };
+}
+
 /// Marks the app's entry point: `#[crust::main] fn main() { run_app(MyApp); }`.
 /// On Android it also generates the `android_main` entry the OS calls.
 pub use crust_macros::main;

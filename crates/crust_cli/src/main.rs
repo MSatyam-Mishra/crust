@@ -595,7 +595,7 @@ fn run(release: bool, watch: bool, args: &[String]) -> Result<()> {
     let mut saved_state: Option<PathBuf> = None;
     loop {
         match run_attached(&root, release, watch, args, &keys, &mut pending, &mut saved_state)? {
-            devtools::Action::Rebuild => println!("\nRebuilding..."),
+            devtools::Action::Rebuild => println!("\nStarting the new version..."),
             _ => return Ok(()),
         }
     }
@@ -615,8 +615,15 @@ fn run_attached(
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
 
-    let mut command = Command::new("cargo");
-    command.current_dir(root).arg("run").env("CRUST_DEVTOOLS", "1");
+    if !cargo_build(root, release) {
+        bail!("the app did not build");
+    }
+    // The app runs from a copy of what was built. That leaves the original
+    // free for the next build to replace while this one is still on the
+    // screen, which is what makes a reload feel like one.
+    let binary = staged_binary(root, release)?;
+    let mut command = Command::new(&binary);
+    command.current_dir(root).env("CRUST_DEVTOOLS", "1");
     // Give the app back what the run before it kept.
     match saved_state.take() {
         Some(path) => {
@@ -626,14 +633,11 @@ fn run_attached(
             command.env_remove("CRUST_RESTORE");
         }
     }
-    if release {
-        command.arg("--release");
-    }
     if !args.is_empty() {
-        command.arg("--").args(args);
+        command.args(args);
     }
     command.stdout(std::process::Stdio::piped());
-    let mut child = command.spawn().context("failed to run cargo")?;
+    let mut child = command.spawn().with_context(|| format!("failed to run {}", binary.display()))?;
 
     let port = Arc::new(Mutex::new(None));
     let finished = Arc::new(AtomicBool::new(false));
@@ -673,6 +677,10 @@ fn run_attached(
                 }
             }
             if next != devtools::Action::Continue {
+                if next == devtools::Action::Rebuild && !cargo_build(root, release) {
+                    println!("Still running the last version that built.");
+                    continue;
+                }
                 action = next;
                 break;
             }
@@ -685,6 +693,12 @@ fn run_attached(
         }
         if watch && watcher.changed() {
             println!("\nSource changed; rebuilding...");
+            // The app stays on the screen while this runs — and stays there if
+            // it fails, so a half-finished edit costs nothing.
+            if !cargo_build(root, release) {
+                println!("Still running the last version that built.");
+                continue;
+            }
             action = devtools::Action::Rebuild;
             break;
         }
@@ -716,6 +730,45 @@ fn run_attached(
     stop_child(&mut child);
     let _ = finished;
     Ok(action)
+}
+
+/// Builds the app, showing whatever cargo has to say about it. Returns whether
+/// it built.
+fn cargo_build(root: &Path, release: bool) -> bool {
+    let mut command = Command::new("cargo");
+    command.current_dir(root).arg("build");
+    if release {
+        command.arg("--release");
+    }
+    matches!(command.status(), Ok(status) if status.success())
+}
+
+/// Copies what cargo built to a file of its own and returns that copy.
+///
+/// A running program holds its own file open, and on Windows that stops the
+/// next build from writing it at all. Running a copy leaves the build free,
+/// and the copy sits beside the original, so anything the app looks for next
+/// to itself is still there.
+fn staged_binary(root: &Path, release: bool) -> Result<PathBuf> {
+    let spec = Pubspec::load(root)?;
+    let profile = if release { "release" } else { "debug" };
+    let built = root.join("target").join(profile).join(format!("{}{}", spec.name, std::env::consts::EXE_SUFFIX));
+    if !built.is_file() {
+        bail!("cargo did not leave {} where it was expected", built.display());
+    }
+    let staged = built.with_file_name(format!("{}-running{}", spec.name, std::env::consts::EXE_SUFFIX));
+    if std::fs::copy(&built, &staged).is_ok() {
+        return Ok(staged);
+    }
+    // That copy is itself still running — an app that was not shut down — so
+    // the next one gets a name of its own.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default();
+    let fallback = built.with_file_name(format!("{}-running-{stamp}{}", spec.name, std::env::consts::EXE_SUFFIX));
+    std::fs::copy(&built, &fallback).with_context(|| format!("copying {}", built.display()))?;
+    Ok(fallback)
 }
 
 /// Ends the app and everything it started.

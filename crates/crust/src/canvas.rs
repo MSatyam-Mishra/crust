@@ -309,9 +309,12 @@ pub(crate) struct GlyphRun {
 pub struct Canvas {
     pixmap: Pixmap,
     scale: f32,
-    /// Stack of clips in logical coordinates: (bounds intersected with parents, shape rect, corner radius).
-    clips: Vec<(Rect, Rect, f32)>,
+    /// Stack of clips, in logical coordinates, innermost last.
+    clips: Vec<Clip>,
+    /// The clip stack drawn out, built only when a draw actually needs it.
     mask: Option<Mask>,
+    /// Whether `mask` describes the clips that are on the stack now.
+    mask_valid: bool,
     opacity: Vec<f32>,
     /// Offscreen groups pushed by [`Canvas::push_layer`], innermost last.
     layers: Vec<Layer>,
@@ -326,9 +329,24 @@ pub struct Canvas {
 /// The canvas state saved while painting into an offscreen group.
 struct Layer {
     pixmap: Pixmap,
-    clips: Vec<(Rect, Rect, f32)>,
+    clips: Vec<Clip>,
     mask: Option<Mask>,
+    mask_valid: bool,
     opacity: Vec<f32>,
+}
+
+/// One clip on the stack.
+#[derive(Clone, Copy)]
+struct Clip {
+    /// The clip's rectangle, already intersected with everything above it.
+    bounds: Rect,
+    /// This clip's own rectangle, which is what gets drawn into the mask.
+    shape: Rect,
+    radius: f32,
+    /// A rectangle that is inside every clip on the stack, corners included.
+    /// Anything painted within it cannot cross a clip edge, and so needs no
+    /// mask — which is most of what a screen paints.
+    safe: Rect,
 }
 
 /// A 2D affine transform in logical pixels, like Flutter's `Matrix4` for the
@@ -423,6 +441,25 @@ fn sk_color(c: Color, opacity: f32) -> tiny_skia::Color {
     tiny_skia::Color::from_rgba8(c.red(), c.green(), c.blue(), a)
 }
 
+thread_local! {
+    /// The glyphs of the run being drawn, reused from one run to the next so
+    /// that drawing text allocates nothing.
+    static RUN_GLYPHS: std::cell::Cell<Vec<text::DrawGlyph>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// The rectangle a path fits in, in logical pixels.
+fn skia_bounds(path: &tiny_skia::Path) -> Rect {
+    let b = path.bounds();
+    Rect::from_ltwh(b.left(), b.top(), b.width(), b.height())
+}
+
+/// `(v + 127) / 255`, the way blending wants it, without dividing.
+#[inline(always)]
+fn div255(v: u32) -> u32 {
+    let t = v + 128;
+    (t + (t >> 8)) >> 8
+}
+
 impl Canvas {
     pub(crate) fn new(width: u32, height: u32, scale: f32) -> Canvas {
         Canvas {
@@ -430,6 +467,7 @@ impl Canvas {
             scale,
             clips: Vec::new(),
             mask: None,
+            mask_valid: true,
             opacity: Vec::new(),
             layers: Vec::new(),
             text_log: None,
@@ -477,6 +515,27 @@ impl Canvas {
         self.pixmap.save_png(path).map_err(|e| e.to_string())
     }
 
+    /// The colour of one pixel, at a position in logical pixels. Transparent
+    /// for anything outside the canvas.
+    pub(crate) fn pixel(&self, at: Offset) -> Color {
+        let x = (at.dx * self.scale) as i64;
+        let y = (at.dy * self.scale) as i64;
+        if x < 0 || y < 0 || x >= self.pixmap.width() as i64 || y >= self.pixmap.height() as i64 {
+            return Color(0);
+        }
+        let i = (y as usize * self.pixmap.width() as usize + x as usize) * 4;
+        let data = self.pixmap.data();
+        // The frame holds colours multiplied by their alpha; a test wants the
+        // colour as it was asked for.
+        let a = data[i + 3] as u32;
+        let unpremultiply = |v: u8| match (v as u32 * 255 + a / 2).checked_div(a) {
+            Some(v) => v.min(255) as u8,
+            // Nothing was painted here, so there is no colour to recover.
+            None => 0,
+        };
+        Color::from_argb(data[i + 3], unpremultiply(data[i]), unpremultiply(data[i + 1]), unpremultiply(data[i + 2]))
+    }
+
     pub(crate) fn physical_size(&self) -> (u32, u32) {
         self.physical
     }
@@ -522,7 +581,9 @@ impl Canvas {
         if let Some(r) = tiny_skia::Rect::from_xywh(rect.left, rect.top, rect.width, rect.height) {
             let paint = self.paint(color);
             let t = self.transform();
-            self.pixmap.fill_rect(r, &paint, t, self.mask.as_ref());
+            let masked = self.needs_mask(rect);
+            let mask = if masked { self.mask.as_ref() } else { None };
+            self.pixmap.fill_rect(r, &paint, t, mask);
         }
     }
 
@@ -585,7 +646,9 @@ impl Canvas {
         if let Some(p) = path.to_skia() {
             let paint = self.paint(color);
             let t = self.transform();
-            self.pixmap.fill_path(&p, &paint, FillRule::Winding, t, self.mask.as_ref());
+            let masked = self.needs_mask(skia_bounds(&p));
+            let mask = if masked { self.mask.as_ref() } else { None };
+            self.pixmap.fill_path(&p, &paint, FillRule::Winding, t, mask);
         }
     }
 
@@ -606,7 +669,9 @@ impl Canvas {
                 ..Stroke::default()
             };
             let t = self.transform();
-            self.pixmap.stroke_path(&p, &paint, &stroke, t, self.mask.as_ref());
+            let masked = self.needs_mask(skia_bounds(&p).inflate(width));
+            let mask = if masked { self.mask.as_ref() } else { None };
+            self.pixmap.stroke_path(&p, &paint, &stroke, t, mask);
         }
     }
 
@@ -645,7 +710,9 @@ impl Canvas {
             quality: tiny_skia::FilterQuality::Bilinear,
             ..PixmapPaint::default()
         };
-        self.pixmap.draw_pixmap(0, 0, image.pixmap.as_ref(), &paint, t, self.mask.as_ref());
+        let masked = self.needs_mask(dst);
+        let mask = if masked { self.mask.as_ref() } else { None };
+        self.pixmap.draw_pixmap(0, 0, image.pixmap.as_ref(), &paint, t, mask);
     }
 
     /// Draws a laid-out paragraph. `box_width` is used for alignment.
@@ -706,11 +773,15 @@ impl Canvas {
         let embolden = if choice.fake_bold { (px / 20.0).round().max(1.0) as i32 } else { 0 };
         // Synthetic italic: shear rows by ~12° around the baseline.
         let shear_base = choice.fake_italic.then_some(base.round() as i32);
-        for glyph in &shaped.glyphs {
+        // The whole run is looked up in one go: reaching the fonts costs more
+        // than drawing a glyph does.
+        let mut run = RUN_GLYPHS.with(|r| r.take());
+        text::run_glyphs(&shaped.glyphs, px, &mut run);
+        for (glyph, drawable) in shaped.glyphs.iter().zip(run.iter()) {
             // Emoji are drawn in the font's own colours, either as a picture
             // or as coloured outlines stacked up.
-            match text::color_glyph(glyph.face, glyph.id, px) {
-                Some(text::ColorGlyph::Picture { image, size }) => {
+            match drawable {
+                text::DrawGlyph::Color(text::ColorGlyph::Picture { image, size }) => {
                     let fit = px / size.height.max(1.0) / self.scale;
                     let dst = Rect::from_ltwh(
                         x + glyph.x,
@@ -718,10 +789,9 @@ impl Canvas {
                         size.width * fit,
                         size.height * fit,
                     );
-                    self.draw_image(&image, dst);
-                    continue;
+                    self.draw_image(image, dst);
                 }
-                Some(text::ColorGlyph::Layers(layers)) => {
+                text::DrawGlyph::Color(text::ColorGlyph::Layers(layers)) => {
                     for (id, layer_color) in layers.iter() {
                         let g = text::glyph(glyph.face, *id, px);
                         let pen = (x + glyph.x) * self.scale;
@@ -741,18 +811,18 @@ impl Canvas {
                             shear_base,
                         );
                     }
-                    continue;
                 }
-                None => {}
-            }
-            let g = text::glyph(glyph.face, glyph.id, px);
-            let pen = (x + glyph.x) * self.scale;
-            let gx = (pen + g.metrics.xmin as f32).round() as i32;
-            let gy = (base + glyph.y * self.scale - g.metrics.height as f32 - g.metrics.ymin as f32).round() as i32;
-            for dx in 0..=embolden {
-                self.blend_coverage(gx + dx, gy, g.metrics.width, g.metrics.height, &g.bitmap, color, opacity, clip, shear_base);
+                text::DrawGlyph::Plain(g) => {
+                    let pen = (x + glyph.x) * self.scale;
+                    let gx = (pen + g.metrics.xmin as f32).round() as i32;
+                    let gy = (base + glyph.y * self.scale - g.metrics.height as f32 - g.metrics.ymin as f32).round() as i32;
+                    for dx in 0..=embolden {
+                        self.blend_coverage(gx + dx, gy, g.metrics.width, g.metrics.height, &g.bitmap, color, opacity, clip, shear_base);
+                    }
+                }
             }
         }
+        RUN_GLYPHS.with(|r| r.set(run));
 
         self.draw_text_decorations(x, baseline, style, color, width);
     }
@@ -827,7 +897,7 @@ impl Canvas {
 
     fn physical_clip(&self) -> (i32, i32, i32, i32) {
         let (w, h) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
-        match self.clips.last().map(|c| c.0) {
+        match self.clips.last().map(|c| c.bounds) {
             Some(r) => (
                 ((r.left * self.scale).floor() as i32).max(0),
                 ((r.top * self.scale).floor() as i32).max(0),
@@ -838,6 +908,13 @@ impl Canvas {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    /// Blends one glyph's coverage into the frame.
+    ///
+    /// This is the hottest loop in the renderer — a screen of text is a couple
+    /// of thousand of these — so it stays in integers, works a row at a time
+    /// over a slice the compiler can vectorize, and decides what is clipped
+    /// once per row instead of once per pixel.
     #[allow(clippy::too_many_arguments)]
     fn blend_coverage(
         &mut self,
@@ -851,31 +928,50 @@ impl Canvas {
         clip: (i32, i32, i32, i32),
         shear_base: Option<i32>,
     ) {
+        if w == 0 || h == 0 || coverage.len() < w * h {
+            return;
+        }
+        let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+        if alpha == 0 {
+            return;
+        }
         let stride = self.pixmap.width() as usize;
+        let (cr, cg, cb) = (color.red() as u32, color.green() as u32, color.blue() as u32);
+        // The rows of the glyph that are inside the clip.
+        let first_row = (clip.1 - y0).max(0);
+        let last_row = (clip.3 - y0).min(h as i32);
         let data = self.pixmap.data_mut();
-        let (cr, cg, cb) = (color.red() as f32, color.green() as f32, color.blue() as f32);
-        for row in 0..h as i32 {
+        for row in first_row..last_row {
             let py = y0 + row;
-            if py < clip.1 || py >= clip.3 {
+            let shift = shear_base.map(|b| ((b - py) as f32 * 0.21).round() as i32).unwrap_or(0);
+            // And the columns, once for the whole row.
+            let first_col = (clip.0 - x0 - shift).max(0);
+            let last_col = (clip.2 - x0 - shift).min(w as i32);
+            if first_col >= last_col {
                 continue;
             }
-            let shift = shear_base.map(|b| ((b - py) as f32 * 0.21).round() as i32).unwrap_or(0);
-            for col in 0..w as i32 {
-                let px = x0 + col + shift;
-                if px < clip.0 || px >= clip.2 {
-                    continue;
-                }
-                let cov = coverage[(row as usize) * w + col as usize];
+            let (first_col, last_col) = (first_col as usize, last_col as usize);
+            let coverage = &coverage[row as usize * w + first_col..row as usize * w + last_col];
+            let left = py as usize * stride + (x0 + first_col as i32 + shift) as usize;
+            let pixels = &mut data[left * 4..(left + (last_col - first_col)) * 4];
+            for (pixel, &cov) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(coverage) {
+                let cov = cov as u32;
                 if cov == 0 {
                     continue;
                 }
-                let a = cov as f32 / 255.0 * opacity;
-                let i = (py as usize * stride + px as usize) * 4;
-                let inv = 1.0 - a;
-                data[i] = (cr * a + data[i] as f32 * inv).round() as u8;
-                data[i + 1] = (cg * a + data[i + 1] as f32 * inv).round() as u8;
-                data[i + 2] = (cb * a + data[i + 2] as f32 * inv).round() as u8;
-                data[i + 3] = (255.0 * a + data[i + 3] as f32 * inv).round() as u8;
+                let a = if alpha == 255 { cov } else { div255(cov * alpha) };
+                if a == 255 {
+                    pixel[0] = cr as u8;
+                    pixel[1] = cg as u8;
+                    pixel[2] = cb as u8;
+                    pixel[3] = 255;
+                    continue;
+                }
+                let inv = 255 - a;
+                pixel[0] = div255(cr * a + pixel[0] as u32 * inv) as u8;
+                pixel[1] = div255(cg * a + pixel[1] as u32 * inv) as u8;
+                pixel[2] = div255(cb * a + pixel[2] as u32 * inv) as u8;
+                pixel[3] = div255(255 * a + pixel[3] as u32 * inv) as u8;
             }
         }
     }
@@ -887,15 +983,20 @@ impl Canvas {
 
     /// Like [`Canvas::push_clip`] with rounded corners. (Text is clipped to the bounding rect.)
     pub fn push_clip_rrect(&mut self, rect: Rect, radius: f32) {
-        let bounds = match self.clips.last() {
-            Some(prev) => prev.0.intersect(&rect),
-            None => rect,
+        // A rounded clip holds anything inside the rectangle it would fit
+        // around, corners and all, so that much is safely inside it.
+        let own_safe = if radius > 0.0 { rect.deflate(radius) } else { rect };
+        let (bounds, safe) = match self.clips.last() {
+            Some(prev) => (prev.bounds.intersect(&rect), prev.safe.intersect(&own_safe)),
+            None => (rect, own_safe),
         };
-        self.clips.push((bounds, rect, radius));
+        self.clips.push(Clip { bounds, shape: rect, radius, safe });
         if self.record(Command::PushClip { rect, radius }) {
             return;
         }
-        self.rebuild_mask();
+        // Drawing the clip out is left until something is painted that
+        // actually crosses its edge. Most frames never need it.
+        self.mask_valid = false;
     }
 
     pub fn pop_clip(&mut self) {
@@ -903,17 +1004,54 @@ impl Canvas {
         if self.record(Command::PopClip) {
             return;
         }
+        self.mask_valid = false;
+    }
+
+    /// Whether what is about to be painted has to go through the clip mask,
+    /// building the mask if it does. A shape that fits inside every clip on
+    /// the stack does not, which spares the frame a screen-sized mask.
+    fn needs_mask(&mut self, bounds: Rect) -> bool {
+        if self.clips.is_empty() {
+            return false;
+        }
+        let Some(safe) = self.clips.last().map(|c| c.safe) else { return false };
+        if bounds.left >= safe.left
+            && bounds.top >= safe.top
+            && bounds.right() <= safe.right()
+            && bounds.bottom() <= safe.bottom()
+        {
+            return false;
+        }
         self.rebuild_mask();
+        self.mask.is_some()
     }
 
     fn rebuild_mask(&mut self) {
+        if self.mask_valid {
+            return;
+        }
+        self.mask_valid = true;
         if self.clips.is_empty() {
             self.mask = None;
             return;
         }
-        let Some(mut mask) = Mask::new(self.pixmap.width(), self.pixmap.height()) else { return };
+        // The mask is as big as the screen, so it is kept and cleared rather
+        // than allocated again for every clip.
+        let (w, h) = (self.pixmap.width(), self.pixmap.height());
+        let mut mask = match self.mask.take() {
+            Some(mask) if mask.width() == w && mask.height() == h => {
+                let mut mask = mask;
+                mask.clear();
+                mask
+            }
+            _ => match Mask::new(w, h) {
+                Some(mask) => mask,
+                None => return,
+            },
+        };
         let t = self.transform();
-        for (i, (_, shape, radius)) in self.clips.iter().enumerate() {
+        for (i, &Clip { shape, radius, .. }) in self.clips.iter().enumerate() {
+            let (shape, radius) = (&shape, &radius);
             let mut p = Path::new();
             p.add_rrect(*shape, *radius);
             let Some(path) = p.to_skia() else {
@@ -953,6 +1091,7 @@ impl Canvas {
             pixmap: std::mem::replace(&mut self.pixmap, fresh),
             clips: std::mem::take(&mut self.clips),
             mask: self.mask.take(),
+            mask_valid: std::mem::replace(&mut self.mask_valid, true),
             opacity: std::mem::take(&mut self.opacity),
         };
         self.layers.push(saved);
@@ -968,6 +1107,7 @@ impl Canvas {
         let layer = std::mem::replace(&mut self.pixmap, saved.pixmap);
         self.clips = saved.clips;
         self.mask = saved.mask;
+        self.mask_valid = saved.mask_valid;
         self.opacity = saved.opacity;
         // The layer holds device pixels, so the logical transform is conjugated
         // by the device scale before it is applied.
@@ -978,6 +1118,7 @@ impl Canvas {
             quality: tiny_skia::FilterQuality::Bilinear,
             ..PixmapPaint::default()
         };
+        self.rebuild_mask();
         self.pixmap.draw_pixmap(0, 0, layer.as_ref(), &paint, device, self.mask.as_ref());
     }
 

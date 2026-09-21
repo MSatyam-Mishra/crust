@@ -39,6 +39,16 @@ use crate::geometry::{Alignment, BorderRadius, EdgeInsets, Offset, Rect, Size};
 // Curves
 // ---------------------------------------------------------------------------
 
+/// Remembers that the widget being built has read this animation, so the next
+/// move rebuilds it and nothing else.
+fn note_read(inner: &Rc<RefCell<Inner>>) {
+    if let Some(id) = crate::framework::building_element() {
+        if let Ok(mut inner) = inner.try_borrow_mut() {
+            inner.dependents.insert(id);
+        }
+    }
+}
+
 /// A mapping from linear time (0..1) to eased progress, like Flutter's `Curve`.
 /// Use the named variants or [`Curve::Cubic`] for a custom bezier.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -273,6 +283,9 @@ enum Mode {
 }
 
 struct Inner {
+    /// The elements that read this animation while they were building. They
+    /// are the ones rebuilt when it moves; everything else is left alone.
+    dependents: std::collections::HashSet<crate::framework::ElementId>,
     value: f32,
     lower: f32,
     upper: f32,
@@ -372,6 +385,7 @@ impl AnimationController {
         let value = initial.clamp(lower, upper);
         let status = if value >= upper { AnimationStatus::Completed } else { AnimationStatus::Dismissed };
         let inner = Rc::new(RefCell::new(Inner {
+            dependents: Default::default(),
             value,
             lower,
             upper,
@@ -404,6 +418,7 @@ impl AnimationController {
 
     /// The current value, between the lower and upper bounds.
     pub fn value(&self) -> f32 {
+        note_read(&self.inner);
         self.inner.borrow().value
     }
 
@@ -595,11 +610,13 @@ impl<T> Clone for Animation<T> {
 impl<T: 'static> Animation<T> {
     /// The current value.
     pub fn value(&self) -> T {
+        note_read(&self.inner);
         (self.eval)(self.inner.borrow().value)
     }
 
     /// The driving controller's raw progress, before curves and tweens.
     pub fn progress(&self) -> f32 {
+        note_read(&self.inner);
         self.inner.borrow().value
     }
 
@@ -638,6 +655,7 @@ impl Animation<f32> {
     /// An animation that never moves — a useful default before `init_state` runs.
     pub fn constant(value: f32) -> Animation<f32> {
         let inner = Rc::new(RefCell::new(Inner {
+            dependents: Default::default(),
             value,
             lower: value,
             upper: value,
@@ -833,7 +851,9 @@ pub(crate) fn advance(dt: f32) -> bool {
     });
     let mut animating = false;
     let mut changed = false;
+    let mut dependents = Vec::new();
     for inner in live {
+        dependents.push(inner.clone());
         let (status_change, running) = {
             let mut i = inner.borrow_mut();
             if !i.is_animating() {
@@ -858,7 +878,13 @@ pub(crate) fn advance(dt: f32) -> bool {
         }
     }
     if changed {
-        mark_needs_build();
+        // Only the widgets that read an animation are rebuilt. An animation
+        // nobody looks at still runs — it just costs nothing to draw.
+        for inner in &dependents {
+            for id in inner.borrow_mut().dependents.drain() {
+                crate::framework::mark_element_dirty(id);
+            }
+        }
     }
     animating
 }

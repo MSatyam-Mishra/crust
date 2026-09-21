@@ -19,6 +19,7 @@ use crate::framework::{
     StatefulWidget, Widget,
 };
 use crate::geometry::{Axis, BoxConstraints, EdgeInsets, Offset, Rect, Size};
+use crate::widgets::scroll_controller::ScrollController;
 use crate::render::{HitTarget, HitTestResult, RenderObject};
 use crate::widgets::viewport::ExtentCache;
 
@@ -48,6 +49,8 @@ pub struct ListView {
     /// A value that, when it changes, invalidates the measured item extents.
     /// Used by `separated` and by callers whose items change shape.
     shrink_wrap: bool,
+    /// Where the list is, when the app wants to know or to move it.
+    controller: Option<ScrollController>,
 }
 
 impl ListView {
@@ -61,7 +64,15 @@ impl ListView {
             scroll_direction: Axis::Vertical,
             cache_extent: DEFAULT_CACHE_EXTENT,
             shrink_wrap: false,
+            controller: None,
         }
+    }
+
+    /// Attaches a [`ScrollController`], so the app can see where the list is
+    /// and move it — Flutter's `ListView(controller: ...)`.
+    pub fn controller(mut self, controller: ScrollController) -> Self {
+        self.controller = Some(controller);
+        self
     }
 
     /// Builds `item_count` children on demand: `ListView::builder(n, |context, index| ...)`.
@@ -81,6 +92,7 @@ impl ListView {
             scroll_direction: Axis::Vertical,
             cache_extent: DEFAULT_CACHE_EXTENT,
             shrink_wrap: false,
+            controller: None,
         }
     }
 
@@ -144,6 +156,8 @@ impl ListView {
 /// The scroll position and measurements of a [`ListView`].
 pub struct ListViewState {
     offset: Rc<Cell<f32>>,
+    /// The controller's position cell, once one is attached.
+    shared_offset: RefCell<Option<Rc<Cell<f32>>>>,
     /// Shared with the render object, which fills it in during layout.
     extents: Rc<RefCell<ExtentCache>>,
     /// The viewport's extent along the scroll axis, from the previous layout.
@@ -157,9 +171,26 @@ impl StatefulWidget for ListView {
     fn create_state(&self) -> ListViewState {
         ListViewState {
             offset: Rc::new(Cell::new(0.0)),
+            shared_offset: RefCell::new(None),
             extents: Rc::new(RefCell::new(ExtentCache::new())),
             viewport: Rc::new(Cell::new(0.0)),
             counted: Cell::new(0),
+        }
+    }
+}
+
+impl ListViewState {
+    /// Starts using the controller's position cell instead of its own, so both
+    /// sides see one number.
+    fn adopt(&self, shared: Rc<Cell<f32>>) {
+        self.shared_offset.replace(Some(shared));
+    }
+
+    /// Where this list is: the controller's cell once one is attached.
+    fn position(&self) -> Rc<Cell<f32>> {
+        match self.shared_offset.borrow().clone() {
+            Some(shared) => shared,
+            None => self.offset.clone(),
         }
     }
 }
@@ -185,6 +216,22 @@ impl State for ListViewState {
         let padding = widget.padding.unwrap_or(EdgeInsets::ZERO);
         let axis = widget.scroll_direction;
 
+        // A controller keeps the position, so the app and the list are looking
+        // at the same number rather than copies of it.
+        if let Some(controller) = &widget.controller {
+            let shared = controller.position();
+            // Adopted once: after that the controller's cell *is* the position,
+            // and copying into it would undo whatever moved it.
+            if !Rc::ptr_eq(&self.position(), &shared) {
+                shared.set(self.position().get());
+                self.adopt(shared.clone());
+            }
+            let handle = context.state_handle();
+            controller.attach(Rc::new(move || handle.set_state(|_| {})));
+            let total = self.extents.borrow_mut().total();
+            controller.set_metrics(total - self.viewport.get(), self.viewport.get());
+        }
+
         if self.counted.get() != widget.item_count {
             self.extents.borrow_mut().resize(widget.item_count);
             self.counted.set(widget.item_count);
@@ -208,8 +255,9 @@ impl State for ListViewState {
             (0, all, 0.0)
         } else {
             let mut cache = self.extents.borrow_mut();
-            let start = (self.offset.get() - widget.cache_extent).max(0.0);
-            let end = self.offset.get() + viewport + widget.cache_extent;
+            let position = self.position();
+            let start = (position.get() - widget.cache_extent).max(0.0);
+            let end = position.get() + viewport + widget.cache_extent;
             let first = cache.index_at(start);
             let last = cache.index_at(end);
             let leading = cache.offset_of(first);
@@ -219,13 +267,14 @@ impl State for ListViewState {
             (first, children, leading)
         };
 
-        let offset = self.offset.clone();
+        let offset = self.position();
         let extents = self.extents.clone();
         let viewport_cell = self.viewport.clone();
         let handle = context.state_handle();
         let scroll_extents = self.extents.clone();
         let scroll_viewport = self.viewport.clone();
-        let scroll_offset = self.offset.clone();
+        let scroll_offset = self.position();
+        let scrolled = widget.controller.clone();
         let on_scroll = Rc::new(move |delta: f32| {
             let max = (scroll_extents.borrow_mut().total() - scroll_viewport.get()).max(0.0);
             let next = (scroll_offset.get() + delta).clamp(0.0, max);
@@ -233,6 +282,10 @@ impl State for ListViewState {
                 scroll_offset.set(next);
                 // The window of visible items moved, so rebuild.
                 handle.set_state(|_| {});
+                if let Some(controller) = &scrolled {
+                    controller.set_metrics(max, scroll_viewport.get());
+                    controller.report_offset();
+                }
             }
         });
 

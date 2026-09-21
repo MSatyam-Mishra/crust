@@ -17,7 +17,6 @@ crust_macros = { path = "../crust_macros", version = "0.1.0" }
 winit = "0.30"
 softbuffer = "0.4"
 tiny-skia = "0.11"
-fontdue = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
@@ -46,7 +45,7 @@ accesskit_winit = "0.34"
 # The browser: winit draws into a canvas, and the clock comes from the page.
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["Document", "Window", "Element", "HtmlElement", "HtmlCanvasElement", "CssStyleDeclaration"] }
+web-sys = { version = "0.3", features = ["console", "CanvasRenderingContext2d", "Document", "Window", "Element", "HtmlElement", "HtmlCanvasElement", "ImageData", "CssStyleDeclaration"] }
 console_error_panic_hook = "0.1"
 getrandom = { version = "0.3", features = ["wasm_js"] }
 accesskit_winit = "0.34.0"
@@ -54,3 +53,6 @@ accesskit_winit = "0.34.0"
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30", features = ["android-native-activity"] }
 jni = "0.21"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_UI_Accessibility", "Win32_Foundation"] }

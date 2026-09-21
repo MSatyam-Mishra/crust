@@ -166,3 +166,98 @@ pub(crate) fn set_input_method(shown: bool) {
 pub(crate) fn take_ime_events() -> Vec<crate::input::ImeEvent> {
     crate::ime_android::take_events()
 }
+
+/// One locked window buffer, as `ANativeWindow_lock` fills it in.
+#[repr(C)]
+struct WindowBuffer {
+    width: i32,
+    height: i32,
+    /// The row length in *pixels*, which can be larger than the width.
+    stride: i32,
+    format: i32,
+    bits: *mut c_void,
+    reserved: [u32; 6],
+}
+
+#[link(name = "android")]
+extern "C" {
+    fn ANativeWindow_setBuffersGeometry(window: *mut c_void, width: i32, height: i32, format: i32) -> c_int;
+    fn ANativeWindow_lock(window: *mut c_void, buffer: *mut WindowBuffer, bounds: *mut c_void) -> c_int;
+    fn ANativeWindow_unlockAndPost(window: *mut c_void) -> c_int;
+}
+
+/// `WINDOW_FORMAT_RGBX_8888`: red, green, blue, unused — one byte each, in that
+/// order, which is exactly how a painted frame already sits in memory.
+const FORMAT_RGBX_8888: i32 = 2;
+/// `WINDOW_FORMAT_RGBA_8888`: the same layout, with the alpha byte honoured.
+const FORMAT_RGBA_8888: i32 = 1;
+
+thread_local! {
+    /// The size the window's buffers were last asked for, so the geometry is
+    /// only set when it actually changes.
+    static GEOMETRY: std::cell::Cell<(i32, i32)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+fn native_window(window: &winit::window::Window) -> Option<*mut c_void> {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::AndroidNdk(handle) => Some(handle.a_native_window.as_ptr()),
+        _ => None,
+    }
+}
+
+/// Puts a painted frame on the screen, and says whether it managed to.
+///
+/// The portable path copies the frame into a screen-sized buffer of its own,
+/// converts every pixel into it, and then converts every pixel again on the way
+/// to the window — three passes over ten megabytes, every frame. A frame is
+/// already in the layout the window wants, so here each row is one copy.
+pub(crate) fn present(window: &winit::window::Window, pixels: &[u8], width: u32, height: u32) -> bool {
+    let Some(native) = native_window(window) else { return false };
+    let (w, h) = (width as i32, height as i32);
+    if w <= 0 || h <= 0 {
+        return false;
+    }
+    unsafe {
+        if GEOMETRY.with(|g| g.get()) != (w, h) {
+            if ANativeWindow_setBuffersGeometry(native, w, h, FORMAT_RGBX_8888) != 0 {
+                return false;
+            }
+            GEOMETRY.with(|g| g.set((w, h)));
+        }
+        let mut buffer = WindowBuffer {
+            width: 0,
+            height: 0,
+            stride: 0,
+            format: 0,
+            bits: std::ptr::null_mut(),
+            reserved: [0; 6],
+        };
+        // The window is not always ready — it is being resized, or the activity
+        // is going away — and then the frame is simply dropped.
+        if ANativeWindow_lock(native, &mut buffer, std::ptr::null_mut()) != 0 {
+            return false;
+        }
+        let usable = matches!(buffer.format, FORMAT_RGBX_8888 | FORMAT_RGBA_8888)
+            && !buffer.bits.is_null()
+            && buffer.stride >= buffer.width;
+        if !usable {
+            ANativeWindow_unlockAndPost(native);
+            // A window that hands back some other layout is left to the
+            // portable path, which converts pixel by pixel.
+            GEOMETRY.with(|g| g.set((0, 0)));
+            return false;
+        }
+        let rows = buffer.height.min(h).max(0) as usize;
+        let row_pixels = buffer.width.min(w).max(0) as usize;
+        let src_row = width as usize * 4;
+        let dst_row = buffer.stride as usize * 4;
+        for y in 0..rows {
+            let src = pixels.as_ptr().add(y * src_row);
+            let dst = (buffer.bits as *mut u8).add(y * dst_row);
+            std::ptr::copy_nonoverlapping(src, dst, row_pixels * 4);
+        }
+        ANativeWindow_unlockAndPost(native);
+    }
+    true
+}

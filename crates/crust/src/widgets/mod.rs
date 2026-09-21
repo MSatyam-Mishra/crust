@@ -12,6 +12,7 @@ mod icon;
 mod layout;
 mod list;
 mod scroll;
+mod scroll_controller;
 mod table;
 mod viewport;
 
@@ -42,6 +43,7 @@ pub use self::table::{
     TableCell, TableCellVerticalAlignment, TableColumnWidth, TableRow,
 };
 pub use self::scroll::{ScrollState, SingleChildScrollView};
+pub use self::scroll_controller::ScrollController;
 
 pub use crate::app::{run_app, run_app_with};
 pub use crate::window::{WindowChannel, WindowController, WindowId, WindowOptions};
@@ -61,6 +63,8 @@ pub use crate::animation::{
     Animation, AnimationController, AnimationStatus, ColorTween, Curve, CurvedAnimation, Curves, Lerp, Tween,
 };
 pub use crate::assets::RootBundle;
+/// The clock that also works in a browser; see [`crust::time`](crate::time).
+pub use crate::time::Instant;
 pub use crate::services::Clipboard;
 pub use crate::canvas::{Canvas, ImageData, Matrix, Path};
 pub use crate::children;

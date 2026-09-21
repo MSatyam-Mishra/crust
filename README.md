@@ -809,18 +809,153 @@ reads it.
 
 A change costs what it changed, not what is on the screen. `set_state` rebuilds
 the widget that called it and lays out the path from the root down to it;
-everything else keeps the render objects and the sizes it already had.
+everything else keeps the render objects and the sizes it already had. A frame
+in which nothing changed is not drawn at all.
 
 Measured on a 120-row list of icons and two-line text
 ([performance_test.rs](crates/crust/tests/performance_test.rs)):
 
-| Frame                                   | Cost            |
-|-----------------------------------------|-----------------|
-| Rebuild the whole screen                 | 0.30 ms         |
-| `set_state` in one row                   | 0.04 ms         |
-| The same screen with no text in it        | 0.25 ms         |
+| Frame                                     | Cost      |
+|-------------------------------------------|-----------|
+| Rebuild the whole screen                  | 0.11 ms   |
+| Paint it                                  | 0.24 ms   |
+| `set_state` in one row                    | 0.007 ms  |
+| Rebuild the same screen with no text in it| 0.09 ms   |
 
-Two things make that work:
+### The same app, in Flutter and in Crust
+
+One app — a 500-row list of icons and two-line text, with an animation running
+and a counter changing every frame — written twice, once with Flutter 3.44 and
+once with Crust, and then run on each platform in turn: Windows against
+Windows, Android against Android, Chrome against Chrome. Both apps walk through
+the same phases (idle, animating, scrolling a 500-row list, then quiet) and
+report their own build and raster times; CPU and memory come from the operating
+system. CPU is a percentage of one core.
+
+**Windows** — release builds, same machine. Startup is timed from the process
+starting to its window being on the screen.
+
+|                                 | Crust       | Flutter  |
+|---------------------------------|-------------|----------|
+| App on disk                     | **4.5 MB**  | 27.0 MB  |
+| Launch to a window with content | **65 ms**   | 277 ms   |
+| Memory, idle                    | **26 MB**   | 82 MB    |
+| Memory, peak while scrolling    | **28 MB**   | 153 MB   |
+| Threads                         | **8**       | 89       |
+| CPU, animating                  | **9.4 %**   | 15.9 %   |
+| CPU, scrolling                  | **9.0 %**   | 41.1 %   |
+| CPU, on the screen doing nothing| **0.0 %**   | 0.6 %    |
+| Frames per second, animating    | 60          | 60       |
+| Frames per second, scrolling    | **60**      | 52       |
+| Build per frame, animating      | **0.14 ms** | 1.45 ms  |
+| Build per frame, scrolling      | **0.16 ms** | 4.33 ms  |
+| Raster per frame                | 0.58 ms     | **0.48 ms** |
+| Raster per frame (GPU backend)  | **0.03 ms** | 0.48 ms  |
+| A code change reaching the screen | 2.8 s     | **0.4 s** |
+
+**Android** — the same emulator (x86-64, Android 17), release builds, started
+the way the launcher starts them. Memory is what the kernel reports as
+resident; the line below it is what the system's own `meminfo` totals up.
+
+|                                  | Crust        | Flutter   |
+|----------------------------------|--------------|-----------|
+| APK                              | **2.3 MB**   | 16.3 MB   |
+| APK for a phone (arm64)          | **2.0 MB**   | 14.9 MB   |
+| Launch (`am start -W`)           | **369 ms**   | 1583 ms   |
+| Memory, idle                     | **24 MB**    | 28 MB     |
+| Memory, peak while scrolling     | **24 MB**    | 46 MB     |
+| Memory, as the system counts it  | **37 MB**    | 88 MB     |
+| Threads                          | **23**       | 34        |
+| CPU, animating                   | 71.1 %       | **71.0 %** |
+| CPU, scrolling                   | 71.3 %       | **70.5 %** |
+| CPU, on the screen doing nothing | **0.0 %**    | **0.0 %** |
+| Frames per second                | 31           | 31        |
+| Build per frame, animating       | **0.78 ms**  | 7.38 ms   |
+| Build per frame, scrolling       | **0.77 ms**  | 13.13 ms  |
+| Raster per frame                 | **9.7 ms**   | 21.3 ms   |
+
+The emulator draws its screen in software, so neither app gets past about 30
+frames a second there and both spend the same to do it: what differs is what
+each one spends per frame getting there.
+
+**Chrome** — the same browser, release web builds, served from the same local
+server with nothing coming from a CDN. Memory is the working set of the
+renderer and GPU processes, most of which is the browser itself.
+
+|                                  | Crust       | Flutter   |
+|----------------------------------|-------------|-----------|
+| What the browser downloads       | **3.5 MB**  | 7.5 MB    |
+| Page load to the first frame     | **409 ms**  | 796 ms    |
+| Frames per second, animating     | 60          | **65**    |
+| Frames per second, scrolling     | **60**      | 45        |
+| CPU, animating                   | **34 %**    | 70 %      |
+| CPU, scrolling                   | **34 %**    | 97 %      |
+| Build per frame, animating       | **0.28 ms** | 5.15 ms   |
+| Build per frame, scrolling       | **0.27 ms** | 13.61 ms  |
+| Raster per frame                 | 1.5 ms      | **0.49 ms** |
+| Memory, peak                     | 728 MB      | **644 MB** |
+
+Where Flutter wins: **the inner loop** — Dart's VM patches running code in
+under half a second, where Crust builds and restarts the app; it keeps its
+state and the old version stays on the screen while the new one builds, but a
+change still takes a couple of seconds to arrive. And **raster**, which is the
+price of drawing on the processor rather than the graphics card: level on
+Windows, a millisecond behind in a browser, and ahead only where the machine
+has no real graphics card to use. Crust's GPU backend (`renderer: gpu`) draws
+the Windows frame in 0.03 ms, at the cost of a bigger binary (12 MB) and more
+memory (150 MB), so it is opt-in.
+
+Everything else — size, startup, memory, and the CPU an app spends while it is
+running — is where a compiled framework with no engine to start shows. Building
+a frame is the clearest of them: the same screen costs Crust a sixth of a
+millisecond where Flutter spends four, and that is most of the difference in
+what the two spend to scroll the same list.
+
+### What the comparison changed
+
+Measuring the same app against Flutter on three platforms found eight things
+wrong with Crust, all of them now fixed:
+
+* **A phone's and a page's frames went the long way round.** Every frame was
+  copied into a screen-sized buffer, converted pixel by pixel, and converted
+  again on the way to the window — three passes over ten megabytes, sixty times
+  a second. A frame is already laid out the way the window and the canvas want
+  it, so it now goes straight in: on Android 17 frames a second became 30, and
+  peak memory fell from 44 MB to 24 MB.
+* **A page was paced by the wrong clock.** Crust asked to be woken one frame
+  after the last one, which in a browser is a timer that lands between the
+  frames the browser actually draws: 38 frames a second where 60 were there for
+  the taking. In a browser the page now keeps the clock.
+* **An app that had stopped animating went on asking for frames.** The flag
+  saying something was moving was only cleared by a frame that drew something,
+  so an app whose last animation had ended woke sixty times a second forever to
+  decide there was nothing to do. An idle app now costs nothing at all.
+* **Frames drifted.** Each one was scheduled a frame's length after the last
+  one *started*, so a frame that ran long pushed the next one back and sixty
+  frames a second came out as fifty-nine. They are now due on a fixed grid.
+* **Drawing text spent more time looking up glyphs than drawing them.** Every
+  glyph took a lock on the font system, asked twice whether it was an emoji,
+  and blended its pixels in floating point. Fonts are now asked once per run of
+  text, a font that has no colour in it is never asked about colour, and
+  blending is integer arithmetic over whole rows.
+* **Every clip drew itself out.** Pushing or popping a clip built a
+  screen-sized mask, even for a plain rectangle that nothing overflowed. A clip
+  is now drawn only when something actually crosses its edge, which on a screen
+  of text is never. Together with the blending, a frame of the benchmark's
+  screen went from 1.11 ms to 0.40 ms.
+* **A rebuild took the app off the screen.** `crust run` stopped the app, built,
+  and started it again, so a code change meant two seconds of nothing. It now
+  builds while the old version is still running and swaps at the end — and if
+  the build fails, the app that is running stays up instead of disappearing
+  with the error.
+* **An app could not speak in a tab, or ask the time in one.** `println!` has
+  nowhere to go in WebAssembly, and `std::time::Instant::now()` panics there, so
+  an app that timed anything died on its first frame in a browser.
+  `crust::debug_print!` prints where the platform shows it,
+  `crust::time::Instant` is a clock that works in a page, and the panic a
+  browser causes by itself now says which one to use.
+
+Three things make that work:
 
 * **Elements keep what they built.** A `StatefulWidget` is an identity in the
   tree that owns its subtree, so it can be rebuilt on its own and spliced back
@@ -829,6 +964,10 @@ Two things make that work:
 * **Layout is remembered.** An element asked for the same size it was asked for
   last time, with nothing changed below it, answers from what it worked out
   before instead of laying out its subtree again.
+* **Frames are paced by the display, and only drawn when they differ.** An
+  animation that is running rebuilds the widgets that read it and nobody else;
+  if that is nobody, the frame is skipped altogether, which is why an idle app
+  uses no measurable processor time.
 
 Text is the expensive part of layout — every word has to be measured — so
 paragraphs are laid out once and shared by everything that draws the same text,
@@ -861,6 +1000,12 @@ Crust is compiled, so `r` rebuilds the changed code (usually a second or two)
 and starts the app again; `R` throws away every `State` and rebuilds the tree
 in place, without recompiling. `crust run --watch` does the `r` for you
 whenever a source file changes.
+
+The app you are looking at stays on the screen while the new one builds, and
+only makes way once there is something to replace it with — about half a
+second, against the two seconds of nothing that stopping first would cost. A
+build that fails changes nothing at all: the errors are printed and the app
+that is running, the last one that built, stays up.
 
 ### Keeping state across a reload
 
@@ -1037,6 +1182,22 @@ build web` says so if it is missing.
 `crust create . --platforms web` adds a `web/` folder with the page the app is
 loaded by, to change the title, the background, or anything else around the
 canvas. Without one, the build writes a plain page of its own.
+
+Two things a page does not give WebAssembly are a standard output and a clock,
+so two habits from a desktop app end badly there: `println!` goes nowhere, and
+`std::time::Instant::now()` panics. Crust has one of each that works on every
+platform, including a browser:
+
+```rust
+use crust::time::Instant;              // also in the prelude
+
+let started = Instant::now();
+crust::debug_print!("drew in {:?}", started.elapsed());
+```
+
+`debug_print!` reaches the terminal on a desktop, logcat on a phone and the
+console in a browser. If an app does call `std::time::Instant` in a page, the
+panic says which one to use instead.
 
 What is not there yet in a browser: HTTP requests, file and image pickers, the
 clipboard, extra windows, the debug tools' control port, and the accessibility

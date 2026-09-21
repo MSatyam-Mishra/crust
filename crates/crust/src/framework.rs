@@ -42,6 +42,31 @@ pub(crate) type WeakImeHandler = Weak<dyn Fn(&crate::input::ImeEvent)>;
 
 thread_local! {
     static NEEDS_BUILD: Cell<bool> = const { Cell::new(false) };
+    /// The element being built right now — the nearest one that can be rebuilt
+    /// on its own. Anything read during its build (an animation's value, say)
+    /// knows who to tell when it changes.
+    static BUILDING: Cell<Option<ElementId>> = const { Cell::new(None) };
+    /// Elements that something outside a build asked to rebuild. Drained by
+    /// the engine at the start of the next frame.
+    static DIRTY: RefCell<Vec<ElementId>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The element currently being built, if a build is in progress.
+///
+/// Used by things a widget can read and that change later — animations — so
+/// they can rebuild exactly the widgets that looked at them.
+pub fn building_element() -> Option<ElementId> {
+    BUILDING.with(|b| b.get())
+}
+
+/// Asks for one element to be rebuilt on the next frame, from anywhere.
+pub fn mark_element_dirty(id: ElementId) {
+    DIRTY.with(|d| d.borrow_mut().push(id));
+}
+
+/// Hands the engine the elements that asked to be rebuilt since the last frame.
+pub(crate) fn take_dirty_elements() -> Vec<ElementId> {
+    DIRTY.with(|d| std::mem::take(&mut *d.borrow_mut()))
 }
 
 /// Schedules a rebuild of the whole widget tree on the next frame.
@@ -560,7 +585,11 @@ impl AppShared {
                 depth: depth + 1,
                 tracked_parent: Some(id),
             };
+            // As in `build_child`: what this element reads while it builds is
+            // what brings it back when that changes.
+            let was_building = BUILDING.with(|b| b.replace(Some(id)));
             let rebuilt = config.build_render(&mut cx);
+            BUILDING.with(|b| b.set(was_building));
             // The parent still points at this cell, so the new subtree is in
             // the tree the moment it is put there.
             {
@@ -860,7 +889,11 @@ impl BuildContext {
         if tracked {
             self.tracked_parent = Some(id);
         }
+        // Whatever this widget reads while it builds belongs to the nearest
+        // element that can be rebuilt by itself.
+        let was_building = BUILDING.with(|b| b.replace(self.tracked_parent));
         let built = widget.inner.clone().build_render(self);
+        BUILDING.with(|b| b.set(was_building));
         self.id = parent;
         self.depth = depth;
         self.scope = scope.clone();

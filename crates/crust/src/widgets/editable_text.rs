@@ -235,7 +235,7 @@ impl TextEditingController {
             let composing_len = text.chars().count();
             value.composing = (composing_len > 0).then_some(TextRange::new(start, start + composing_len));
             let caret = if cursor > 0 {
-                start + composing_len + (cursor as usize - 1).min(usize::MAX)
+                start + composing_len + (cursor as usize - 1)
             } else {
                 start.saturating_sub((-cursor) as usize)
             };

@@ -74,6 +74,17 @@ pub fn run_app<M>(app: impl IntoWidget<M>) {
 
 /// Like [`run_app`] with custom window options.
 pub fn run_app_with<M>(options: WindowOptions, app: impl IntoWidget<M>) {
+    let trace_start = Instant::now();
+    let trace = std::env::var_os("CRUST_TRACE_STARTUP").is_some();
+    macro_rules! mark {
+        ($what:expr) => {
+            if trace {
+                eprintln!("[startup] {} at {:.1} ms", $what, trace_start.elapsed().as_secs_f64() * 1000.0);
+            }
+        };
+    }
+    mark!("entered run_app");
+    warm_up_accessibility();
     #[cfg(target_os = "android")]
     let event_loop = {
         use winit::platform::android::EventLoopBuilderExtAndroid;
@@ -109,6 +120,7 @@ pub fn run_app_with<M>(options: WindowOptions, app: impl IntoWidget<M>) {
             Err(e) => eprintln!("crust: could not open the devtools port: {e}"),
         }
     }
+    mark!("event loop ready");
     let first = NewWindow { id: window::next_id(), options, app: app.into_widget() };
     #[allow(unused_mut)]
     let mut runner = Runner {
@@ -127,6 +139,44 @@ pub fn run_app_with<M>(options: WindowOptions, app: impl IntoWidget<M>) {
     }
     #[cfg(not(target_family = "wasm"))]
     event_loop.run_app(&mut runner).expect("crust: event loop terminated with an error");
+}
+
+/// Starts loading the platform's accessibility stack in the background.
+///
+/// Windows loads it the first time anything touches it, and that takes about
+/// as long as everything else at startup put together. Nothing here waits for
+/// it: the window, the first build and the first frame carry on while it loads,
+/// and the adapter that needs it is created afterwards.
+#[cfg(windows)]
+fn warm_up_accessibility() {
+    std::thread::Builder::new()
+        .name("crust-a11y-warmup".into())
+        .spawn(|| {
+            use windows_sys::Win32::UI::Accessibility::{UiaLookupId, AutomationIdentifierType_Property};
+            // The cheapest call that makes Windows load and start UI Automation.
+            // It is process-wide, so the adapter created on the UI thread a few
+            // milliseconds later finds it ready.
+            const CONTROL_TYPE_PROPERTY: windows_sys::core::GUID = windows_sys::core::GUID::from_u128(
+                0x673f_9e1f_36d9_4cc3_adcb_af28_3c4f_ad09,
+            );
+            unsafe { UiaLookupId(AutomationIdentifierType_Property, &CONTROL_TYPE_PROPERTY) };
+        })
+        .ok();
+}
+
+#[cfg(not(windows))]
+fn warm_up_accessibility() {}
+
+/// Prints how far into startup something happened. Set `CRUST_TRACE_STARTUP`
+/// to see where an app's first frame goes.
+fn startup_mark(what: &str) {
+    use std::sync::OnceLock;
+    static START: OnceLock<Instant> = OnceLock::new();
+    if std::env::var_os("CRUST_TRACE_STARTUP").is_none() {
+        return;
+    }
+    let start = START.get_or_init(Instant::now);
+    eprintln!("[startup] {what} at {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
 }
 
 /// Whether the GPU backend should be used: on by default when the `gpu`
@@ -180,9 +230,16 @@ struct WindowState {
     last_safe_area: Option<EdgeInsets>,
     /// Something painted in the last frame asked for another frame.
     animating: bool,
+    /// Whether a frame has ever reached this window.
+    painted_once: bool,
+    /// Whether the window has been put on screen yet.
+    shown: bool,
     /// One frame of this window's display, from its refresh rate.
     frame_interval: Duration,
     last_frame: Option<Instant>,
+    /// When the next frame is due, kept on the display's own grid rather than
+    /// counted from when the last frame happened to start.
+    next_deadline: Option<Instant>,
     /// Tells the platform's screen readers what is on this window. `None` until
     /// the window exists; it does nothing until something asks it to.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -222,8 +279,11 @@ impl WindowState {
             keyboard_shown: false,
             last_safe_area: None,
             animating: false,
+            painted_once: false,
+            shown: false,
             frame_interval: DEFAULT_FRAME_INTERVAL,
             last_frame: None,
+            next_deadline: None,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             accessibility: None,
             surface_error: None,
@@ -256,6 +316,23 @@ impl WindowState {
         }
     }
 
+    /// Shows the window once it has something in it. Does nothing on a window
+    /// the app asked to keep hidden, or after the first time.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn show_when_ready(&mut self) {
+        if self.shown || self.options.hidden_at_launch {
+            return;
+        }
+        self.shown = true;
+        if let Some(window) = &self.window {
+            window.set_visible(true);
+            startup_mark("window shown, with the first frame in it");
+        }
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    fn show_when_ready(&mut self) {}
+
     /// Gives the canvas the whole page, and keeps it that way.
     #[cfg(target_family = "wasm")]
     fn follow_page_size(&mut self) {
@@ -280,19 +357,29 @@ impl WindowState {
         }
     }
 
-    /// When the next animation frame is due.
-    fn next_frame(&self) -> Option<Instant> {
-        if !self.animating || self.window.is_none() {
+    /// Whether this window has a frame to draw: something changed, or an
+    /// animation is running.
+    fn wants_frame(&mut self) -> bool {
+        self.window.is_some() && (self.pipeline.needs_frame() || self.animating)
+    }
+
+    /// When the next frame may be drawn.
+    ///
+    /// Never sooner than one frame of this window's display after the last one:
+    /// a 60 Hz screen cannot show more than 60 frames a second, and drawing
+    /// them anyway only spends battery.
+    fn next_frame(&mut self) -> Option<Instant> {
+        if !self.wants_frame() {
             return None;
         }
-        Some(match self.last_frame {
-            Some(last) => last + self.frame_interval,
-            None => Instant::now(),
-        })
+        Some(self.next_deadline.unwrap_or_else(Instant::now))
     }
 
     fn draw_frame(&mut self) {
         self.paint_frame();
+        // However the frame was drawn — on the GPU or the CPU — the window can
+        // now be shown with something in it.
+        self.show_when_ready();
         // The frame that was just painted described itself on the way past;
         // hand that description to the platform.
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -311,13 +398,36 @@ impl WindowState {
             return;
         };
         self.scale = window.scale_factor() as f32;
-        self.last_frame = Some(Instant::now());
+        let now = Instant::now();
+        self.last_frame = Some(now);
+        // Frames are due on a fixed grid: one that took a moment longer than
+        // its share does not push the next one back, so sixty frames a second
+        // really are sixty and not fifty-nine.
+        self.next_deadline = Some(match self.next_deadline {
+            Some(previous) if previous + self.frame_interval > now => previous + self.frame_interval,
+            // Behind by a frame or more (or just back from being idle): start
+            // the grid again from here rather than trying to catch up.
+            _ => now + self.frame_interval,
+        });
         let logical = Size::new(physical.width as f32 / self.scale, physical.height as f32 / self.scale);
         if let Some(padding) = safe_area {
             self.pipeline.set_safe_area(padding);
         }
         let id = self.id;
-        window::with_current(id, || self.pipeline.update(logical, self.scale));
+        startup_mark("frame: building");
+        let changed = window::with_current(id, || self.pipeline.update(logical, self.scale));
+        startup_mark("frame: built");
+        // Whether anything is still animating is decided here, before the
+        // frame is given up on: an app whose last animation has stopped has to
+        // notice, or it goes on asking for frames it does not draw and never
+        // lets the thread sleep.
+        self.animating = crate::runtime::take_animation_request();
+        // Nothing changed and the window already has a frame on it: there is
+        // nothing to draw. An animation nobody is watching costs this much.
+        if !changed && self.painted_once {
+            return;
+        }
+        self.painted_once = true;
 
         let title = self.pipeline.window_title();
         if title.is_some() && title != self.title {
@@ -339,7 +449,22 @@ impl WindowState {
             _ => Canvas::new(w.get(), h.get(), self.scale),
         };
         window::with_current(id, || self.pipeline.paint(&mut canvas));
-        self.animating = crate::runtime::take_animation_request();
+        // Painting can ask for another frame too, for whatever it drew.
+        self.animating |= crate::runtime::take_animation_request();
+        // A phone's window, and a page's canvas, take the frame as it is, with
+        // no conversion.
+        #[cfg(any(target_os = "android", target_family = "wasm"))]
+        {
+            #[cfg(target_os = "android")]
+            let presented = crate::android::present(&window, canvas.pixels(), w.get(), h.get());
+            #[cfg(target_family = "wasm")]
+            let presented = crate::web::present(&window, canvas.pixels(), w.get(), h.get());
+            if presented {
+                self.canvas = Some(canvas);
+                startup_mark("frame: painted");
+                return;
+            }
+        }
         // On a phone the window exists before the surface behind it does, so
         // the first attempt can come too early; try again while drawing.
         if self.surface.is_none() {
@@ -361,6 +486,7 @@ impl WindowState {
             }
         }
         self.canvas = Some(canvas);
+        startup_mark("frame: painted");
     }
 
     /// Brings up the GPU backend the first time a frame is drawn. Drivers can
@@ -399,7 +525,7 @@ impl WindowState {
     fn draw_frame_gpu(&mut self, width: u32, height: u32) {
         let mut canvas = Canvas::recording(width, height, self.scale);
         self.pipeline.paint(&mut canvas);
-        self.animating = crate::runtime::take_animation_request();
+        self.animating |= crate::runtime::take_animation_request();
         let commands = canvas.take_display_list();
         let background = crate::pipeline::background_color(&commands);
         let Some(gpu) = self.gpu.as_mut() else { return };
@@ -610,9 +736,10 @@ impl Runner {
         if options.always_on_top {
             attributes = attributes.with_window_level(winit::window::WindowLevel::AlwaysOnTop);
         }
-        // A screen reader has to be told about a window before it is shown.
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let shown = !options.hidden_at_launch;
+        // The window is made hidden and shown once it has a frame in it: a
+        // window that appears blank and fills in a moment later looks broken,
+        // and a screen reader has to be told about a window before it is shown
+        // anyway.
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             attributes = attributes.with_visible(false);
@@ -624,6 +751,7 @@ impl Runner {
             use winit::platform::web::WindowAttributesExtWebSys;
             attributes = attributes.with_append(true);
         }
+        startup_mark("creating the window");
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(e) => {
@@ -631,18 +759,16 @@ impl Runner {
                 return;
             }
         };
+        startup_mark("window created");
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let adapter = {
-            let adapter =
-                accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone());
-            window.set_visible(shown);
-            adapter
+            accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone())
         };
-        window.request_redraw();
         // The app may have been suspended for minutes; don't let animations
         // see that as one enormous frame.
         crate::animation::reset_clock();
 
+        startup_mark("accessibility ready");
         let state = &mut self.windows[index];
         state.window = Some(window.clone());
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -660,6 +786,11 @@ impl Runner {
         window::register(id, window, options.arguments.clone());
         if options.center {
             WindowController::from_id(id).center();
+        }
+        // A window that is not on screen yet is not asked to redraw, so the
+        // first frame is drawn here; the window is shown once it holds it.
+        if let Some(state) = self.windows.get_mut(index) {
+            state.draw_frame();
         }
     }
 
@@ -726,12 +857,8 @@ impl Runner {
         #[cfg(target_family = "wasm")]
         crate::runtime::poll_timers();
         crate::runtime::poll_ready();
-        // `needs_frame` is per window, but state can change in any of them.
-        for state in &mut self.windows {
-            if state.pipeline.needs_frame() {
-                state.request_redraw();
-            }
-        }
+        // Whether that woke anything is decided when the loop is about to
+        // wait, together with the display's own pace.
     }
 
     fn key_event(&self, event: &winit::event::KeyEvent) -> KeyEvent {
@@ -784,7 +911,7 @@ impl ApplicationHandler<UserEvent> for Runner {
     fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: StartCause) {
         if let StartCause::ResumeTimeReached { .. } = cause {
             let now = Instant::now();
-            for state in &self.windows {
+            for state in &mut self.windows {
                 if state.next_frame().map(|at| at <= now).unwrap_or(false) {
                     state.request_redraw();
                 }
@@ -821,9 +948,27 @@ impl ApplicationHandler<UserEvent> for Runner {
             }
         }
 
-        // Wake up for the next animation frame of whichever window needs one
-        // first; the interval comes from that window's display.
-        let next = self.windows.iter().filter_map(|s| s.next_frame()).min();
+        // Draw the windows whose next frame is due, and sleep until the next
+        // one is. Frames are paced by the display: asking for them faster only
+        // spends work nobody sees.
+        let now = Instant::now();
+        let mut next: Option<Instant> = None;
+        for state in &mut self.windows {
+            // In a browser the page keeps the clock: asking for a frame puts
+            // the app on the next one the browser draws. Pacing it with a timer
+            // of our own only lands between them — and costs a third of them.
+            #[cfg(target_family = "wasm")]
+            if state.wants_frame() {
+                state.request_redraw();
+            }
+            #[cfg(not(target_family = "wasm"))]
+            match state.next_frame() {
+                Some(at) if at <= now => state.request_redraw(),
+                Some(at) => next = Some(next.map_or(at, |soonest: Instant| soonest.min(at))),
+                None => {}
+            }
+        }
+        let _ = now;
         event_loop.set_control_flow(match next {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,

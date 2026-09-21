@@ -101,13 +101,20 @@ pub fn handle_key(key: char, session: &mut Session) -> Action {
         'S' => toggle(session, "slow_animations", "Slow animations"),
         't' | 'w' => session.call("dump_tree", json!({})).map(|v| v["tree"].as_str().unwrap_or_default().to_string()),
         'f' => session.call("frame_stats", json!({})).map(|v| {
-            format!(
-                "{:.0} fps · build {:.1} ms · paint {:.1} ms · {} slow frames of the last 120",
-                v["fps"].as_f64().unwrap_or(0.0),
+            let fps = v["fps"].as_f64().unwrap_or(0.0);
+            let line = format!(
+                "{fps:.0} fps · build {:.1} ms · paint {:.1} ms · {} slow frames of the last 120",
                 v["build_ms"].as_f64().unwrap_or(0.0),
                 v["paint_ms"].as_f64().unwrap_or(0.0),
                 v["slow_frames"].as_u64().unwrap_or(0),
-            )
+            );
+            // A low rate is usually an app with nothing to do, not a slow one.
+            if fps < 10.0 {
+                format!("{line}
+  (frames are only drawn when something changes)")
+            } else {
+                line
+            }
         }),
         'l' => session.call("selection", json!({})).map(|v| v["selection"].as_str().unwrap_or_default().to_string()),
         'W' => session.call("windows", json!({})).map(|v| {
@@ -201,9 +208,10 @@ impl Watcher {
         out
     }
 
-    /// Whether any source changed since the last call (checked at most twice a second).
+    /// Whether any source changed since the last call. Checked often: the wait
+    /// between saving a file and seeing the change is part of the reload.
     pub fn changed(&mut self) -> bool {
-        if self.last_check.elapsed() < Duration::from_millis(500) {
+        if self.last_check.elapsed() < Duration::from_millis(120) {
             return false;
         }
         self.last_check = Instant::now();

@@ -313,26 +313,66 @@ impl TextStyle {
 // Fonts
 // ---------------------------------------------------------------------------
 
+/// Where a rasterized glyph sits, in pixels, relative to the pen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct GlyphMetrics {
+    pub width: usize,
+    pub height: usize,
+    /// Distance from the pen to the left edge of the bitmap.
+    pub xmin: i32,
+    /// Distance from the baseline to the bottom edge of the bitmap.
+    pub ymin: i32,
+}
+
+/// One glyph, drawn: a coverage value per pixel.
 pub(crate) struct Glyph {
-    pub metrics: fontdue::Metrics,
+    pub metrics: GlyphMetrics,
     pub bitmap: Vec<u8>,
 }
 
 struct Face {
-    font: fontdue::Font,
-    /// The original font file, needed by the GPU backend (which rasterizes
-    /// outlines itself) and kept alive for the lifetime of the app.
+    /// The original font file, kept for the lifetime of the app: the shaper
+    /// and the GPU backend both read it in place.
     bytes: std::sync::Arc<[u8]>,
     /// The shaper for this face: turns text into positioned glyphs, with the
     /// kerning, ligatures, joining and reordering the font asks for.
+    ///
+    /// It is also the font's outlines and metrics, since a `rustybuzz::Face`
+    /// is a `ttf_parser::Face`, which reads what it is asked for and nothing
+    /// else — which is why opening a font costs microseconds.
     shaper: Option<rustybuzz::Face<'static>>,
     weight: u16,
     italic: bool,
+    /// Whether this font draws anything in colour (emoji), worked out once.
+    /// Most do not, and then no glyph of theirs needs looking up twice.
+    colored: std::cell::Cell<Option<bool>>,
 }
 
-/// A parsed font together with the file it came from.
+impl Face {
+    /// The font's tables, for metrics and outlines.
+    fn parsed(&self) -> Option<&ttf_parser::Face<'static>> {
+        self.shaper.as_ref().map(|shaper| shaper.as_ref())
+    }
+
+    /// Whether this font has any colour in it at all.
+    fn colored(&self) -> bool {
+        if let Some(known) = self.colored.get() {
+            return known;
+        }
+        let tables = self.parsed().map(|face| face.tables());
+        let colored = tables.is_some_and(|t| t.colr.is_some() || t.cbdt.is_some() || t.sbix.is_some() || t.svg.is_some());
+        self.colored.set(Some(colored));
+        colored
+    }
+
+    /// Whether this font can draw a character at all.
+    fn has(&self, c: char) -> bool {
+        self.parsed().and_then(|face| face.glyph_index(c)).is_some()
+    }
+}
+
+/// A font file that has been read and checked.
 struct LoadedFont {
-    font: fontdue::Font,
     bytes: std::sync::Arc<[u8]>,
 }
 
@@ -445,16 +485,46 @@ const BOLD_FALLBACKS: &[&str] = &[
 ];
 
 /// Whether a TrueType/OpenType file is a variable font (has an `fvar` table).
-/// fontdue only renders a variable font's default instance, so a "Bold" file
-/// that is really variable would render at regular weight.
+/// A variable font is only drawn at its default instance, so a "Bold" file
+/// that is really variable would come out at regular weight.
 fn is_variable_font(bytes: &[u8]) -> bool {
     let num_tables = bytes.get(4..6).map(|b| u16::from_be_bytes([b[0], b[1]]) as usize).unwrap_or(0);
     (0..num_tables).any(|i| bytes.get(12 + i * 16..12 + i * 16 + 4) == Some(b"fvar"))
 }
 
+/// Whether these bytes are a font this can draw with. Reading the tables is
+/// lazy, so this is a check, not a parse.
 fn parse_font(bytes: &[u8]) -> Option<LoadedFont> {
-    let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()?;
-    Some(LoadedFont { font, bytes: std::sync::Arc::from(bytes) })
+    ttf_parser::Face::parse(bytes, 0).ok()?;
+    Some(LoadedFont { bytes: std::sync::Arc::from(bytes) })
+}
+
+/// Whether a font file has a character, without keeping it open.
+fn font_has(font: &LoadedFont, c: char) -> bool {
+    ttf_parser::Face::parse(&font.bytes, 0).ok().and_then(|face| face.glyph_index(c)).is_some()
+}
+
+/// Collects a glyph's outline into a path the rasterizer understands.
+struct OutlineCollector {
+    path: tiny_skia::PathBuilder,
+}
+
+impl ttf_parser::OutlineBuilder for OutlineCollector {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.path.move_to(x, y);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.path.line_to(x, y);
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.path.quad_to(x1, y1, x, y);
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.path.cubic_to(x1, y1, x2, y2, x, y);
+    }
+    fn close(&mut self) {
+        self.path.close();
+    }
 }
 
 fn load_font(path: &str) -> Option<LoadedFont> {
@@ -473,6 +543,11 @@ fn load_static_font(path: &str) -> Option<LoadedFont> {
 /// Every font registered with [`register_font`] (append-only). Each thread's
 /// font system picks up entries it hasn't loaded yet.
 static REGISTERED: Mutex<Vec<RegisteredFont>> = Mutex::new(Vec::new());
+
+/// How many fonts have been registered, readable without taking the lock.
+/// Every glyph drawn asks whether there is a new font, and a lock per glyph is
+/// a measurable part of a frame.
+static REGISTERED_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// (family, font file bytes, weight, italic)
 type RegisteredFont = (String, std::sync::Arc<[u8]>, u16, bool);
@@ -511,6 +586,9 @@ impl FontSystem {
     /// In a browser the first registered font is already the system one, so it
     /// is not added twice.
     fn sync(&mut self) {
+        if REGISTERED_COUNT.load(std::sync::atomic::Ordering::Acquire) == self.applied {
+            return;
+        }
         let new: Vec<_> = {
             let all = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
             if all.len() == self.applied {
@@ -566,28 +644,27 @@ impl FontSystem {
         // live as long as the app does, so it is given its own copy to keep.
         let owned: &'static [u8] = Box::leak(loaded.bytes.to_vec().into_boxed_slice());
         let shaper = rustybuzz::Face::from_slice(owned, 0);
-        self.faces.push(Face { font: loaded.font, bytes: loaded.bytes, shaper, weight, italic });
+        self.faces.push(Face { bytes: loaded.bytes, shaper, weight, italic, colored: std::cell::Cell::new(None) });
         self.faces.len() - 1
     }
 
     /// Whether a face can draw a character at all.
     fn has_glyph(&self, face: usize, c: char) -> bool {
-        self.faces.get(face).is_some_and(|f| f.font.lookup_glyph_index(c) != 0)
+        self.faces.get(face).is_some_and(|f| f.has(c))
     }
 
     /// The face to draw `c` with, starting from the one the style asked for.
     /// Anything the app's own fonts do not have — emoji, Chinese, Arabic — is
     /// looked for in the system's other fonts, once.
     fn face_for_char(&mut self, primary: usize, c: char) -> usize {
-        if c == '\n' || self.faces[primary].font.lookup_glyph_index(c) != 0 {
+        if c == '\n' || self.faces[primary].has(c) {
             return primary;
         }
         if let Some(found) = self.fallbacks.get(&(primary, c)) {
             return found.unwrap_or(primary);
         }
         // Anything else already loaded (the app's fonts, then the system one).
-        let loaded: Option<usize> = (0..self.faces.len())
-            .find(|&id| id != primary && self.faces[id].font.lookup_glyph_index(c) != 0);
+        let loaded: Option<usize> = (0..self.faces.len()).find(|&id| id != primary && self.faces[id].has(c));
         let found = loaded.or_else(|| self.load_fallback_for(c));
         self.fallbacks.insert((primary, c), found);
         found.unwrap_or(primary)
@@ -600,7 +677,7 @@ impl FontSystem {
     /// on this machine has costs one pass and never another.
     fn load_fallback_for(&mut self, c: char) -> Option<usize> {
         // Fonts already read for an earlier character.
-        if let Some(index) = self.fallback_pool.iter().position(|(_, f)| f.font.lookup_glyph_index(c) != 0) {
+        if let Some(index) = self.fallback_pool.iter().position(|(_, f)| font_has(f, c)) {
             let (_, font) = self.fallback_pool.remove(index);
             return Some(self.add_face(font, 400, false));
         }
@@ -608,7 +685,7 @@ impl FontSystem {
             let path = FALLBACK_CANDIDATES[self.scanned_fallbacks];
             self.scanned_fallbacks += 1;
             let Some(font) = load_font(path) else { continue };
-            if font.font.lookup_glyph_index(c) != 0 {
+            if font_has(&font, c) {
                 return Some(self.add_face(font, 400, false));
             }
             // Not this character, but it may have the next one.
@@ -624,10 +701,8 @@ impl FontSystem {
         let Some(shaper) = self.faces[face].shaper.as_ref() else {
             // A font the shaper could not read: fall back to plain advances.
             for (i, c) in text.char_indices() {
-                let id = self.faces[face].font.lookup_glyph_index(c);
-                let advance = self.faces[face].font.metrics_indexed(id, px).advance_width;
-                out.push(ShapedGlyph { face, id, x: *pen, y: 0.0, advance, cluster: start + i });
-                *pen += advance + spacing_after(c, style);
+                out.push(ShapedGlyph { face, id: 0, x: *pen, y: 0.0, advance: px / 2.0, cluster: start + i });
+                *pen += px / 2.0 + spacing_after(c, style);
             }
             return;
         };
@@ -722,8 +797,7 @@ impl FontSystem {
         if let Some(g) = self.glyphs.get(&key) {
             return g.clone();
         }
-        let (metrics, bitmap) = self.faces[face].font.rasterize_indexed(id, key.2 as f32 / 4.0);
-        let g = Rc::new(Glyph { metrics, bitmap });
+        let g = Rc::new(self.rasterize(face, id, key.2 as f32 / 4.0));
         self.glyphs.insert(key, g.clone());
         g
     }
@@ -731,6 +805,9 @@ impl FontSystem {
     /// The picture for a glyph, in fonts that draw in colour (emoji). `None`
     /// for ordinary glyphs, which are outlines and are rasterized instead.
     fn color_glyph(&mut self, face: usize, id: u16, px: f32) -> Option<ColorGlyph> {
+        if !self.faces.get(face)?.colored() {
+            return None;
+        }
         let key = Self::key(face, id, px);
         if let Some(found) = self.color_glyphs.get(&key) {
             return found.clone();
@@ -763,9 +840,50 @@ impl FontSystem {
 
     /// (ascent, natural line height) in pixels for the given font size.
     fn line_metrics(&self, face: usize, px: f32) -> (f32, f32) {
-        match self.faces[face].font.horizontal_line_metrics(px) {
-            Some(m) => (m.ascent, m.ascent - m.descent + m.line_gap),
-            None => (px * 0.8, px * 1.2),
+        let Some(parsed) = self.faces.get(face).and_then(|f| f.parsed()) else {
+            return (px * 0.8, px * 1.2);
+        };
+        let scale = px / parsed.units_per_em() as f32;
+        let ascent = parsed.ascender() as f32 * scale;
+        let descent = parsed.descender() as f32 * scale;
+        let gap = parsed.line_gap() as f32 * scale;
+        (ascent, ascent - descent + gap)
+    }
+
+    /// Draws one glyph at `px`: the font's outline, filled by the same
+    /// rasterizer that draws everything else.
+    fn rasterize(&self, face: usize, id: u16, px: f32) -> Glyph {
+        let empty = Glyph { metrics: GlyphMetrics::default(), bitmap: Vec::new() };
+        let Some(parsed) = self.faces.get(face).and_then(|f| f.parsed()) else { return empty };
+        let mut builder = OutlineCollector { path: tiny_skia::PathBuilder::new() };
+        let Some(bounds) = parsed.outline_glyph(ttf_parser::GlyphId(id), &mut builder) else { return empty };
+        let Some(outline) = builder.path.finish() else { return empty };
+
+        let scale = px / parsed.units_per_em() as f32;
+        // The glyph's box in pixels, grown by one so anti-aliased edges fit.
+        let left = (bounds.x_min as f32 * scale).floor() - 1.0;
+        let bottom = (bounds.y_min as f32 * scale).floor() - 1.0;
+        let right = (bounds.x_max as f32 * scale).ceil() + 1.0;
+        let top = (bounds.y_max as f32 * scale).ceil() + 1.0;
+        let width = (right - left).max(1.0) as u32;
+        let height = (top - bottom).max(1.0) as u32;
+        if width > 4096 || height > 4096 {
+            return empty;
+        }
+
+        // Font outlines go up from the baseline; pixels go down the screen.
+        let transform = tiny_skia::Transform::from_row(scale, 0.0, 0.0, -scale, -left, top);
+        let Some(mut mask) = tiny_skia::Mask::new(width, height) else { return empty };
+        mask.fill_path(&outline, tiny_skia::FillRule::Winding, true, transform);
+
+        Glyph {
+            metrics: GlyphMetrics {
+                width: width as usize,
+                height: height as usize,
+                xmin: left as i32,
+                ymin: bottom as i32,
+            },
+            bitmap: mask.data().to_vec(),
         }
     }
 }
@@ -788,7 +906,11 @@ fn with_fonts<R>(f: impl FnOnce(&mut FontSystem) -> R) -> R {
 /// Fonts declared in `pubspec.yaml` under `crust: fonts:` are registered
 /// automatically by `#[crust::main]`.
 pub fn register_font(family: &str, bytes: &[u8], weight: u16, italic: bool) {
-    REGISTERED.lock().unwrap_or_else(|e| e.into_inner()).push((family.to_string(), bytes.into(), weight, italic));
+    {
+        let mut registered = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
+        registered.push((family.to_string(), bytes.into(), weight, italic));
+        REGISTERED_COUNT.store(registered.len(), std::sync::atomic::Ordering::Release);
+    }
     // Text already laid out may be measured differently with the new font.
     clear_layout_cache();
     crate::framework::mark_needs_build();
@@ -835,14 +957,33 @@ pub(crate) fn choose_face(style: &TextStyle) -> FaceChoice {
     with_fonts(|fs| fs.choose(style))
 }
 
-/// The picture for a colour glyph (emoji), if this font draws it as one.
-pub(crate) fn color_glyph(face: usize, id: u16, px: f32) -> Option<ColorGlyph> {
-    with_fonts(|fs| fs.color_glyph(face, id, px))
-}
-
 /// The rasterized bitmap of one glyph, by its number in the font.
 pub(crate) fn glyph(face: usize, id: u16, px: f32) -> Rc<Glyph> {
     with_fonts(|fs| fs.glyph(face, id, px))
+}
+
+/// One glyph as it is about to be drawn: a coverage bitmap, or the colours a
+/// font draws an emoji in.
+pub(crate) enum DrawGlyph {
+    Plain(Rc<Glyph>),
+    Color(ColorGlyph),
+}
+
+/// Looks up every glyph of a run at once.
+///
+/// A screen of text is a few thousand glyphs, and reaching the fonts costs
+/// more than drawing one does, so a run pays that once instead of per glyph.
+pub(crate) fn run_glyphs(glyphs: &[ShapedGlyph], px: f32, out: &mut Vec<DrawGlyph>) {
+    out.clear();
+    out.reserve(glyphs.len());
+    with_fonts(|fs| {
+        for g in glyphs {
+            match fs.color_glyph(g.face, g.id, px) {
+                Some(color) => out.push(DrawGlyph::Color(color)),
+                None => out.push(DrawGlyph::Plain(fs.glyph(g.face, g.id, px))),
+            }
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------

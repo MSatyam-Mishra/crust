@@ -130,7 +130,9 @@ impl Pipeline {
     }
 
     /// Rebuilds the widget tree if needed and lays it out for `size` (logical pixels).
-    pub fn update(&mut self, size: Size, scale: f32) {
+    /// Rebuilds and lays out if anything changed. Returns whether it did — a
+    /// frame that changed nothing does not have to be painted again.
+    pub fn update(&mut self, size: Size, scale: f32) -> bool {
         // Tools connected to the control port run their commands here, on the
         // UI thread.
         crate::devtools::poll_commands();
@@ -139,10 +141,15 @@ impl Pipeline {
             self.shared.clear_states();
             self.dirty = true;
         }
-        // Advance animations first: a running controller dirties the tree, so
-        // the rebuild below paints the new frame of the animation.
+        // Advance animations first: a running controller rebuilds whatever
+        // reads it, so the rebuild below paints the new frame of the animation.
         if crate::animation::tick_frame() {
             crate::runtime::request_animation_frame();
+        }
+        // Anything that asked for a rebuild from outside a build — an animation
+        // whose value changed, a future that finished — is picked up here.
+        for id in crate::framework::take_dirty_elements() {
+            self.shared.mark_dirty(id);
         }
         if size != self.size || scale != self.scale {
             self.size = size;
@@ -150,7 +157,7 @@ impl Pipeline {
             self.dirty = true;
         }
         if !self.needs_frame() {
-            return;
+            return false;
         }
         let rebuild_everything = self.dirty || self.tree.is_none();
         self.dirty = false;
@@ -183,6 +190,7 @@ impl Pipeline {
         crate::devtools::end_build();
         // The tree changed under the cursor, so hover state may have changed too.
         self.refresh_hover();
+        true
     }
 
     pub fn paint(&self, canvas: &mut Canvas) {
