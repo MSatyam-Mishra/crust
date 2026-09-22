@@ -147,18 +147,55 @@ Rust expression, `vec![]` or `format!`, passes through unchanged.
 
 ## Getting started
 
+Crust comes with the compiler it builds with, the way Flutter comes with Dart.
+Clone it, put its `bin` folder on your `PATH`, and that is the install:
+
 ```sh
-# 1. Install the CLI (from this repository)
-cargo install --path crates/crust_cli
+git clone https://github.com/crust-ui/crust.git
+```
 
-# 2. Check your setup
-crust doctor
+**The folder to add to `PATH` is the SDK's `bin`** — the one holding `crust`
+and `crust.bat`:
 
-# 3. Create and run an app (Flutter syntax by default)
+| System              | Add this                                                 |
+|---------------------|----------------------------------------------------------|
+| Windows             | `C:\path\to\crust\bin`                                   |
+| macOS, Linux        | `/path/to/crust/bin`                                     |
+
+```sh
+# macOS, Linux (put it in ~/.zshrc or ~/.bashrc to keep it)
+export PATH="$PATH:/path/to/crust/bin"
+```
+
+```powershell
+# Windows PowerShell, for this account, permanently
+[Environment]::SetEnvironmentVariable(
+    "Path", $env:Path + ";C:\path\to\crust\bin", "User")
+```
+
+Then:
+
+```sh
+crust doctor                   # says what is there and what is missing
 crust create my_app            # asks what kind of project to make
 cd my_app
 crust run
 ```
+
+The first `crust` command builds the tool itself, and installs Rust if the
+machine has none — into `bin/cache/rust` inside the SDK, touching nothing else
+on the system. A Rust that is already installed is used as it is.
+
+```sh
+crust rust                     # which Rust is being used, and where it is
+crust rust install             # put Crust's own Rust in the SDK and use that
+crust rust update              # bring it up to the version this Crust pins
+crust cargo <args>             # run cargo from it (Flutter's `flutter dart`)
+```
+
+`cargo install --path crates/crust_cli` still works if you would rather have
+`crust` on your `PATH` the Rust way; the SDK's `bin` folder is what makes it
+work without one.
 
 ### Project types
 
@@ -499,6 +536,9 @@ crust:
 | `flutter doctor`           | `crust doctor`               | Check the toolchain, Android SDK, VS Code          |
 | `flutter config --android-sdk` | `crust config --android-sdk <dir>` | Remember tool locations              |
 | `flutter upgrade`          | `crust upgrade`              | Update and reinstall the CLI                       |
+| `flutter dart`             | `crust cargo <args>`         | Run cargo from the toolchain Crust builds with     |
+|                            | `crust rust`                 | Which Rust is being used, and where it is          |
+|                            | `crust rust install\|update` | Put Crust's own Rust in the SDK, or update it      |
 |                            | `crust icons image.png`      | Generate every platform's app icons                |
 |                            | `crust completion <shell>`   | Shell completions                                  |
 
@@ -1379,6 +1419,16 @@ ListView::builder(n, build_row).item_extent(56.0)
 
 `ListView::separated(n, row, separator)` and `.shrink_wrap(true)` (for short
 lists that should size to their content) are there too.
+
+Both kinds of scrolling view draw a scrollbar, and the scrollbar is something
+you can take hold of: drag the thumb and the content follows it, press the
+track and the thumb comes to where you pressed. The strip it can be caught by
+is wider than the thumb drawn in it, so it can be hit with a mouse. A press on
+the bar belongs to the bar — the row behind it is not pressed as well.
+
+A [`ScrollController`](crates/crust/src/widgets/scroll_controller.rs) drives
+the same list from code: `jump_to`, `animate_to`, `scroll_to_end`, and a
+listener for where it is now.
 
 ## Text selection and the clipboard
 

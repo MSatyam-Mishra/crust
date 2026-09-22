@@ -168,13 +168,7 @@ fn run_tool(cmd: &mut Command, what: &str) -> Result<()> {
 }
 
 fn ensure_rust_target(triple: &str) -> Result<()> {
-    let out = Command::new("rustup").args(["target", "list", "--installed"]).output();
-    let installed = out.map(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() == triple)).unwrap_or(false);
-    if !installed {
-        println!("Installing Rust target {triple}...");
-        run_tool(Command::new("rustup").args(["target", "add", triple]), "rustup target add")?;
-    }
-    Ok(())
+    crate::toolchain::ensure_target(triple)
 }
 
 /// The application id: `package="..."` in android/app/src/main/AndroidManifest.xml,
@@ -451,7 +445,7 @@ fn stage(root: &Path, spec: &Pubspec, sdk: &Sdk, abis: &[Abi], release: bool, na
         println!("Compiling {} for {} ({profile})...", spec.name, abi.dir());
         let env_triple = abi.triple().to_uppercase().replace('-', "_");
         let cc_triple = abi.triple().replace('-', "_");
-        let mut cmd = Command::new("cargo");
+        let mut cmd = crate::toolchain::cargo();
         cmd.arg("build")
             .arg("--manifest-path")
             .arg(crate_dir.join("Cargo.toml"))

@@ -373,6 +373,21 @@ impl RenderListViewport {
         (self.content_extent - self.main_extent()).max(0.0)
     }
 
+    /// Where the scrollbar is, for a viewport at `viewport`. The bar runs
+    /// inside the list's padding, the way the content does.
+    fn scrollbar(&self, viewport: Rect) -> Option<(Rect, Rect)> {
+        let track = viewport.deflate_insets(self.padding);
+        let view = self.main_extent();
+        crate::widgets::scroll::scrollbar_geometry(
+            self.axis,
+            track,
+            view,
+            self.content_extent.max(view),
+            self.scroll(),
+            self.max_scroll(),
+        )
+    }
+
     /// The scroll offset, clamped to what the content actually allows.
     fn scroll(&self) -> f32 {
         self.offset.get().clamp(0.0, self.max_scroll())
@@ -468,25 +483,32 @@ impl RenderObject for RenderListViewport {
         }
         canvas.pop_clip();
 
-        let max = self.max_scroll();
-        if max > 0.5 {
-            let view = self.main_extent();
-            let content = self.content_extent.max(view);
-            let thumb = (view * view / content).max(24.0);
-            let pos = (self.scroll() / max) * (view - thumb);
-            let rect = match self.axis {
-                Axis::Vertical => Rect::from_ltwh(viewport.right() - 6.0, viewport.top + self.padding.top + pos, 4.0, thumb),
-                Axis::Horizontal => {
-                    Rect::from_ltwh(viewport.left + self.padding.left + pos, viewport.bottom() - 6.0, thumb, 4.0)
-                }
-            };
-            canvas.draw_rrect(rect, 2.0, Color(0x5500_0000));
+        if let Some((_, thumb)) = self.scrollbar(viewport) {
+            canvas.draw_rrect(thumb, 2.0, Color(0x5500_0000));
         }
     }
 
     fn hit_test(&self, position: Offset, result: &mut HitTestResult) -> bool {
         if !self.size.contains(position) {
             return false;
+        }
+        // The bar is offered before the rows, so a press on it takes hold of
+        // the thumb rather than landing on the row behind it.
+        if let Some((bar, thumb)) = self.scrollbar(Rect::from_offset_size(Offset::ZERO, self.size)) {
+            result.add(
+                self.id,
+                HitTarget::ScrollBar(
+                    position,
+                    Rc::new(crate::render::ScrollBar {
+                        axis: self.axis,
+                        bar,
+                        thumb,
+                        max_scroll: self.max_scroll(),
+                        offset: self.scroll(),
+                        scroll_by: self.on_scroll.clone(),
+                    }),
+                ),
+            );
         }
         for (i, child) in self.children.iter().enumerate().rev() {
             let local = position - self.child_origin(i);

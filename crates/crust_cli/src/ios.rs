@@ -296,15 +296,7 @@ fn ensure_xcode() -> Result<()> {
 }
 
 fn ensure_target(target: &str) -> Result<()> {
-    let installed = Command::new("rustup")
-        .args(["target", "list", "--installed"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).contains(target))
-        .unwrap_or(false);
-    if installed {
-        return Ok(());
-    }
-    bail!("the {target} target is missing. Add it with:\n       rustup target add {target}")
+    crate::toolchain::ensure_target(target)
 }
 
 /// The simulator target for the Mac this is running on.

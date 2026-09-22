@@ -62,6 +62,11 @@ pub(crate) struct Pipeline {
     pressed: Option<(ElementId, Rc<TapHandlers>)>,
     /// The text being selected by dragging, if the pointer is down on some.
     text_drag: Option<(ElementId, Rc<TextSelectionHandlers>)>,
+    /// The scrollbar being dragged, where the pointer took hold of it, and how
+    /// far the content had been scrolled by the time it did.
+    bar_drag: Option<(Rc<crate::render::ScrollBar>, f32, f32)>,
+    /// Where the dragged scrollbar has put the content so far.
+    bar_offset: f32,
     /// Whether the pointer is currently down, so moves can be told from hovers.
     pointer_is_down: bool,
     /// Where and when the last press landed, for detecting double and triple clicks.
@@ -86,6 +91,8 @@ impl Pipeline {
             hovered: Vec::new(),
             pressed: None,
             text_drag: None,
+            bar_drag: None,
+            bar_offset: 0.0,
             pointer_is_down: false,
             last_click: None,
             cursor: MouseCursor::Basic,
@@ -218,6 +225,19 @@ impl Pipeline {
 
     pub fn pointer_move(&mut self, position: Option<Offset>) {
         self.cursor_pos = position;
+        if let (Some(pos), Some((bar, grabbed_at, offset_then))) = (position, self.bar_drag.clone()) {
+            // Where the thumb has been dragged to decides where the content
+            // is, so the two cannot drift apart however far the pointer goes.
+            let moved = bar.along(pos) - grabbed_at;
+            let target = (offset_then + moved * bar.pixels_per_thumb_pixel()).clamp(0.0, bar.max_scroll);
+            let applied = self.bar_offset;
+            if (target - applied).abs() > 0.01 {
+                (bar.scroll_by)(target - applied);
+                self.bar_offset = target;
+            }
+            self.refresh_hover();
+            return;
+        }
         // Dragging across text extends the selection rather than hovering.
         if let (Some(pos), true) = (position, self.pointer_is_down) {
             if let Some((id, handlers)) = self.text_drag.clone() {
@@ -294,6 +314,9 @@ impl Pipeline {
         self.cursor_pos = Some(pos);
         self.pointer_is_down = true;
         let result = self.hit_test(pos);
+        if self.grab_scrollbar(&result, pos) {
+            return;
+        }
         let clicks = self.click_count(pos);
         self.text_drag = result.entries.iter().find_map(|e| match &e.target {
             HitTarget::Text(index, handlers) => {
@@ -323,6 +346,9 @@ impl Pipeline {
         self.cursor_pos = Some(pos);
         self.pointer_is_down = false;
         self.text_drag = None;
+        if self.bar_drag.take().is_some() {
+            return;
+        }
         let Some((id, old)) = self.pressed.take() else { return };
         let result = self.hit_test(pos);
         let current = result.entries.iter().find_map(|e| match &e.target {
@@ -346,10 +372,34 @@ impl Pipeline {
         }
     }
 
+    /// Takes hold of a scrollbar the press landed on. A press on the thumb
+    /// drags it from where it was caught; a press on the track behind it brings
+    /// the thumb to the pointer first, so a click on the bar goes there.
+    fn grab_scrollbar(&mut self, result: &HitTestResult, pos: Offset) -> bool {
+        let found = result.entries.iter().find_map(|e| match &e.target {
+            HitTarget::ScrollBar(local, bar) if bar.bar.contains(*local) => Some((*local, bar.clone())),
+            _ => None,
+        });
+        let Some((local, bar)) = found else { return false };
+        let mut offset = bar.offset;
+        let mut grabbed_at = bar.along(pos);
+        if !bar.thumb.contains(local) {
+            let jump = (bar.along(local) - bar.thumb_middle()) * bar.pixels_per_thumb_pixel();
+            let target = (offset + jump).clamp(0.0, bar.max_scroll);
+            (bar.scroll_by)(target - offset);
+            offset = target;
+            grabbed_at = bar.along(pos);
+        }
+        self.bar_offset = offset;
+        self.bar_drag = Some((bar, grabbed_at, offset));
+        true
+    }
+
     /// Abandons the current press (e.g. a touch that turned into a scroll drag).
     pub fn cancel_press(&mut self) {
         self.pointer_is_down = false;
         self.text_drag = None;
+        self.bar_drag = None;
         if let Some((_, handlers)) = self.pressed.take() {
             if let Some(cb) = &handlers.on_tap_cancel {
                 cb();

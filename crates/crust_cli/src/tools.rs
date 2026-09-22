@@ -150,7 +150,7 @@ pub fn collect_diagnostics(root: &Path) -> Result<Vec<Diagnostic>> {
     if out.iter().any(|d| d.code.as_deref() == Some("invalid_pubspec")) {
         return Ok(out);
     }
-    let output = Command::new("cargo")
+    let output = crate::toolchain::cargo()
         .args(["clippy", "--all-targets", "--message-format=json", "--quiet"])
         .current_dir(root)
         .output()
@@ -566,7 +566,7 @@ pub fn pub_upgrade(root: &Path, major_versions: bool) -> Result<()> {
         std::fs::write(&file, yaml)?;
     }
     crate::pub_get(root, false)?;
-    let status = Command::new("cargo").arg("update").current_dir(root).status().context("failed to run cargo update")?;
+    let status = crate::toolchain::cargo().arg("update").current_dir(root).status().context("failed to run cargo update")?;
     if !status.success() {
         bail!("cargo update failed");
     }
@@ -576,7 +576,7 @@ pub fn pub_upgrade(root: &Path, major_versions: bool) -> Result<()> {
 
 pub fn pub_deps(root: &Path, all: bool) -> Result<()> {
     crate::pub_get(root, false)?;
-    let mut cmd = Command::new("cargo");
+    let mut cmd = crate::toolchain::cargo();
     cmd.arg("tree").current_dir(root);
     if !all {
         cmd.args(["--depth", "1"]);
@@ -616,7 +616,7 @@ pub fn upgrade() -> Result<()> {
         let _ = std::fs::remove_file(&aside);
         std::fs::rename(&current, &aside).is_ok()
     };
-    let status = Command::new("cargo")
+    let status = crate::toolchain::cargo()
         .args(["install", "--path"])
         .arg(repo.join("crates").join("crust_cli"))
         .status()

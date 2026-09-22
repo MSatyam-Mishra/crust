@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# The Crust command. Put this folder on your PATH:
+#
+#   export PATH="$PATH:/path/to/crust/bin"
+#
+# It brings its own Rust if the machine has none, builds the `crust` tool the
+# first time it is asked for, and then gets out of the way.
+set -euo pipefail
+
+SDK="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CACHE="$SDK/bin/cache"
+RUST="$CACHE/rust"
+# The version the SDK installs for itself; see crates/crust_cli/src/toolchain.rs.
+PINNED="1.98.1"
+
+# --- the Rust everything else is built with --------------------------------
+if [ -x "$RUST/cargo/bin/cargo" ]; then
+    export RUSTUP_HOME="$RUST/rustup"
+    export CARGO_HOME="$RUST/cargo"
+    CARGO="$RUST/cargo/bin/cargo"
+elif command -v cargo > /dev/null 2>&1; then
+    CARGO="$(command -v cargo)"
+else
+    echo "Crust needs Rust to build with, and this machine has none."
+    echo "Installing Rust $PINNED into $RUST (nothing outside this folder is touched)."
+    mkdir -p "$RUST"
+    case "$(uname -s)-$(uname -m)" in
+        Darwin-arm64)  TRIPLE="aarch64-apple-darwin" ;;
+        Darwin-*)      TRIPLE="x86_64-apple-darwin" ;;
+        Linux-aarch64) TRIPLE="aarch64-unknown-linux-gnu" ;;
+        *)             TRIPLE="x86_64-unknown-linux-gnu" ;;
+    esac
+    curl -fsSL "https://static.rust-lang.org/rustup/dist/$TRIPLE/rustup-init" -o "$RUST/rustup-init"
+    chmod +x "$RUST/rustup-init"
+    RUSTUP_HOME="$RUST/rustup" CARGO_HOME="$RUST/cargo" "$RUST/rustup-init" \
+        -y --no-modify-path --profile minimal --default-toolchain "$PINNED" \
+        --component clippy --component rustfmt
+    export RUSTUP_HOME="$RUST/rustup"
+    export CARGO_HOME="$RUST/cargo"
+    CARGO="$RUST/cargo/bin/cargo"
+fi
+
+# --- the tool itself --------------------------------------------------------
+CLI="$SDK/bin/cache/crust"
+NEWEST="$(find "$SDK/crates/crust_cli/src" "$SDK/crates/crust_cli/Cargo.toml" -type f -newer "$CLI" -print -quit 2>/dev/null || true)"
+if [ ! -x "$CLI" ] || [ -n "$NEWEST" ]; then
+    echo "Building the crust tool..." >&2
+    "$CARGO" build --release --manifest-path "$SDK/Cargo.toml" -p crust_cli >&2
+    mkdir -p "$CACHE"
+    cp "$SDK/target/release/crust" "$CLI"
+fi
+
+export CRUST_SDK="${CRUST_SDK:-$SDK/crates/crust}"
+exec "$CLI" "$@"

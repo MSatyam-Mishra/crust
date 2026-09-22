@@ -42,7 +42,7 @@ pub fn build(root: &Path, spec: &Pubspec, release: bool) -> Result<PathBuf> {
     std::fs::create_dir_all(&out_dir)?;
 
     // wasm-bindgen writes the module and the JavaScript that starts it.
-    let status = Command::new("wasm-bindgen")
+    let status = crate::toolchain::tool("wasm-bindgen")
         .arg("--target")
         .arg("web")
         .arg("--no-typescript")
@@ -116,18 +116,16 @@ fn html_escape(text: &str) -> String {
 
 /// The web target needs two things that are not part of a plain Rust install.
 fn ensure_tools() -> Result<()> {
-    let installed = Command::new("rustup").args(["target", "list", "--installed"]).output();
-    let has_target = installed
-        .as_ref()
-        .map(|o| String::from_utf8_lossy(&o.stdout).contains(TARGET))
-        .unwrap_or(false);
-    if !has_target {
-        bail!("the WebAssembly target is missing. Add it with:\n       rustup target add {TARGET}");
-    }
-    if Command::new("wasm-bindgen").arg("--version").output().is_err() {
-        bail!(
-            "wasm-bindgen is missing. Install it with:\n       cargo install wasm-bindgen-cli"
-        );
+    crate::toolchain::ensure_target(TARGET)?;
+    if crate::toolchain::tool("wasm-bindgen").arg("--version").output().is_err() {
+        println!("Installing wasm-bindgen, which turns the build into something a page can load...");
+        let status = crate::toolchain::cargo()
+            .args(["install", "wasm-bindgen-cli"])
+            .status()
+            .context("failed to run cargo install")?;
+        if !status.success() {
+            bail!("installing wasm-bindgen-cli failed");
+        }
     }
     Ok(())
 }

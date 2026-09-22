@@ -5,3 +5,6 @@ examples/*/Cargo.toml
 examples/*/Cargo.lock
 examples/*/build/
 examples/*/.crust/
+
+# The toolchain and tool the launcher keeps for itself.
+bin/cache/

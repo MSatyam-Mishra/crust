@@ -74,12 +74,66 @@ pub struct TextSelectionHandlers {
     pub on_select_extend: Rc<dyn Fn(usize)>,
 }
 
+/// A scrollbar the pointer can take hold of.
+///
+/// The render object works this out while it is hit-tested, because it is the
+/// only thing that knows where its thumb ended up.
+pub struct ScrollBar {
+    pub axis: Axis,
+    /// The strip the pointer can grab, in the render object's coordinates.
+    /// Wider than the thumb is drawn, so that it can be caught.
+    pub bar: crate::geometry::Rect,
+    /// The thumb, inside the bar.
+    pub thumb: crate::geometry::Rect,
+    /// How far the content can scroll, in logical pixels.
+    pub max_scroll: f32,
+    /// Where the content is now.
+    pub offset: f32,
+    /// Scrolls the content: the same callback the wheel uses.
+    pub scroll_by: Rc<dyn Fn(f32)>,
+}
+
+impl ScrollBar {
+    /// How far the content moves for a pixel of thumb travel.
+    pub fn pixels_per_thumb_pixel(&self) -> f32 {
+        let (track, thumb) = match self.axis {
+            Axis::Vertical => (self.bar.height, self.thumb.height),
+            Axis::Horizontal => (self.bar.width, self.thumb.width),
+        };
+        let travel = track - thumb;
+        if travel <= 0.0 {
+            0.0
+        } else {
+            self.max_scroll / travel
+        }
+    }
+
+    /// Where the pointer is along the bar.
+    pub fn along(&self, point: crate::geometry::Offset) -> f32 {
+        match self.axis {
+            Axis::Vertical => point.dy,
+            Axis::Horizontal => point.dx,
+        }
+    }
+
+    /// The middle of the thumb, along the bar.
+    pub fn thumb_middle(&self) -> f32 {
+        match self.axis {
+            Axis::Vertical => self.thumb.top + self.thumb.height / 2.0,
+            Axis::Horizontal => self.thumb.left + self.thumb.width / 2.0,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum HitTarget {
     Tap(Rc<TapHandlers>),
     Mouse(Rc<MouseHandlers>),
     /// A scrollable along an axis; receives scroll deltas in logical pixels.
     Scroll(Axis, Rc<dyn Fn(f32)>),
+    /// A scrollbar, and where the pointer is in the render object's own
+    /// coordinates — so a press can tell the thumb from the track it runs in.
+    ScrollBar(crate::geometry::Offset, Rc<ScrollBar>),
     /// A widget that takes keyboard focus when clicked.
     Focus,
     /// Selectable text. The index is the character the pointer is over, worked

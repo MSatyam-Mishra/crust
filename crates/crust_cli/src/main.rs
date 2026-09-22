@@ -7,6 +7,7 @@ mod ios;
 mod web;
 mod platforms;
 mod pubspec;
+mod toolchain;
 mod tools;
 
 use std::path::{Path, PathBuf};
@@ -157,6 +158,17 @@ enum Cmd {
     Clean,
     /// Show information about the installed tooling.
     Doctor,
+    /// The Rust toolchain Crust builds with (Flutter's `flutter dart`).
+    Rust {
+        #[command(subcommand)]
+        command: Option<RustCmd>,
+    },
+    /// Run cargo from the toolchain Crust builds with.
+    Cargo {
+        /// Arguments passed straight to cargo.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Configure Crust settings (e.g. the Android SDK location).
     Config {
         #[arg(long)]
@@ -171,6 +183,14 @@ enum Cmd {
     Completion {
         shell: clap_complete::Shell,
     },
+}
+
+#[derive(Subcommand)]
+enum RustCmd {
+    /// Install the toolchain Crust pins, inside the SDK.
+    Install,
+    /// Bring the SDK's toolchain up to the version this Crust pins.
+    Update,
 }
 
 #[derive(Subcommand)]
@@ -449,6 +469,12 @@ fn main() {
         Cmd::Screenshot { device, out } => tools::screenshot(&device, out),
         Cmd::Clean => clean(),
         Cmd::Doctor => doctor(),
+        Cmd::Rust { command } => match command {
+            None => toolchain::show(),
+            Some(RustCmd::Install) => toolchain::install(),
+            Some(RustCmd::Update) => toolchain::update(),
+        },
+        Cmd::Cargo { args } => run_cargo(&args),
         Cmd::Config { android_sdk, clear } => tools::config(android_sdk, clear),
         Cmd::Upgrade => tools::upgrade(),
         Cmd::Completion { shell } => {
@@ -491,7 +517,7 @@ fn app_root() -> Result<PathBuf> {
 }
 
 pub(crate) fn cargo(root: &Path, args: &[&str]) -> Result<()> {
-    let status = Command::new("cargo")
+    let status = crate::toolchain::cargo()
         .args(args)
         .current_dir(root)
         .status()
@@ -504,6 +530,9 @@ pub(crate) fn cargo(root: &Path, args: &[&str]) -> Result<()> {
 
 /// Regenerates Cargo.toml from pubspec.yaml. With `fetch`, also downloads dependencies.
 fn pub_get(root: &Path, fetch: bool) -> Result<()> {
+    // Nothing can be built without a Rust; if the machine has none, the SDK
+    // brings its own, the way Flutter brings Dart.
+    toolchain::ensure()?;
     let spec = Pubspec::load(root)?;
     // windows/runner/Runner.rc (icon, version info) is compiled in by a build script.
     let windows_resources = platforms::windows_rc(root).is_some();
@@ -532,7 +561,7 @@ fn pub_get(root: &Path, fetch: bool) -> Result<()> {
 }
 
 fn latest_version(name: &str) -> Option<String> {
-    let out = Command::new("cargo").args(["search", name, "--limit", "1"]).output().ok()?;
+    let out = crate::toolchain::cargo().args(["search", name, "--limit", "1"]).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text.lines().next()?;
     let (found, rest) = line.split_once(" = ")?;
@@ -735,7 +764,7 @@ fn run_attached(
 /// Builds the app, showing whatever cargo has to say about it. Returns whether
 /// it built.
 fn cargo_build(root: &Path, release: bool) -> bool {
-    let mut command = Command::new("cargo");
+    let mut command = crate::toolchain::cargo();
     command.current_dir(root).arg("build");
     if release {
         command.arg("--release");
@@ -769,6 +798,20 @@ fn staged_binary(root: &Path, release: bool) -> Result<PathBuf> {
     let fallback = built.with_file_name(format!("{}-running-{stamp}{}", spec.name, std::env::consts::EXE_SUFFIX));
     std::fs::copy(&built, &fallback).with_context(|| format!("copying {}", built.display()))?;
     Ok(fallback)
+}
+
+/// Runs cargo from the toolchain Crust builds with, in the project (Flutter's
+/// `flutter dart`). Everything after `crust cargo` goes straight to it.
+fn run_cargo(args: &[String]) -> Result<()> {
+    let mut command = toolchain::cargo();
+    if let Ok(root) = project_root() {
+        command.current_dir(root);
+    }
+    let status = command.args(args).status().context("failed to run cargo")?;
+    if !status.success() {
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    Ok(())
 }
 
 /// Ends the app and everything it started.
@@ -1031,14 +1074,8 @@ fn clean() -> Result<()> {
     Ok(())
 }
 
-fn tool_version(cmd: &str) -> Option<String> {
-    let out = Command::new(cmd).arg("--version").output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (out.status.success() && !text.is_empty()).then_some(text)
-}
-
 fn cargo_tool_version(tool: &str) -> Option<String> {
-    let out = Command::new("cargo").args([tool, "--version"]).output().ok()?;
+    let out = crate::toolchain::cargo().args([tool, "--version"]).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !text.is_empty()).then_some(text)
 }
@@ -1062,19 +1099,32 @@ fn doctor() -> Result<()> {
         },
     });
 
-    // Rust toolchain.
-    let rustc = tool_version("rustc");
-    let cargo = tool_version("cargo");
+    // Rust toolchain: the SDK's own, or the machine's.
+    let cargo = toolchain::find("cargo");
+    let have_cargo = cargo != toolchain::Source::Missing;
     let clippy = cargo_tool_version("clippy");
-    let rustfmt = tool_version("rustfmt");
-    let mut details = vec![
-        rustc.clone().unwrap_or_else(|| "✗ rustc not found — install Rust from https://rustup.rs".into()),
-        cargo.clone().unwrap_or_else(|| "✗ cargo not found".into()),
-    ];
-    details.push(clippy.clone().map(|v| format!("{v} (crust analyze)")).unwrap_or_else(|| "✗ clippy missing: rustup component add clippy".into()));
-    details.push(rustfmt.clone().map(|v| format!("{v} (crust format)")).unwrap_or_else(|| "✗ rustfmt missing: rustup component add rustfmt".into()));
+    let rustfmt = cargo_tool_version("fmt");
+    let mut details = vec![toolchain::describe()];
+    if let Some(path) = cargo.path() {
+        details.push(format!("cargo at {}", path.display()));
+    }
+    details.push(
+        clippy
+            .clone()
+            .map(|v| format!("{v} (crust analyze)"))
+            .unwrap_or_else(|| "✗ clippy missing: crust rust install, or rustup component add clippy".into()),
+    );
+    details.push(
+        rustfmt
+            .clone()
+            .map(|v| format!("{v} (crust format)"))
+            .unwrap_or_else(|| "✗ rustfmt missing: crust rust install, or rustup component add rustfmt".into()),
+    );
+    if matches!(cargo, toolchain::Source::System(_)) {
+        details.push(format!("`crust rust install` puts Rust {} in the SDK instead", toolchain::PINNED));
+    }
     checks.push(Check {
-        ok: Some(rustc.is_some() && cargo.is_some() && clippy.is_some() && rustfmt.is_some()),
+        ok: Some(have_cargo && clippy.is_some() && rustfmt.is_some()),
         title: "Rust toolchain".into(),
         details,
     });
@@ -1104,7 +1154,7 @@ fn doctor() -> Result<()> {
             let java = Command::new("java").arg("-version").output().ok().map(|o| {
                 String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or_default().to_string()
             });
-            let installed = Command::new("rustup").args(["target", "list", "--installed"]).output().ok()
+            let installed = crate::toolchain::rustup_or_name().args(["target", "list", "--installed"]).output().ok()
                 .map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
             let targets: Vec<&str> = ["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
                 .into_iter().filter(|t| installed.contains(t)).collect();
@@ -1154,7 +1204,7 @@ fn doctor() -> Result<()> {
         details: devices.iter().map(|d| format!("{} • {}", d.name, d.id)).collect(),
     });
     // The web target needs two things a plain Rust install does not have.
-    let has_wasm = Command::new("rustup")
+    let has_wasm = crate::toolchain::rustup_or_name()
         .args(["target", "list", "--installed"])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).contains(web::TARGET))
@@ -1175,7 +1225,7 @@ fn doctor() -> Result<()> {
     // iOS needs a Mac with Xcode; there is nothing to check for anywhere else.
     if cfg!(target_os = "macos") {
         let xcode = Command::new("xcrun").args(["--find", "clang"]).output().map(|o| o.status.success()).unwrap_or(false);
-        let has_target = Command::new("rustup")
+        let has_target = crate::toolchain::rustup_or_name()
             .args(["target", "list", "--installed"])
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).contains(ios::DEVICE_TARGET))

@@ -12,6 +12,39 @@ use crate::geometry::{Axis, BoxConstraints, EdgeInsets, Offset, Rect, Size};
 use crate::render::{HitTarget, HitTestResult, RenderObject};
 use crate::widgets::basic::Padding;
 
+/// How wide the thumb is drawn, in logical pixels.
+pub(crate) const THUMB_THICKNESS: f32 = 4.0;
+/// How wide a strip of the edge the pointer can grab. Wider than the thumb is
+/// drawn: a four-pixel target is one nobody can hit.
+pub(crate) const BAR_THICKNESS: f32 = 14.0;
+/// The shortest a thumb gets, however long the content is.
+const MIN_THUMB: f32 = 24.0;
+
+/// Where a scrollbar's thumb and the strip it runs in are, for a viewport of
+/// `view` pixels showing `content` pixels, scrolled to `offset`.
+///
+/// `track` is the viewport, less whatever padding the content sits in, so the
+/// thumb runs the length the content actually scrolls through. `None` when
+/// there is nothing to scroll.
+pub(crate) fn scrollbar_geometry(axis: Axis, track: Rect, view: f32, content: f32, offset: f32, max: f32) -> Option<(Rect, Rect)> {
+    if max <= 0.5 {
+        return None;
+    }
+    let content = content.max(view);
+    let thumb_len = (view * view / content).max(MIN_THUMB).min(view);
+    let along = (offset.clamp(0.0, max) / max) * (view - thumb_len);
+    Some(match axis {
+        Axis::Vertical => (
+            Rect::from_ltwh(track.right() - BAR_THICKNESS, track.top, BAR_THICKNESS, track.height),
+            Rect::from_ltwh(track.right() - 6.0, track.top + along, THUMB_THICKNESS, thumb_len),
+        ),
+        Axis::Horizontal => (
+            Rect::from_ltwh(track.left, track.bottom() - BAR_THICKNESS, track.width, BAR_THICKNESS),
+            Rect::from_ltwh(track.left + along, track.bottom() - 6.0, thumb_len, THUMB_THICKNESS),
+        ),
+    })
+}
+
 /// A box in which a single widget can be scrolled (mouse wheel / touchpad).
 pub struct SingleChildScrollView {
     child: Widget,
@@ -106,6 +139,16 @@ struct RenderViewport {
 }
 
 impl RenderViewport {
+    /// Where the scrollbar is, for a viewport at `viewport`.
+    fn scrollbar(&self, viewport: Rect) -> Option<(Rect, Rect)> {
+        let max = self.max_extent.get();
+        let view = match self.axis {
+            Axis::Vertical => self.size.height,
+            Axis::Horizontal => self.size.width,
+        };
+        scrollbar_geometry(self.axis, viewport, view, view + max, self.offset, max)
+    }
+
     fn scroll_offset(&self) -> Offset {
         let o = self.offset.min(self.max_extent.get()).max(0.0);
         match self.axis {
@@ -142,25 +185,32 @@ impl RenderObject for RenderViewport {
         canvas.pop_clip();
 
         // Scrollbar thumb.
-        let max = self.max_extent.get();
-        if max > 0.5 {
-            let (view, content) = match self.axis {
-                Axis::Vertical => (self.size.height, self.size.height + max),
-                Axis::Horizontal => (self.size.width, self.size.width + max),
-            };
-            let thumb = (view * view / content).max(24.0);
-            let pos = (self.offset.min(max) / max) * (view - thumb);
-            let rect = match self.axis {
-                Axis::Vertical => Rect::from_ltwh(viewport.right() - 6.0, viewport.top + pos, 4.0, thumb),
-                Axis::Horizontal => Rect::from_ltwh(viewport.left + pos, viewport.bottom() - 6.0, thumb, 4.0),
-            };
-            canvas.draw_rrect(rect, 2.0, Color(0x55000000));
+        if let Some((_, thumb)) = self.scrollbar(viewport) {
+            canvas.draw_rrect(thumb, 2.0, Color(0x55000000));
         }
     }
 
     fn hit_test(&self, position: Offset, result: &mut HitTestResult) -> bool {
         if !self.size.contains(position) {
             return false;
+        }
+        // The bar is offered before the content, so a press on it takes hold
+        // of the thumb rather than landing on whatever is behind it.
+        if let Some((bar, thumb)) = self.scrollbar(Rect::from_offset_size(Offset::ZERO, self.size)) {
+            result.add(
+                self.id,
+                HitTarget::ScrollBar(
+                    position,
+                    Rc::new(crate::render::ScrollBar {
+                        axis: self.axis,
+                        bar,
+                        thumb,
+                        max_scroll: self.max_extent.get(),
+                        offset: self.offset,
+                        scroll_by: self.on_scroll.clone(),
+                    }),
+                ),
+            );
         }
         self.child.hit_test(position + self.scroll_offset(), result);
         result.add(self.id, HitTarget::Scroll(self.axis, self.on_scroll.clone()));

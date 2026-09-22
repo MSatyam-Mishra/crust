@@ -151,6 +151,16 @@ impl Rect {
     pub fn deflate(&self, delta: f32) -> Rect {
         self.inflate(-delta)
     }
+
+    /// The rectangle left when `insets` are taken off each side.
+    pub fn deflate_insets(&self, insets: EdgeInsets) -> Rect {
+        Rect::from_ltwh(
+            self.left + insets.left,
+            self.top + insets.top,
+            (self.width - insets.horizontal()).max(0.0),
+            (self.height - insets.vertical()).max(0.0),
+        )
+    }
 }
 
 /// Insets on each side of a box, like Flutter's `EdgeInsets`.
