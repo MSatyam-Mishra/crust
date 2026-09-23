@@ -1,0 +1,66 @@
+{
+  "name": "crust-themes",
+  "displayName": "Crust Dracula",
+  "description": "Sweet Dracula in Crust's orange: a darker Dracula tuned for Rust, Flutter, Swift, Kotlin, JavaScript, HTML and CSS \u2014 with a file icon set to match. Based on Sweet Dracula by PROxZIMA.",
+  "version": "0.1.0",
+  "publisher": "crust-dev",
+  "license": "MIT",
+  "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#10121B",
+    "theme": "dark"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MSatyam-Mishra/crust"
+  },
+  "bugs": {
+    "url": "https://github.com/MSatyam-Mishra/crust/issues"
+  },
+  "homepage": "https://github.com/MSatyam-Mishra/crust/tree/master/extension-themes#readme",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Themes"
+  ],
+  "keywords": [
+    "theme",
+    "dark theme",
+    "dracula",
+    "icon theme",
+    "file icons",
+    "rust",
+    "crust",
+    "flutter",
+    "dart",
+    "swift",
+    "kotlin"
+  ],
+  "contributes": {
+    "themes": [
+      {
+        "label": "Crust Dracula",
+        "uiTheme": "vs-dark",
+        "path": "./themes/crust-dark-color-theme.json"
+      }
+    ],
+    "iconThemes": [
+      {
+        "id": "crust-icons",
+        "label": "Crust Icons",
+        "path": "./fileicons/crust-icon-theme.json"
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "package": "vsce package --baseContentUrl https://github.com/MSatyam-Mishra/crust/blob/master/extension-themes/ --baseImagesUrl https://raw.githubusercontent.com/MSatyam-Mishra/crust/master/extension-themes/",
+    "publish": "vsce publish --baseContentUrl https://github.com/MSatyam-Mishra/crust/blob/master/extension-themes/ --baseImagesUrl https://raw.githubusercontent.com/MSatyam-Mishra/crust/master/extension-themes/",
+    "publish:ovsx": "ovsx publish"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.0.0",
+    "ovsx": "^0.10.0"
+  }
+}

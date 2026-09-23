@@ -3,14 +3,18 @@
 A darker Dracula, in the orange of the [Crust](https://github.com/MSatyam-Mishra/crust)
 framework's own mark — with a file icon set drawn to match.
 
+> **Based on [Sweet Dracula](https://github.com/PROxZIMA/sweet-dracula) by
+> PROxZIMA** (MIT), itself a fork of [Dracula](https://draculatheme.com) (MIT).
+> This theme is that work with a different palette and a wider spread of
+> languages; the original's licence travels with it.
+
 ![The theme in a window](images/preview-window.png)
 
 ## Where it comes from
 
-[Sweet Dracula](https://github.com/PROxZIMA/sweet-dracula) by PROxZIMA — itself
-a fork of [Dracula](https://draculatheme.com) — is the base, and its 171 token
-rules come across as they are, so every language it already knew stays
-coloured. Three things changed:
+[Sweet Dracula](https://github.com/PROxZIMA/sweet-dracula) is the base, and its
+171 token rules come across as they are, so every language it already knew
+stays coloured. Three things changed:
 
 1. **The purple became orange.** Sweet Dracula's `#BD93F9` carries constants,
    `self`, decorators and headings; its `#FFB86C` carries parameters and
@@ -85,5 +89,10 @@ needs nothing else installed.
 
 ## Licence
 
-MIT. Sweet Dracula and Dracula are MIT as well, and their notice travels with
+MIT.
+
+This theme is derived from **Sweet Dracula** by PROxZIMA —
+<https://github.com/PROxZIMA/sweet-dracula> — which is derived from **Dracula**
+(Copyright © 2016 Dracula Theme). Both are MIT, and their notice travels with
 this theme in [themes/LICENSE-sweet-dracula](themes/LICENSE-sweet-dracula).
+Thanks to both for the groundwork.

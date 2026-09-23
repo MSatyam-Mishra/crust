@@ -26,7 +26,8 @@ Tooling for the Crust UI framework, in the spirit of the Flutter and Dart extens
 ## The theme and the icons
 
 The colours live in their own extension, **[Crust Dracula](https://marketplace.visualstudio.com/items?itemName=crust-dev.crust-themes)**,
-so they can be had without this one: Sweet Dracula (PROxZIMA, MIT) with the
+so they can be had without this one: [Sweet Dracula](https://github.com/PROxZIMA/sweet-dracula)
+(PROxZIMA, MIT) with the
 orange from Crust's icon in place of its purple, every surface a quarter
 darker, and a matching set of file icons. Install it, then `Ctrl+K Ctrl+T` →
 **Crust Dracula**, and *File Icon Theme* → **Crust Icons**.
