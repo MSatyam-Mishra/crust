@@ -2,6 +2,6 @@
 /target
 /build
 
-# Generated from pubspec.yaml by `crust pub get`
+# Generated from crust.yaml by `crust pkg get`
 /Cargo.toml
 /Cargo.lock

@@ -11,12 +11,12 @@ import {
   Device,
   filterDiagnostics,
   findMainAttribute,
-  isCrustPubspec,
+  isCrustManifest,
   parseDevices,
   parseDiagnostics,
   pickDefaultDevice,
   PLATFORMS,
-  pubspecDependencies,
+  manifestDependencies,
   SYNTAXES,
   template,
   TEMPLATES,
@@ -38,14 +38,14 @@ const OPEN_MAIN_KEY = 'crust.openMainOnActivate';
 // Projects
 // ---------------------------------------------------------------------------
 
-/** Folders containing a Crust pubspec.yaml. */
+/** Folders containing a Crust crust.yaml. */
 async function findProjects(): Promise<string[]> {
-  const files = await vscode.workspace.findFiles('**/pubspec.yaml', '**/{node_modules,target,build,.crust}/**', 50);
+  const files = await vscode.workspace.findFiles('**/crust.yaml', '**/{node_modules,target,build,.crust}/**', 50);
   return files
     .map((f) => f.fsPath)
     .filter((f) => {
       try {
-        return isCrustPubspec(fs.readFileSync(f, 'utf8'));
+        return isCrustManifest(fs.readFileSync(f, 'utf8'));
       } catch {
         return false;
       }
@@ -57,10 +57,10 @@ async function findProjects(): Promise<string[]> {
 function projectOf(file: string): string | undefined {
   let dir = path.dirname(file);
   for (;;) {
-    const pubspec = path.join(dir, 'pubspec.yaml');
-    if (fs.existsSync(pubspec)) {
+    const manifest = path.join(dir, 'crust.yaml');
+    if (fs.existsSync(manifest)) {
       try {
-        if (isCrustPubspec(fs.readFileSync(pubspec, 'utf8'))) {
+        if (isCrustManifest(fs.readFileSync(manifest, 'utf8'))) {
           return dir;
         }
       } catch {
@@ -86,7 +86,7 @@ async function currentProject(): Promise<string | undefined> {
   }
   const projects = await findProjects();
   if (projects.length === 0) {
-    const choice = await vscode.window.showWarningMessage('No Crust project (pubspec.yaml) found in this workspace.', 'New Project');
+    const choice = await vscode.window.showWarningMessage('No Crust project (crust.yaml) found in this workspace.', 'New Project');
     if (choice) {
       await vscode.commands.executeCommand('crust.newProject');
     }
@@ -497,19 +497,19 @@ async function devtoolsMenu(): Promise<void> {
   }
 }
 
-/** rust-analyzer needs the Cargo.toml that `crust pub get` generates from pubspec.yaml. */
+/** rust-analyzer needs the Cargo.toml that `crust pkg get` generates from crust.yaml. */
 async function prepareRustProjects(): Promise<void> {
   if (!crustInstalled()) {
     return;
   }
   for (const project of await findProjects()) {
     const cargo = path.join(project, 'Cargo.toml');
-    const pubspec = path.join(project, 'pubspec.yaml');
-    const stale = !fs.existsSync(cargo) || fs.statSync(pubspec).mtimeMs > fs.statSync(cargo).mtimeMs;
+    const manifest = path.join(project, 'crust.yaml');
+    const stale = !fs.existsSync(cargo) || fs.statSync(manifest).mtimeMs > fs.statSync(cargo).mtimeMs;
     if (stale) {
       await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Window, title: '$(sync~spin) crust pub get' },
-        () => runCli(['pub', 'get'], project),
+        { location: vscode.ProgressLocation.Window, title: '$(sync~spin) crust pkg get' },
+        () => runCli(['pkg', 'get'], project),
       );
     }
   }
@@ -685,13 +685,13 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   register('crust.test', projectCommand((project) => runInTerminal(['test'], project)));
   register('crust.analyze', projectCommand((project) => analyze(project, true)));
   register('crust.format', projectCommand((project) => runWithProgress('Formatting...', ['format'], project)));
-  register('crust.getPackages', projectCommand((project) => runWithProgress('Running crust pub get...', ['pub', 'get'], project)));
-  register('crust.upgradePackages', projectCommand((project) => runWithProgress('Upgrading packages...', ['pub', 'upgrade'], project, true)));
+  register('crust.getPackages', projectCommand((project) => runWithProgress('Running crust pkg get...', ['pkg', 'get'], project)));
+  register('crust.upgradePackages', projectCommand((project) => runWithProgress('Upgrading packages...', ['pkg', 'upgrade'], project, true)));
   register(
     'crust.upgradePackagesMajor',
-    projectCommand((project) => runWithProgress('Upgrading packages (major versions)...', ['pub', 'upgrade', '--major-versions'], project, true)),
+    projectCommand((project) => runWithProgress('Upgrading packages (major versions)...', ['pkg', 'upgrade', '--major-versions'], project, true)),
   );
-  register('crust.outdatedPackages', projectCommand((project) => runWithProgress('Checking for newer versions...', ['pub', 'outdated'], project, true)));
+  register('crust.outdatedPackages', projectCommand((project) => runWithProgress('Checking for newer versions...', ['pkg', 'outdated'], project, true)));
   const addDependency = (dev: boolean) =>
     projectCommand(async (project) => {
       const pkg = await vscode.window.showInputBox({
@@ -700,7 +700,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         validateInput: (v) => (/^[A-Za-z0-9_-]+(:.+)?$/.test(v.trim()) ? undefined : 'Enter a crate name, optionally with :version'),
       });
       if (pkg) {
-        await runWithProgress(`Adding ${pkg}...`, ['pub', 'add', pkg.trim(), ...(dev ? ['--dev'] : [])], project);
+        await runWithProgress(`Adding ${pkg}...`, ['pkg', 'add', pkg.trim(), ...(dev ? ['--dev'] : [])], project);
       }
     });
   register('crust.addDependency', addDependency(false));
@@ -708,8 +708,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   register(
     'crust.removeDependency',
     projectCommand(async (project) => {
-      const text = fs.readFileSync(path.join(project, 'pubspec.yaml'), 'utf8');
-      const deps = pubspecDependencies(text).filter((d) => d.name !== 'crust');
+      const text = fs.readFileSync(path.join(project, 'crust.yaml'), 'utf8');
+      const deps = manifestDependencies(text).filter((d) => d.name !== 'crust');
       if (deps.length === 0) {
         void vscode.window.showInformationMessage('No dependencies to remove.');
         return;
@@ -719,7 +719,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         { title: 'Crust: Remove dependency' },
       );
       if (pick) {
-        await runWithProgress(`Removing ${pick.dep.name}...`, ['pub', 'remove', pick.dep.name, ...(pick.dep.dev ? ['--dev'] : [])], project);
+        await runWithProgress(`Removing ${pick.dep.name}...`, ['pkg', 'remove', pick.dep.name, ...(pick.dep.dev ? ['--dev'] : [])], project);
       }
     }),
   );
@@ -766,20 +766,20 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         return;
       }
       const config = vscode.workspace.getConfiguration('crust');
-      if (path.basename(doc.uri.fsPath) === 'pubspec.yaml') {
+      if (path.basename(doc.uri.fsPath) === 'crust.yaml') {
         await refreshProjectContext();
         if (config.get<boolean>('runPubGetOnPubspecChanges', true) && crustInstalled()) {
           const result = await vscode.window.withProgress(
-            { location: vscode.ProgressLocation.Window, title: '$(sync~spin) crust pub get' },
-            () => runCli(['pub', 'get'], project),
+            { location: vscode.ProgressLocation.Window, title: '$(sync~spin) crust pkg get' },
+            () => runCli(['pkg', 'get'], project),
           );
           if (result.code !== 0) {
             output.append(result.stdout + result.stderr);
-            void vscode.window.showErrorMessage('crust pub get failed — see the Crust output.');
+            void vscode.window.showErrorMessage('crust pkg get failed — see the Crust output.');
           }
         }
       }
-      if (config.get<boolean>('analyzeOnSave', true) && (doc.languageId === 'rust' || path.basename(doc.uri.fsPath) === 'pubspec.yaml' || doc.uri.fsPath.endsWith('AndroidManifest.xml'))) {
+      if (config.get<boolean>('analyzeOnSave', true) && (doc.languageId === 'rust' || path.basename(doc.uri.fsPath) === 'crust.yaml' || doc.uri.fsPath.endsWith('AndroidManifest.xml'))) {
         void analyze(project, false);
       }
       if (

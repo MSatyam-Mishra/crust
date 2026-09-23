@@ -2,7 +2,7 @@
 // information shown in the file's Properties -> Details tab.
 //
 // @VERSION_NUMBER@ and @VERSION_STRING@ are filled in from `version:` in
-// pubspec.yaml when the app is built.
+// crust.yaml when the app is built.
 
 #pragma code_page(65001)
 

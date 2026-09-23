@@ -12,14 +12,14 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
-use crate::pubspec::Pubspec;
+use crate::manifest::Manifest;
 
 /// The Rust target a browser runs.
 pub const TARGET: &str = "wasm32-unknown-unknown";
 
 /// Builds `build/web/`: the WebAssembly module, its JavaScript, a page that
 /// loads them, and the app's assets.
-pub fn build(root: &Path, spec: &Pubspec, release: bool) -> Result<PathBuf> {
+pub fn build(root: &Path, spec: &Manifest, release: bool) -> Result<PathBuf> {
     ensure_tools()?;
     ensure_font(root, spec)?;
 
@@ -77,7 +77,7 @@ pub fn build(root: &Path, spec: &Pubspec, release: bool) -> Result<PathBuf> {
 }
 
 /// The page that loads the app.
-fn page(spec: &Pubspec) -> String {
+fn page(spec: &Manifest) -> String {
     let title = spec.description.clone().unwrap_or_else(|| spec.name.clone());
     format!(
         r#"<!doctype html>
@@ -132,14 +132,14 @@ fn ensure_tools() -> Result<()> {
 
 /// A browser has no fonts to lend an app that draws its own text, so a web
 /// build needs one of its own.
-fn ensure_font(root: &Path, spec: &Pubspec) -> Result<()> {
+fn ensure_font(root: &Path, spec: &Manifest) -> Result<()> {
     if spec.has_fonts() {
         return Ok(());
     }
     let _ = root;
     bail!(
         "a web app has to bring its own font, because a browser will not lend it one.\n       \
-         Add one to pubspec.yaml:\n\n         \
+         Add one to crust.yaml:\n\n         \
          crust:\n           fonts:\n             - family: Inter\n               fonts:\n                 - asset: assets/fonts/Inter-Regular.ttf\n"
     )
 }

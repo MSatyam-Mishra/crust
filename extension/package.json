@@ -31,7 +31,7 @@
     "kotlin"
   ],
   "activationEvents": [
-    "workspaceContains:pubspec.yaml",
+    "workspaceContains:crust.yaml",
     "onLanguage:rust",
     "onDebugResolve:crust",
     "onDebugDynamicConfigurations:crust",
@@ -261,19 +261,19 @@
       "editor/title": [
         {
           "command": "crust.getPackages",
-          "when": "resourceFilename == pubspec.yaml && crust:projectLoaded",
+          "when": "resourceFilename == crust.yaml && crust:projectLoaded",
           "group": "navigation"
         }
       ],
       "explorer/context": [
         {
           "command": "crust.getPackages",
-          "when": "resourceFilename == pubspec.yaml && crust:projectLoaded",
+          "when": "resourceFilename == crust.yaml && crust:projectLoaded",
           "group": "crust"
         },
         {
           "command": "crust.upgradePackages",
-          "when": "resourceFilename == pubspec.yaml && crust:projectLoaded",
+          "when": "resourceFilename == crust.yaml && crust:projectLoaded",
           "group": "crust"
         }
       ],
@@ -342,7 +342,7 @@
         "crust.analyzeOnSave": {
           "type": "boolean",
           "default": true,
-          "description": "Run `crust analyze` when a Rust file or pubspec.yaml is saved, and show problems in the Problems panel."
+          "description": "Run `crust analyze` when a Rust file or crust.yaml is saved, and show problems in the Problems panel."
         },
         "crust.analyzer.rustDiagnostics": {
           "type": "string",
@@ -355,14 +355,14 @@
           "markdownEnumDescriptions": [
             "Show rustc/clippy problems unless rust-analyzer is installed (it reports them already).",
             "Always show rustc/clippy problems from `crust analyze`.",
-            "Only show Crust's own checks (pubspec.yaml, platform folders)."
+            "Only show Crust's own checks (crust.yaml, platform folders)."
           ],
           "description": "Whether `crust analyze` reports Rust compiler and clippy problems."
         },
         "crust.runPubGetOnPubspecChanges": {
           "type": "boolean",
           "default": true,
-          "description": "Run `crust pub get` when pubspec.yaml is saved."
+          "description": "Run `crust pkg get` when crust.yaml is saved."
         },
         "crust.newProjectOrganization": {
           "type": "string",
@@ -410,8 +410,8 @@
     ],
     "yamlValidation": [
       {
-        "fileMatch": "pubspec.yaml",
-        "url": "./schemas/pubspec.schema.json"
+        "fileMatch": "crust.yaml",
+        "url": "./schemas/crust.schema.json"
       }
     ],
     "debuggers": [
@@ -426,7 +426,7 @@
             "properties": {
               "cwd": {
                 "type": "string",
-                "description": "The project folder (containing pubspec.yaml). Defaults to the project of the active file.",
+                "description": "The project folder (containing crust.yaml). Defaults to the project of the active file.",
                 "default": "${workspaceFolder}"
               },
               "deviceId": {
@@ -507,7 +507,7 @@
     "test": "npm run compile && node --test \"test/*.test.js\"",
     "package": "npm run compile && vsce package --baseContentUrl https://github.com/MSatyam-Mishra/crust/blob/master/extension/ --baseImagesUrl https://raw.githubusercontent.com/MSatyam-Mishra/crust/master/extension/",
     "publish": "npm run compile && vsce publish --baseContentUrl https://github.com/MSatyam-Mishra/crust/blob/master/extension/ --baseImagesUrl https://raw.githubusercontent.com/MSatyam-Mishra/crust/master/extension/",
-    "publish:ovsx": "ovsx publish"
+    "publish:ovsx": "node scripts/publish-ovsx.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

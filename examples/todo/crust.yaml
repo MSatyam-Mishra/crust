@@ -11,7 +11,7 @@ environment:
   rust: '>=1.80'
 
 # Dependencies are Rust crates. Use Dart-style constraints (^1.2.3, any,
-# '>=1.0.0 <2.0.0'), or path:/git: entries. `crust pub add <crate>` edits
+# '>=1.0.0 <2.0.0'), or path:/git: entries. `crust pkg add <crate>` edits
 # this section for you.
 dependencies:
   crust:

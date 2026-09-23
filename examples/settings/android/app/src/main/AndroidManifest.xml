@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.crust.settings">
-    <!-- versionCode and versionName come from `version:` in pubspec.yaml. -->
+    <!-- versionCode and versionName come from `version:` in crust.yaml. -->
 
     <!-- Add permissions your app needs here, for example:
     <uses-permission android:name="android.permission.INTERNET" />
@@ -22,7 +22,7 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density">
             <!-- To lock orientation, add e.g. android:screenOrientation="portrait" above. -->
 
-            <!-- The native library to load: must match `name` in pubspec.yaml. -->
+            <!-- The native library to load: must match `name` in crust.yaml. -->
             <meta-data android:name="android.app.lib_name" android:value="settings" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

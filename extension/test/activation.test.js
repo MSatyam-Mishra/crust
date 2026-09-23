@@ -53,7 +53,7 @@ function makeVscode(options) {
           return v === undefined ? def : v;
         },
       }),
-      findFiles: async () => (options.pubspecs ?? []).map((p) => ({ fsPath: p })),
+      findFiles: async () => (options.manifests ?? []).map((p) => ({ fsPath: p })),
       onDidSaveTextDocument: event,
       onDidChangeWorkspaceFolders: event,
       onDidChangeConfiguration: event,
@@ -183,6 +183,10 @@ function fakeContext() {
 function findCrust() {
   const exe = process.platform === 'win32' ? 'crust.exe' : 'crust';
   const candidates = [
+    // The SDK this extension lives in, so the test exercises the CLI in the
+    // repository rather than whichever one happens to be installed.
+    path.join(__dirname, '..', '..', 'target', 'release', exe),
+    path.join(__dirname, '..', '..', 'bin', 'cache', exe),
     ...(process.env.PATH ?? '').split(path.delimiter).map((d) => path.join(d, exe)),
     path.join(os.homedir(), '.cargo', 'bin', exe),
   ];
@@ -191,8 +195,8 @@ function findCrust() {
 
 test('activation registers every contributed command', async () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'crust-ext-'));
-  fs.writeFileSync(path.join(project, 'pubspec.yaml'), 'name: demo\ndependencies:\n  crust:\n    sdk: crust\n');
-  const mock = makeVscode({ cliPath: path.join(project, 'missing-crust'), pubspecs: [path.join(project, 'pubspec.yaml')], answers: {} });
+  fs.writeFileSync(path.join(project, 'crust.yaml'), 'name: demo\ndependencies:\n  crust:\n    sdk: crust\n');
+  const mock = makeVscode({ cliPath: path.join(project, 'missing-crust'), manifests: [path.join(project, 'crust.yaml')], answers: {} });
   const ext = loadExtension(mock);
   const ctx = fakeContext();
   await ext.activate(ctx);
@@ -220,10 +224,10 @@ test('activation registers every contributed command', async () => {
 
 test('Run starts a crust debug session on the selected device', async () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'crust-ext-'));
-  fs.writeFileSync(path.join(project, 'pubspec.yaml'), 'name: demo\ndependencies:\n  crust:\n    sdk: crust\n');
+  fs.writeFileSync(path.join(project, 'crust.yaml'), 'name: demo\ndependencies:\n  crust:\n    sdk: crust\n');
   fs.writeFileSync(path.join(project, 'Cargo.toml'), '');
   // Any existing executable stands in for the CLI (its output is ignored here).
-  const mock = makeVscode({ cliPath: process.execPath, pubspecs: [path.join(project, 'pubspec.yaml')], answers: {} });
+  const mock = makeVscode({ cliPath: process.execPath, manifests: [path.join(project, 'crust.yaml')], answers: {} });
   const ext = loadExtension(mock);
   await ext.activate(fakeContext());
   await mock.registered.get('crust.run')();
@@ -266,7 +270,7 @@ test('New Project wizard creates a project with the checked platforms', { skip: 
 
   const project = path.join(parent, 'wizard_app');
   assert.deepEqual(mock.shown.errors, []);
-  assert.ok(fs.existsSync(path.join(project, 'pubspec.yaml')), 'pubspec.yaml created');
+  assert.ok(fs.existsSync(path.join(project, 'crust.yaml')), 'crust.yaml created');
   assert.match(fs.readFileSync(path.join(project, 'lib', 'main.rs'), 'utf8'), /swift!/);
   assert.ok(fs.existsSync(path.join(project, 'android')), 'android/ created');
   assert.ok(fs.existsSync(path.join(project, 'linux')), 'linux/ created');

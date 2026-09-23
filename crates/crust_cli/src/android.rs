@@ -7,7 +7,7 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 
 use crate::platforms;
-use crate::pubspec::{self, Pubspec};
+use crate::manifest::{self, Manifest};
 
 const MIN_SDK: u32 = 26;
 const TARGET_SDK: u32 = 34;
@@ -172,8 +172,8 @@ fn ensure_rust_target(triple: &str) -> Result<()> {
 }
 
 /// The application id: `package="..."` in android/app/src/main/AndroidManifest.xml,
-/// or (projects without an `android/` folder) pubspec settings / `com.crust.<name>`.
-pub fn package_id(root: &Path, spec: &Pubspec) -> String {
+/// or (projects without an `android/` folder) manifest settings / `com.crust.<name>`.
+pub fn package_id(root: &Path, spec: &Manifest) -> String {
     if let Some(pkg) = platforms::android_manifest(root).and_then(|m| platforms::manifest_package(&m)) {
         return pkg;
     }
@@ -183,7 +183,7 @@ pub fn package_id(root: &Path, spec: &Pubspec) -> String {
 }
 
 /// `version: 1.2.3+4` → ("4", "1.2.3").
-fn version_code_name(spec: &Pubspec) -> (String, String) {
+fn version_code_name(spec: &Manifest) -> (String, String) {
     let version = spec.version.clone().unwrap_or_else(|| "0.1.0".into());
     match version.split_once('+') {
         Some((name, code)) => (code.to_string(), name.to_string()),
@@ -191,7 +191,7 @@ fn version_code_name(spec: &Pubspec) -> (String, String) {
     }
 }
 
-fn manifest_xml(spec: &Pubspec, debug: bool) -> String {
+fn manifest_xml(spec: &Manifest, debug: bool) -> String {
     let version = spec.version.clone().unwrap_or_else(|| "0.1.0".into());
     let (name, code) = match version.split_once('+') {
         Some((n, c)) => (n.to_string(), c.parse::<u32>().unwrap_or(1)),
@@ -234,7 +234,7 @@ fn manifest_xml(spec: &Pubspec, debug: bool) -> String {
 }
 
 /// The activity theme: transparent system bars with icons readable on the app.
-fn styles_xml(spec: &Pubspec) -> String {
+fn styles_xml(spec: &Manifest) -> String {
     let light_icons = spec.android().and_then(|a| a.system_bar_icons.as_deref()) == Some("light");
     let dark_icons = !light_icons;
     format!(
@@ -265,21 +265,21 @@ pub struct Signing {
 }
 
 impl Signing {
-    /// A release key from `crust: android: signing:` in pubspec.yaml or the
+    /// A release key from `crust: android: signing:` in crust.yaml or the
     /// `CRUST_KEYSTORE*` environment variables; otherwise the debug key.
-    /// Passwords are only read from the environment, never from pubspec.yaml.
-    pub fn resolve(root: &Path, spec: &Pubspec) -> Result<Signing> {
-        let from_pubspec = spec.android().and_then(|a| a.signing.as_ref());
+    /// Passwords are only read from the environment, never from crust.yaml.
+    pub fn resolve(root: &Path, spec: &Manifest) -> Result<Signing> {
+        let from_manifest = spec.android().and_then(|a| a.signing.as_ref());
         let keystore = std::env::var_os("CRUST_KEYSTORE")
             .map(PathBuf::from)
-            .or_else(|| from_pubspec.map(|s| root.join(&s.keystore)));
+            .or_else(|| from_manifest.map(|s| root.join(&s.keystore)));
         let Some(keystore) = keystore else { return Self::debug() };
         if !keystore.is_file() {
             bail!("keystore not found: {}", keystore.display());
         }
         let alias = std::env::var("CRUST_KEY_ALIAS")
             .ok()
-            .or_else(|| from_pubspec.map(|s| s.alias.clone()))
+            .or_else(|| from_manifest.map(|s| s.alias.clone()))
             .context("set the key alias with CRUST_KEY_ALIAS or `crust: android: signing: alias:`")?;
         let store_pass = std::env::var("CRUST_KEYSTORE_PASSWORD")
             .context("set CRUST_KEYSTORE_PASSWORD to the keystore password")?;
@@ -415,7 +415,7 @@ struct Staged {
     manifest: PathBuf,
     res: PathBuf,
     assets: Option<PathBuf>,
-    /// aapt flags that inject pubspec's version (and debuggable) into a user-provided manifest.
+    /// aapt flags that inject manifest's version (and debuggable) into a user-provided manifest.
     manifest_flags: Vec<String>,
     /// `lib/<abi>/lib<name>.so` for each ABI, relative to `dir`.
     libs: Vec<(Abi, String)>,
@@ -424,13 +424,13 @@ struct Staged {
 }
 
 /// Cross-compiles the app for each ABI and stages the files to package.
-fn stage(root: &Path, spec: &Pubspec, sdk: &Sdk, abis: &[Abi], release: bool, name: &str) -> Result<Staged> {
+fn stage(root: &Path, spec: &Manifest, sdk: &Sdk, abis: &[Abi], release: bool, name: &str) -> Result<Staged> {
     let profile = if release { "release" } else { "debug" };
 
     // A cdylib manifest for the app, separate from the desktop Cargo.toml.
     let crate_dir = root.join(".crust").join("android");
     std::fs::create_dir_all(&crate_dir)?;
-    let manifest = pubspec::generate_manifest(spec, pubspec::Target::Android { root })?;
+    let manifest = manifest::generate_manifest(spec, manifest::Target::Android { root })?;
     std::fs::write(crate_dir.join("Cargo.toml"), manifest)?;
 
     let dir = root.join("build").join("android").join("intermediates").join(name);
@@ -477,7 +477,7 @@ fn stage(root: &Path, spec: &Pubspec, sdk: &Sdk, abis: &[Abi], release: bool, na
     let mut manifest_flags = Vec::new();
     match platforms::android_manifest(root) {
         // The project's android/ folder: its manifest and resources, with the
-        // version from pubspec.yaml injected (like Flutter).
+        // version from crust.yaml injected (like Flutter).
         Some(user_manifest) => {
             std::fs::copy(&user_manifest, &manifest)?;
             match platforms::android_res(root) {
@@ -506,7 +506,7 @@ fn stage(root: &Path, spec: &Pubspec, sdk: &Sdk, abis: &[Abi], release: bool, na
         for asset in declared {
             let src = root.join(&asset);
             if !src.exists() {
-                bail!("asset '{asset}' listed in pubspec.yaml does not exist");
+                bail!("asset '{asset}' listed in crust.yaml does not exist");
             }
             copy_tree(&src, &assets_dir.join(asset.trim_end_matches('/')))?;
         }
@@ -575,7 +575,7 @@ fn out_dir(root: &Path) -> PathBuf {
 }
 
 /// Builds `build/android/<name>.apk` containing native code for all `abis` (a "fat" APK).
-pub fn build_apk(root: &Path, spec: &Pubspec, abis: &[Abi], release: bool) -> Result<PathBuf> {
+pub fn build_apk(root: &Path, spec: &Manifest, abis: &[Abi], release: bool) -> Result<PathBuf> {
     let sdk = Sdk::find()?;
     let signing = Signing::resolve(root, spec)?;
     let staged = stage(root, spec, &sdk, abis, release, "apk")?;
@@ -587,7 +587,7 @@ pub fn build_apk(root: &Path, spec: &Pubspec, abis: &[Abi], release: bool) -> Re
 
 /// Builds one standalone APK per ABI (`<name>-arm64-v8a-release.apk`, ...), like
 /// `flutter build apk --split-per-abi`.
-pub fn build_apk_per_abi(root: &Path, spec: &Pubspec, abis: &[Abi], release: bool) -> Result<Vec<PathBuf>> {
+pub fn build_apk_per_abi(root: &Path, spec: &Manifest, abis: &[Abi], release: bool) -> Result<Vec<PathBuf>> {
     let sdk = Sdk::find()?;
     let signing = Signing::resolve(root, spec)?;
     let staged = stage(root, spec, &sdk, abis, release, "apk-per-abi")?;
@@ -607,7 +607,7 @@ pub fn build_apk_per_abi(root: &Path, spec: &Pubspec, abis: &[Abi], release: boo
 // ---------------------------------------------------------------------------
 
 /// Builds a signed `build/android/<name>.aab` for Google Play.
-pub fn build_app_bundle(root: &Path, spec: &Pubspec, abis: &[Abi], release: bool) -> Result<PathBuf> {
+pub fn build_app_bundle(root: &Path, spec: &Manifest, abis: &[Abi], release: bool) -> Result<PathBuf> {
     let sdk = Sdk::find()?;
     let signing = Signing::resolve(root, spec)?;
     let staged = stage(root, spec, &sdk, abis, release, "bundle")?;
@@ -705,7 +705,7 @@ fn write_module(proto: &Path, staged: &Staged, out: &Path) -> Result<()> {
 /// Generates split APKs from a bundle: `build/android/<name>.apks`, a set with a
 /// base APK plus configuration splits per ABI, screen density and language.
 /// With `universal`, the set contains one APK with everything instead.
-pub fn build_apk_set(root: &Path, spec: &Pubspec, abis: &[Abi], release: bool, universal: bool) -> Result<PathBuf> {
+pub fn build_apk_set(root: &Path, spec: &Manifest, abis: &[Abi], release: bool, universal: bool) -> Result<PathBuf> {
     let aab = build_app_bundle(root, spec, abis, release)?;
     let signing = Signing::resolve(root, spec)?;
     let apks = out_dir(root).join(format!("{}.apks", spec.name));
@@ -751,7 +751,7 @@ fn activity_name(root: &Path) -> String {
 }
 
 /// Force-stops the app on the device (`crust stop`).
-pub fn stop(root: &Path, spec: &Pubspec, serial: &str) -> Result<()> {
+pub fn stop(root: &Path, spec: &Manifest, serial: &str) -> Result<()> {
     let sdk = Sdk::find()?;
     let package = package_id(root, spec);
     run_tool(Command::new(sdk.adb()).args(["-s", serial, "shell", "am", "force-stop", &package]), "adb shell am force-stop")?;
@@ -888,7 +888,7 @@ fn forward_port(sdk: &Sdk, serial: &str, device_port: u16) -> Result<u16> {
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     root: &Path,
-    spec: &Pubspec,
+    spec: &Manifest,
     release: bool,
     split: bool,
     serial: &str,

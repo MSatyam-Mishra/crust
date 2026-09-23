@@ -10,8 +10,8 @@ This project is a starting point for a Crust application.
 crust run            # run in debug mode
 crust run --release  # run optimized
 crust build          # bundle into build/<platform>/
-crust pub add rand   # add a dependency to pubspec.yaml
+crust pkg add rand   # add a dependency to crust.yaml
 ```
 
 Your app's code lives in `lib/main.rs`; project settings and dependencies
-live in `pubspec.yaml`.
+live in `crust.yaml`.

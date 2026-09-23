@@ -145,7 +145,7 @@ test('the languages a Crust project holds are all coloured', () => {
     'entity.name.type.ts',                     // TypeScript
     'entity.other.attribute-name.html',        // HTML
     'support.type.property-name.css',          // CSS
-    'entity.name.tag.yaml',                    // pubspec.yaml
+    'entity.name.tag.yaml',                    // crust.yaml
     'keyword.key.toml',                        // Cargo.toml
   ];
   for (const scope of wanted) {
@@ -188,7 +188,7 @@ test('every icon the theme names is a file, and every file is named', () => {
 });
 
 test('a Crust project’s own files get their own icons', () => {
-  assert.equal(icons.fileNames['pubspec.yaml'], '_crust');
+  assert.equal(icons.fileNames['crust.yaml'], '_crust');
   assert.equal(icons.fileNames['cargo.toml'], '_cargo');
   assert.equal(icons.fileExtensions.rs, '_rust');
   for (const [extension, icon] of Object.entries({

@@ -234,8 +234,8 @@ export function filterDiagnostics(
   return diagnostics.filter((d) => includeRust || (d.source !== 'rustc' && d.source !== 'clippy'));
 }
 
-/** Whether a pubspec.yaml belongs to a Crust project (depends on the crust SDK or has a `crust:` section). */
-export function isCrustPubspec(text: string): boolean {
+/** Whether a crust.yaml belongs to a Crust project (depends on the crust SDK or has a `crust:` section). */
+export function isCrustManifest(text: string): boolean {
   return /^crust:\s*$/m.test(text) || /^\s+crust:\s*\n\s+sdk:\s*crust\b/m.test(text);
 }
 
@@ -245,7 +245,7 @@ export interface PubspecDependency {
 }
 
 /** Top-level entries of `dependencies:` and `dev_dependencies:`. */
-export function pubspecDependencies(text: string): PubspecDependency[] {
+export function manifestDependencies(text: string): PubspecDependency[] {
   const out: PubspecDependency[] = [];
   let section: 'dependencies' | 'dev_dependencies' | undefined;
   for (const line of text.split(/\r?\n/)) {

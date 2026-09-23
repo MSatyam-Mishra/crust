@@ -1,6 +1,6 @@
 [package]
 name = "crust_cli"
-description = "The `crust` command-line tool: create, run and build Crust apps from pubspec.yaml"
+description = "The `crust` command-line tool: create, run and build Crust apps from crust.yaml"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

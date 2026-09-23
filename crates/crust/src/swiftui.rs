@@ -69,7 +69,7 @@ impl Font {
         Font { size, weight, family: None, italic: false }
     }
 
-    /// `.custom("Pacifico", size: 24)`: a family from `crust: fonts:` in pubspec.yaml.
+    /// `.custom("Pacifico", size: 24)`: a family from `crust: fonts:` in crust.yaml.
     pub fn custom(family: &str) -> Font {
         let mut f = Font::new(17.0, FontWeight::W400);
         f.family = Some(FontFamily::new(family));
@@ -969,7 +969,7 @@ impl Image {
         Image { kind: ImageKind::System(system_icon(name)), resizable: false }
     }
 
-    /// An image asset declared in `pubspec.yaml`.
+    /// An image asset declared in `crust.yaml`.
     pub fn new(name: impl Into<String>) -> Self {
         Image { kind: ImageKind::Asset(name.into()), resizable: false }
     }

@@ -2615,7 +2615,7 @@
       }
     },
     {
-      "name": "YAML and TOML keys (pubspec.yaml, Cargo.toml)",
+      "name": "YAML and TOML keys (crust.yaml, Cargo.toml)",
       "scope": [
         "entity.name.tag.yaml",
         "support.type.property-name.toml",

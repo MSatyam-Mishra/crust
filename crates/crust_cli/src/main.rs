@@ -6,7 +6,7 @@ mod icons;
 mod ios;
 mod web;
 mod platforms;
-mod pubspec;
+mod manifest;
 mod toolchain;
 mod tools;
 
@@ -16,7 +16,7 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 
-use pubspec::Pubspec;
+use manifest::Manifest;
 
 #[derive(Parser)]
 #[command(name = "crust", version, about = "Build beautiful cross-platform apps in Rust, Flutter-style.")]
@@ -32,7 +32,7 @@ enum Cmd {
     Create {
         /// Directory / package name (lowercase_with_underscores), or `.`.
         name: String,
-        /// Project description written to pubspec.yaml.
+        /// Project description written to crust.yaml.
         #[arg(long, default_value = "A new Crust project.")]
         description: String,
         /// UI syntax for the starter code (all three can be mixed in one app).
@@ -55,10 +55,11 @@ enum Cmd {
         /// The image; omit to restore the default Crust icon.
         image: Option<PathBuf>,
     },
-    /// Manage dependencies declared in pubspec.yaml.
-    Pub {
+    /// Manage dependencies declared in crust.yaml.
+    #[command(alias = "pub")]
+    Pkg {
         #[command(subcommand)]
-        command: PubCmd,
+        command: PkgCmd,
     },
     /// Run the app in debug mode (or --release).
     Run {
@@ -106,7 +107,7 @@ enum Cmd {
         #[arg(last = true)]
         args: Vec<String>,
     },
-    /// Analyze the project's code (rustc + clippy lints and pubspec checks).
+    /// Analyze the project's code (rustc + clippy lints and manifest checks).
     Analyze {
         /// Machine-readable JSON output (used by the VS Code extension).
         #[arg(long)]
@@ -194,10 +195,10 @@ enum RustCmd {
 }
 
 #[derive(Subcommand)]
-enum PubCmd {
-    /// Resolve pubspec.yaml into Cargo.toml and fetch dependencies.
+enum PkgCmd {
+    /// Resolve crust.yaml into Cargo.toml and fetch dependencies.
     Get,
-    /// Add a dependency: `crust pub add rand` or `crust pub add rand:^0.8.5`.
+    /// Add a dependency: `crust pkg add rand` or `crust pkg add rand:^0.8.5`.
     Add {
         /// `name` or `name:version`.
         package: String,
@@ -217,9 +218,9 @@ enum PubCmd {
         #[arg(long)]
         dev: bool,
     },
-    /// Update dependencies to the newest versions pubspec.yaml allows (Cargo.lock).
+    /// Update dependencies to the newest versions crust.yaml allows (Cargo.lock).
     Upgrade {
-        /// Also raise constraints in pubspec.yaml to the latest major versions.
+        /// Also raise constraints in crust.yaml to the latest major versions.
         #[arg(long)]
         major_versions: bool,
     },
@@ -414,13 +415,13 @@ fn main() {
             })
         }
         Cmd::Icons { image } => update_icons(image.as_deref()),
-        Cmd::Pub { command } => match command {
-            PubCmd::Get => project_root().and_then(|root| pub_get(&root, true)),
-            PubCmd::Add { package, dev, path, git } => pub_add(&package, dev, path, git),
-            PubCmd::Remove { package, dev } => pub_remove(&package, dev),
-            PubCmd::Upgrade { major_versions } => project_root().and_then(|r| tools::pub_upgrade(&r, major_versions)),
-            PubCmd::Outdated => project_root().and_then(|r| tools::pub_outdated(&r)),
-            PubCmd::Deps { all } => project_root().and_then(|r| tools::pub_deps(&r, all)),
+        Cmd::Pkg { command } => match command {
+            PkgCmd::Get => project_root().and_then(|root| pkg_get(&root, true)),
+            PkgCmd::Add { package, dev, path, git } => pkg_add(&package, dev, path, git),
+            PkgCmd::Remove { package, dev } => pkg_remove(&package, dev),
+            PkgCmd::Upgrade { major_versions } => project_root().and_then(|r| tools::pkg_upgrade(&r, major_versions)),
+            PkgCmd::Outdated => project_root().and_then(|r| tools::pkg_outdated(&r)),
+            PkgCmd::Deps { all } => project_root().and_then(|r| tools::pkg_deps(&r, all)),
         },
         Cmd::Run { release, device, split, detach, watch, args } => {
             match device.as_str() {
@@ -431,7 +432,7 @@ fn main() {
             }
         }
         Cmd::Stop { device } => project_root().and_then(|root| {
-            let spec = Pubspec::load(&root)?;
+            let spec = Manifest::load(&root)?;
             let serial = tools::android_serial(&device)?;
             android::stop(&root, &spec, &serial)
         }),
@@ -439,7 +440,7 @@ fn main() {
             build(platform.unwrap_or_else(Platform::host), !debug, &arch, split_per_abi, universal)
         }
         Cmd::Test { args } => project_root().and_then(|root| {
-            pub_get(&root, false)?;
+            pkg_get(&root, false)?;
             let mut a = vec!["test".to_string()];
             if !args.is_empty() {
                 a.push("--".into());
@@ -448,7 +449,7 @@ fn main() {
             cargo(&root, &a.iter().map(String::as_str).collect::<Vec<_>>())
         }),
         Cmd::Analyze { machine } => project_root().and_then(|root| {
-            pub_get(&root, false)?;
+            pkg_get(&root, false)?;
             if tools::analyze(&root, machine)? || machine {
                 Ok(())
             } else {
@@ -456,13 +457,13 @@ fn main() {
             }
         }),
         Cmd::Format { check } => project_root().and_then(|root| {
-            pub_get(&root, false)?;
+            pkg_get(&root, false)?;
             tools::format(&root, check)
         }),
         Cmd::Devices { machine } => tools::devices(machine),
         Cmd::Emulators { launch, machine } => tools::emulators(launch, machine),
         Cmd::Install { device } => project_root().and_then(|root| {
-            let spec = Pubspec::load(&root)?;
+            let spec = Manifest::load(&root)?;
             tools::install(&root, &spec, &device)
         }),
         Cmd::Logs { device } => tools::logs(&device),
@@ -489,15 +490,15 @@ fn main() {
     }
 }
 
-/// Finds the nearest directory containing pubspec.yaml.
+/// Finds the nearest directory containing crust.yaml.
 fn project_root() -> Result<PathBuf> {
     let mut dir = std::env::current_dir()?;
     loop {
-        if dir.join("pubspec.yaml").is_file() {
+        if manifest::manifest_path(&dir).is_some() {
             return Ok(dir);
         }
         if !dir.pop() {
-            bail!("no pubspec.yaml found in this directory or any parent. Create a project with `crust create <name>`");
+            bail!("no crust.yaml found in this directory or any parent. Create a project with `crust create <name>`");
         }
     }
 }
@@ -507,7 +508,7 @@ fn project_root() -> Result<PathBuf> {
 fn app_root() -> Result<PathBuf> {
     let root = project_root()?;
     if !root.join("lib").join("main.rs").exists() {
-        let name = Pubspec::load(&root).map(|s| s.name).unwrap_or_else(|_| "this project".to_string());
+        let name = Manifest::load(&root).map(|s| s.name).unwrap_or_else(|_| "this project".to_string());
         bail!(
             "{name} is a package, not an application: it has no lib/main.rs.\n       \
              Run `crust test` here, or `crust run` in an app that depends on it."
@@ -528,12 +529,12 @@ pub(crate) fn cargo(root: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Regenerates Cargo.toml from pubspec.yaml. With `fetch`, also downloads dependencies.
-fn pub_get(root: &Path, fetch: bool) -> Result<()> {
+/// Regenerates Cargo.toml from crust.yaml. With `fetch`, also downloads dependencies.
+fn pkg_get(root: &Path, fetch: bool) -> Result<()> {
     // Nothing can be built without a Rust; if the machine has none, the SDK
     // brings its own, the way Flutter brings Dart.
     toolchain::ensure()?;
-    let spec = Pubspec::load(root)?;
+    let spec = Manifest::load(root)?;
     // windows/runner/Runner.rc (icon, version info) is compiled in by a build script.
     let windows_resources = platforms::windows_rc(root).is_some();
     if windows_resources {
@@ -543,7 +544,7 @@ fn pub_get(root: &Path, fetch: bool) -> Result<()> {
             std::fs::write(&build_rs, platforms::WINDOWS_BUILD_RS)?;
         }
     }
-    let manifest = pubspec::generate_manifest(&spec, pubspec::Target::Desktop { windows_resources, root: Some(root) })?;
+    let manifest = manifest::generate_manifest(&spec, manifest::Target::Desktop { windows_resources, root: Some(root) })?;
     let path = root.join("Cargo.toml");
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
     if !existing.is_empty() && !existing.starts_with("# GENERATED FILE") {
@@ -571,7 +572,7 @@ fn latest_version(name: &str) -> Option<String> {
     Some(rest.split('"').nth(1)?.to_string())
 }
 
-fn pub_add(package: &str, dev: bool, path: Option<String>, git: Option<String>) -> Result<()> {
+fn pkg_add(package: &str, dev: bool, path: Option<String>, git: Option<String>) -> Result<()> {
     let root = project_root()?;
     let (name, version) = match package.split_once(':') {
         Some((n, v)) => (n.to_string(), Some(v.to_string())),
@@ -590,32 +591,32 @@ fn pub_add(package: &str, dev: bool, path: Option<String>, git: Option<String>) 
         }
     };
     let section = if dev { "dev_dependencies" } else { "dependencies" };
-    let file = root.join("pubspec.yaml");
+    let file = root.join("crust.yaml");
     let yaml = std::fs::read_to_string(&file)?;
-    std::fs::write(&file, pubspec::add_dependency(&yaml, section, &name, &entry))?;
+    std::fs::write(&file, manifest::add_dependency(&yaml, section, &name, &entry))?;
     println!("Added {name}{} to {section}.", if entry.starts_with('\n') { String::new() } else { format!(": {entry}") });
-    pub_get(&root, true)
+    pkg_get(&root, true)
 }
 
-fn pub_remove(package: &str, dev: bool) -> Result<()> {
+fn pkg_remove(package: &str, dev: bool) -> Result<()> {
     let root = project_root()?;
     let section = if dev { "dev_dependencies" } else { "dependencies" };
-    let file = root.join("pubspec.yaml");
+    let file = root.join("crust.yaml");
     let yaml = std::fs::read_to_string(&file)?;
-    let (text, removed) = pubspec::remove_dependency(&yaml, section, package);
+    let (text, removed) = manifest::remove_dependency(&yaml, section, package);
     if !removed {
         bail!("'{package}' is not listed under {section}");
     }
     std::fs::write(&file, text)?;
     println!("Removed {package} from {section}.");
-    pub_get(&root, false)
+    pkg_get(&root, false)
 }
 
 /// Builds, runs and stays attached to the app: output is forwarded, and the
 /// keys `crust run` prints drive the running app (like `flutter run`).
 fn run(release: bool, watch: bool, args: &[String]) -> Result<()> {
     let root = app_root()?;
-    pub_get(&root, false)?;
+    pkg_get(&root, false)?;
     // One reader for the whole session: a rebuild restarts the app, not the
     // terminal, and keys typed during a rebuild wait for the new app.
     let keys = devtools::key_reader();
@@ -779,7 +780,7 @@ fn cargo_build(root: &Path, release: bool) -> bool {
 /// and the copy sits beside the original, so anything the app looks for next
 /// to itself is still there.
 fn staged_binary(root: &Path, release: bool) -> Result<PathBuf> {
-    let spec = Pubspec::load(root)?;
+    let spec = Manifest::load(root)?;
     let profile = if release { "release" } else { "debug" };
     let built = root.join("target").join(profile).join(format!("{}{}", spec.name, std::env::consts::EXE_SUFFIX));
     if !built.is_file() {
@@ -855,8 +856,8 @@ fn is_ios_device(device: &str) -> bool {
 /// Builds the app for iOS, installs it and launches it.
 fn run_ios(release: bool, device: &str) -> Result<()> {
     let root = app_root()?;
-    let spec = Pubspec::load(&root)?;
-    pub_get(&root, false)?;
+    let spec = Manifest::load(&root)?;
+    pkg_get(&root, false)?;
     let devices = ios::devices();
     let chosen = devices
         .iter()
@@ -877,8 +878,8 @@ fn run_ios(release: bool, device: &str) -> Result<()> {
 /// Builds the app for the browser, serves it on localhost and opens it.
 fn run_web(release: bool, detach: bool) -> Result<()> {
     let root = app_root()?;
-    let spec = Pubspec::load(&root)?;
-    pub_get(&root, false)?;
+    let spec = Manifest::load(&root)?;
+    pkg_get(&root, false)?;
     let out = web::build(&root, &spec, release)?;
     let port = web::serve(out.clone(), 0)?;
     let url = format!("http://127.0.0.1:{port}/");
@@ -896,7 +897,7 @@ fn run_web(release: bool, detach: bool) -> Result<()> {
 
 fn run_android(release: bool, split: bool, detach: bool, watch: bool, device: &str) -> Result<()> {
     let root = app_root()?;
-    let spec = Pubspec::load(&root)?;
+    let spec = Manifest::load(&root)?;
     let serial = tools::android_serial(device)?;
     // One reader for the whole session, so a rebuild does not leave an older
     // one competing for the keys.
@@ -912,7 +913,7 @@ fn run_android(release: bool, split: bool, detach: bool, watch: bool, device: &s
 
 fn build_android(platform: Platform, release: bool, arch: &[Arch], split_per_abi: bool, universal: bool) -> Result<()> {
     let root = project_root()?;
-    let spec = Pubspec::load(&root)?;
+    let spec = Manifest::load(&root)?;
     let mut abis: Vec<android::Abi> = Vec::new();
     for a in arch {
         let abi = match a {
@@ -946,8 +947,8 @@ fn build(platform: Platform, release: bool, arch: &[Arch], split_per_abi: bool, 
     }
     if platform == Platform::Ios {
         let root = app_root()?;
-        let spec = Pubspec::load(&root)?;
-        pub_get(&root, false)?;
+        let spec = Manifest::load(&root)?;
+        pkg_get(&root, false)?;
         let app = ios::build(&root, &spec, release, false)?;
         println!("✓ Built {}", app.display());
         println!("  Install it with `crust run -d <device>`, or open it in Xcode to submit it.");
@@ -955,8 +956,8 @@ fn build(platform: Platform, release: bool, arch: &[Arch], split_per_abi: bool, 
     }
     if platform == Platform::Web {
         let root = app_root()?;
-        let spec = Pubspec::load(&root)?;
-        pub_get(&root, false)?;
+        let spec = Manifest::load(&root)?;
+        pkg_get(&root, false)?;
         let out = web::build(&root, &spec, release)?;
         println!("✓ Built {}", out.join("index.html").display());
         println!("  Serve it with `crust run -d chrome`, or put the folder on any web server.");
@@ -977,8 +978,8 @@ fn build(platform: Platform, release: bool, arch: &[Arch], split_per_abi: bool, 
         }
     }
     let root = app_root()?;
-    let spec = Pubspec::load(&root)?;
-    pub_get(&root, false)?;
+    let spec = Manifest::load(&root)?;
+    pkg_get(&root, false)?;
     let mut args = vec!["build"];
     if release {
         args.push("--release");
@@ -1031,11 +1032,11 @@ fn build(platform: Platform, release: bool, arch: &[Arch], split_per_abi: bool, 
     Ok(())
 }
 
-pub(crate) fn copy_assets(root: &Path, spec: &Pubspec, dest: &Path) -> Result<()> {
+pub(crate) fn copy_assets(root: &Path, spec: &Manifest, dest: &Path) -> Result<()> {
     for asset in spec.assets() {
         let src = root.join(&asset);
         if !src.exists() {
-            bail!("asset '{asset}' listed in pubspec.yaml does not exist");
+            bail!("asset '{asset}' listed in crust.yaml does not exist");
         }
         copy_recursive(&src, &dest.join(asset.trim_end_matches('/')))?;
     }
@@ -1093,7 +1094,7 @@ fn doctor() -> Result<()> {
     checks.push(Check {
         ok: Some(true),
         title: format!("Crust CLI {} on {}", env!("CARGO_PKG_VERSION"), Platform::host().name()),
-        details: match pubspec::sdk_path() {
+        details: match manifest::sdk_path() {
             Some(p) => vec![format!("Crust SDK at {}", p.display())],
             None => vec!["✗ Crust SDK not found (set CRUST_SDK)".into()],
         },
@@ -1275,7 +1276,7 @@ fn doctor() -> Result<()> {
 // crust create
 // ---------------------------------------------------------------------------
 
-const PUBSPEC_TEMPLATE: &str = include_str!("templates/pubspec.yaml.tmpl");
+const MANIFEST_TEMPLATE: &str = include_str!("templates/crust.yaml.tmpl");
 const MAIN_FLUTTER_TEMPLATE: &str = include_str!("templates/main_flutter.rs.tmpl");
 const MAIN_SWIFT_TEMPLATE: &str = include_str!("templates/main_swift.rs.tmpl");
 const MAIN_RUST_TEMPLATE: &str = include_str!("templates/main_rust.rs.tmpl");
@@ -1292,7 +1293,7 @@ const SKELETON_SETTINGS_TEMPLATE: &str = include_str!("templates/skeleton/settin
 const GAME_MAIN_TEMPLATE: &str = include_str!("templates/game/main.rs.tmpl");
 const WEAR_MAIN_TEMPLATE: &str = include_str!("templates/wear/main.rs.tmpl");
 const TV_MAIN_TEMPLATE: &str = include_str!("templates/tv/main.rs.tmpl");
-const PACKAGE_PUBSPEC_TEMPLATE: &str = include_str!("templates/package/pubspec.yaml.tmpl");
+const PACKAGE_MANIFEST_TEMPLATE: &str = include_str!("templates/package/crust.yaml.tmpl");
 const PACKAGE_README_TEMPLATE: &str = include_str!("templates/package/README.md.tmpl");
 const PACKAGE_LIB_TEMPLATE: &str = include_str!("templates/package/lib.rs.tmpl");
 const PACKAGE_TEST_TEMPLATE: &str = include_str!("templates/package/test.rs.tmpl");
@@ -1356,7 +1357,7 @@ fn create(
     // `crust create .` in an existing project: add missing platform folders.
     if name == "." {
         let root = project_root()?;
-        let spec = Pubspec::load(&root)?;
+        let spec = Manifest::load(&root)?;
         let names = platforms::Names {
             name: &spec.name,
             description: spec.description.as_deref().unwrap_or(""),
@@ -1369,9 +1370,9 @@ fn create(
         for dir in created {
             println!("  created {}/", dir.strip_prefix(&root).unwrap_or(&dir).display());
         }
-        return pub_get(&root, false);
+        return pkg_get(&root, false);
     }
-    if !pubspec::is_valid_package_name(name) {
+    if !manifest::is_valid_package_name(name) {
         bail!("'{name}' is not a valid project name: use lowercase_with_underscores, starting with a letter");
     }
     let root = std::env::current_dir()?.join(name);
@@ -1388,7 +1389,7 @@ fn create(
     std::fs::write(root.join(".gitignore"), fill(GITIGNORE_TEMPLATE))?;
 
     // Every template writes its own sources; the list is printed at the end.
-    let mut files: Vec<String> = vec!["pubspec.yaml".into()];
+    let mut files: Vec<String> = vec!["crust.yaml".into()];
     let write = |relative: &str, text: String| -> Result<()> {
         let path = root.join(relative);
         if let Some(parent) = path.parent() {
@@ -1399,7 +1400,7 @@ fn create(
     };
 
     if template.is_library() {
-        std::fs::write(root.join("pubspec.yaml"), fill(PACKAGE_PUBSPEC_TEMPLATE))?;
+        std::fs::write(root.join("crust.yaml"), fill(PACKAGE_MANIFEST_TEMPLATE))?;
         std::fs::write(root.join("README.md"), fill(PACKAGE_README_TEMPLATE))?;
         match template {
             Template::Plugin => {
@@ -1415,7 +1416,7 @@ fn create(
             }
         }
     } else {
-        std::fs::write(root.join("pubspec.yaml"), fill(PUBSPEC_TEMPLATE))?;
+        std::fs::write(root.join("crust.yaml"), fill(MANIFEST_TEMPLATE))?;
         std::fs::write(root.join("README.md"), fill(README_TEMPLATE))?;
         std::fs::create_dir_all(root.join("assets"))?;
         std::fs::write(root.join("assets").join(".gitkeep"), "")?;
@@ -1452,7 +1453,7 @@ fn create(
 
     let created = platforms::create(&root, platform_list, &platforms::Names { name, description, org })?;
     tune_android_manifest(&root, template)?;
-    pub_get(&root, false)?;
+    pkg_get(&root, false)?;
 
     println!("Creating {} {name}...", template.label().to_lowercase());
     for file in &files {
@@ -1468,7 +1469,7 @@ fn create(
         println!("  $ cd {name}");
         println!("  $ crust test");
         println!();
-        println!("Apps use it by adding it to their pubspec.yaml:");
+        println!("Apps use it by adding it to their crust.yaml:");
         println!();
         println!("  dependencies:");
         println!("    {name}:");

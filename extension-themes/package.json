@@ -2,7 +2,7 @@
   "name": "crust-themes",
   "displayName": "Crust Dracula",
   "description": "Sweet Dracula in Crust's orange: a darker Dracula tuned for Rust, Flutter, Swift, Kotlin, JavaScript, HTML and CSS \u2014 with a file icon set to match. Based on Sweet Dracula by PROxZIMA.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "crust-dev",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -57,7 +57,7 @@
     "test": "node --test \"test/*.test.js\"",
     "package": "vsce package --baseContentUrl https://github.com/MSatyam-Mishra/crust/blob/master/extension-themes/ --baseImagesUrl https://raw.githubusercontent.com/MSatyam-Mishra/crust/master/extension-themes/",
     "publish": "vsce publish --baseContentUrl https://github.com/MSatyam-Mishra/crust/blob/master/extension-themes/ --baseImagesUrl https://raw.githubusercontent.com/MSatyam-Mishra/crust/master/extension-themes/",
-    "publish:ovsx": "ovsx publish"
+    "publish:ovsx": "node scripts/publish-ovsx.mjs"
   },
   "devDependencies": {
     "@vscode/vsce": "^3.0.0",

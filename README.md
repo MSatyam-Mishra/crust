@@ -1,7 +1,7 @@
 # Crust 🦀
 
 **A Flutter-style UI framework for Rust.** Widgets, `StatefulWidget`/`setState`,
-`MaterialApp`, `Scaffold`, `pubspec.yaml`, `crust run`: if you know Flutter,
+`MaterialApp`, `Scaffold`, `crust.yaml`, `crust run`: if you know Flutter,
 you already know Crust. You can also write UI in **SwiftUI** syntax or in plain Rust.
 
 Crust has **its own rendering engine**. It does not use a webview, HTML or
@@ -237,7 +237,7 @@ dependencies:
 
 ## Fonts and text styles
 
-Declare fonts in `pubspec.yaml`, just like Flutter. `#[crust::main]` compiles
+Declare fonts in `crust.yaml`, just like Flutter. `#[crust::main]` compiles
 them into the app, so they work the same on desktop and Android:
 
 ```yaml
@@ -407,7 +407,7 @@ fn main() {
 }
 ```
 
-Optional `pubspec.yaml` settings:
+Optional `crust.yaml` settings:
 
 ```yaml
 crust:
@@ -446,7 +446,7 @@ my_app/
     └── AppIcon.icns
 ```
 
-* `version:` in `pubspec.yaml` is injected into every platform at build time
+* `version:` in `crust.yaml` is injected into every platform at build time
   (Android `versionCode`/`versionName`, the Windows file version, macOS
   `CFBundleShortVersionString`/`CFBundleVersion`).
 * `crust create my_app --org com.acme --platforms android,windows` picks the
@@ -456,7 +456,7 @@ my_app/
   PNG (1024px recommended).
 * `crust build macos` produces `build/macos/<name>.app`. `crust build linux`
   adds the `.desktop` file and icon next to the binary.
-* Projects without an `android/` folder still build; the pubspec settings
+* Projects without an `android/` folder still build; the crust.yaml settings
   `crust: android: package/label/system_bar_icons` apply only then.
 * iOS and web folders will come with those targets.
 
@@ -464,14 +464,14 @@ my_app/
 
 ```
 my_app/
-├── pubspec.yaml      # name, version, dependencies, assets  ← the source of truth
+├── crust.yaml      # name, version, dependencies, assets  ← the source of truth
 ├── lib/
 │   └── main.rs       # your app (like lib/main.dart)
 ├── assets/           # files bundled with the app
-└── Cargo.toml        # GENERATED from pubspec.yaml — never edit
+└── Cargo.toml        # GENERATED from crust.yaml — never edit
 ```
 
-`pubspec.yaml` works like Flutter's. Dependencies are Rust crates, written with
+`crust.yaml` works like Flutter's. Dependencies are Rust crates, written with
 Dart-style constraints:
 
 ```yaml
@@ -523,14 +523,14 @@ crust:
 | `flutter emulators`        | `crust emulators [--launch id]` | List or start Android emulators                 |
 | `flutter logs`             | `crust logs`                 | Stream the app's log from a device                 |
 | `flutter screenshot`       | `crust screenshot`           | Save a device screenshot                           |
-| `flutter pub get`          | `crust pub get`              | Regenerate `Cargo.toml`, fetch dependencies        |
-| `flutter pub add http`     | `crust pub add reqwest [--dev]` | Add a crate (latest version) to `pubspec.yaml`  |
-| `flutter pub remove http`  | `crust pub remove reqwest`   | Remove a dependency                                |
-| `flutter pub upgrade`      | `crust pub upgrade [--major-versions]` | Update locked versions (or constraints)  |
-| `flutter pub outdated`     | `crust pub outdated`         | Show newer versions of dependencies                |
-| `flutter pub deps`         | `crust pub deps`             | Dependency tree                                    |
+| `flutter pub get`          | `crust pkg get`              | Regenerate `Cargo.toml`, fetch dependencies        |
+| `flutter pub add http`     | `crust pkg add reqwest [--dev]` | Add a crate (latest version) to `crust.yaml`  |
+| `flutter pub remove http`  | `crust pkg remove reqwest`   | Remove a dependency                                |
+| `flutter pub upgrade`      | `crust pkg upgrade [--major-versions]` | Update locked versions (or constraints)  |
+| `flutter pub outdated`     | `crust pkg outdated`         | Show newer versions of dependencies                |
+| `flutter pub deps`         | `crust pkg deps`             | Dependency tree                                    |
 | `flutter test`             | `crust test`                 | Run `test/*.rs` widget tests and unit tests        |
-| `flutter analyze`          | `crust analyze [--machine]`  | pubspec, platform folder and clippy checks         |
+| `flutter analyze`          | `crust analyze [--machine]`  | crust.yaml, platform folder and clippy checks         |
 | `dart format`              | `crust format [--check]`     | Format `lib/` and `test/`                          |
 | `flutter clean`            | `crust clean`                | Remove build outputs                               |
 | `flutter doctor`           | `crust doctor`               | Check the toolchain, Android SDK, VS Code          |
@@ -553,7 +553,7 @@ Flutter and Dart extensions:
   and **Run / Run (release)** CodeLens above `#[crust::main]`.
 - **Lints**: `crust analyze` runs on save and fills the Problems panel.
 - **Highlighting** inside `flutter! { }` and `swift! { }`, snippets (`stless`,
-  `stful`, `swiftview`, ...), and a pubspec.yaml schema.
+  `stful`, `swiftview`, ...), and a crust.yaml schema.
 - Commands for everything above: pub get/upgrade/outdated/add/remove, build,
   test, format, icons, clean, doctor.
 - **Crust Dracula**, a colour theme, and **Crust Icons**, a file icon theme,
@@ -1198,7 +1198,7 @@ crust build ios          # build/ios/<name>.app
 
 `crust create . --platforms ios` adds an `ios/Runner/Info.plist` to change the
 bundle identifier, the display name, the orientations and the minimum version;
-`crust: ios: bundle_id:` in pubspec.yaml sets the identifier on its own. A
+`crust: ios: bundle_id:` in crust.yaml sets the identifier on its own. A
 device build is signed with `CRUST_IOS_IDENTITY` when it is set (see
 `security find-identity -v -p codesigning`).
 
@@ -1208,7 +1208,7 @@ Two things to know:
   tools are all Xcode, which Apple ships only for macOS. Everywhere else
   `crust build ios` says so rather than pretending.
 * **An iOS app brings its own font**, because an app may not read the system's
-  font files. Declare one under `crust: fonts:` in pubspec.yaml, as a web app
+  font files. Declare one under `crust: fonts:` in crust.yaml, as a web app
   does.
 
 Not there yet on iOS: HTTP requests, file and image pickers, the clipboard, and
@@ -1234,7 +1234,7 @@ crust build web         # build/web/: a folder to put on any web server
 ```
 
 A browser will not lend an app the fonts it draws with, so a web app has to
-bring its own — declare one under `crust: fonts:` in pubspec.yaml (see
+bring its own — declare one under `crust: fonts:` in crust.yaml (see
 [Fonts and text styles](#fonts-and-text-styles)) and the build uses it. `crust
 build web` says so if it is missing.
 
@@ -1350,7 +1350,7 @@ drivers and works everywhere, including virtual machines and old hardware.
 **GPU (opt-in).** The same painting calls are recorded into a display list and
 replayed into a [Vello](https://github.com/linebender/vello) scene, so shapes,
 images and glyphs are rasterized by compute shaders through [wgpu]. Turn it on
-in `pubspec.yaml`:
+in `crust.yaml`:
 
 ```yaml
 crust:
@@ -1499,7 +1499,7 @@ Next steps, roughly in order:
 - [x] Input method composition: Android through an `InputConnection`, desktop
       through the system input method
 - [x] Full text shaping with HarfBuzz: complex scripts, bidi, Unicode line
-      breaking, font fallback, colour emoji, and `fonts:` in pubspec
+      breaking, font fallback, colour emoji, and `fonts:` in crust.yaml
 - [x] Incremental rebuilds and relayout (only dirty subtrees), and cached
       paragraph layout
 - [x] Accessibility: a semantics tree, `Semantics`, and screen readers on

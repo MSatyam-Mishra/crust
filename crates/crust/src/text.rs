@@ -227,7 +227,7 @@ impl TextStyle {
         self
     }
 
-    /// Uses a font family registered in `pubspec.yaml` (`crust: fonts:`) or with [`FontLoader`].
+    /// Uses a font family registered in `crust.yaml` (`crust: fonts:`) or with [`FontLoader`].
     pub fn font_family(mut self, family: impl Into<FontFamily>) -> Self {
         self.font_family = Some(family.into());
         self
@@ -605,7 +605,7 @@ impl FontSystem {
     fn system_fonts() -> (LoadedFont, Option<LoadedFont>) {
         // A browser has no font files to read, and an iOS app may not read the
         // system's: both bring their own, declared under `crust: fonts:` in
-        // pubspec.yaml and compiled in.
+        // crust.yaml and compiled in.
         #[cfg(any(target_family = "wasm", target_os = "ios"))]
         {
             let registered = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
@@ -613,7 +613,7 @@ impl FontSystem {
             return match first {
                 Some(font) => (font, None),
                 None => panic!(
-                    "crust: this platform lends an app no fonts, so it brings its own. Add one to pubspec.yaml:\\n\\
+                    "crust: this platform lends an app no fonts, so it brings its own. Add one to crust.yaml:\\n\\
                      \\n  crust:\\n    fonts:\\n      - family: Inter\\n        fonts:\\n          - asset: assets/fonts/Inter-Regular.ttf\\n"
                 ),
             };
@@ -903,7 +903,7 @@ fn with_fonts<R>(f: impl FnOnce(&mut FontSystem) -> R) -> R {
 
 /// Registers one font file under a family name. `weight` is 100–900.
 ///
-/// Fonts declared in `pubspec.yaml` under `crust: fonts:` are registered
+/// Fonts declared in `crust.yaml` under `crust: fonts:` are registered
 /// automatically by `#[crust::main]`.
 pub fn register_font(family: &str, bytes: &[u8], weight: u16, italic: bool) {
     {

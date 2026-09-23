@@ -2,6 +2,11 @@
 
 ## 0.3.0
 
+- **A project's manifest is now `crust.yaml`**, not `pubspec.yaml`, and the
+  command that edits it is `crust pkg` (`get`, `add`, `remove`, `upgrade`,
+  `outdated`, `deps`). `crust pub` still works as an alias, and a project that
+  still has a `pubspec.yaml` is still read — with a line asking for the rename.
+
 - The **Crust Dracula** colour theme and **Crust Icons** file icons, published
   as their own extension (`crust-dev.crust-themes`) so the colours can be
   installed without the tooling. Sweet Dracula (PROxZIMA, MIT — a fork of
@@ -14,7 +19,7 @@
 - Run and debug: a `crust` debug type, so F5 (or the Run button) launches the app
   with output in the Debug Console and Restart / Stop in the debug toolbar.
 - Hot Restart command and an optional restart on save.
-- rust-analyzer is now an extension dependency, and `crust pub get` runs on
+- rust-analyzer is now an extension dependency, and `crust pkg get` runs on
   activation so the generated `Cargo.toml` exists.
 - Highlighting for `async`, `await`, `try`/`catch`/`finally` in `flutter!` code.
 - New snippets: Dio requests, `FutureBuilder`, `DataTable`, image and file
@@ -26,5 +31,5 @@
 - Device selector, emulator launcher, Run / Run (release) CodeLens.
 - `crust analyze` diagnostics on save.
 - Highlighting for `flutter!` and `swift!` macros.
-- pubspec.yaml schema, package commands (get, upgrade, outdated, add, remove).
+- crust.yaml schema, package commands (get, upgrade, outdated, add, remove).
 - Snippets, build/test/format/icons/clean/doctor/upgrade commands.

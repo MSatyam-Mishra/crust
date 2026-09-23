@@ -399,7 +399,7 @@ impl Image {
         }
     }
 
-    /// An image declared under `crust: assets:` in pubspec.yaml.
+    /// An image declared under `crust: assets:` in crust.yaml.
     pub fn asset(path: impl Into<String>) -> Self {
         Self::new(AssetImage(path))
     }

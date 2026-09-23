@@ -1,18 +1,36 @@
-//! Parsing `pubspec.yaml` and turning it into a Cargo manifest.
+//! Parsing `crust.yaml` and turning it into a Cargo manifest.
 //!
-//! `pubspec.yaml` is the single source of truth for a Crust project. The CLI
+//! `crust.yaml` is the single source of truth for a Crust project. The CLI
 //! generates `Cargo.toml` from it (similar to how Flutter generates
 //! `.dart_tool/package_config.json`), so you never edit Cargo.toml by hand.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// What a Crust project's manifest is called.
+pub const MANIFEST: &str = "crust.yaml";
+
+/// What it was called before, when Crust borrowed Flutter's word for it. Still
+/// read, so a project written against an older Crust keeps working, with a
+/// line asking for the rename.
+pub const LEGACY_MANIFEST: &str = "pubspec.yaml";
+
+/// The manifest of the project in `dir`, whichever of the two names it has.
+pub fn manifest_path(dir: &Path) -> Option<PathBuf> {
+    let current = dir.join(MANIFEST);
+    if current.is_file() {
+        return Some(current);
+    }
+    let legacy = dir.join(LEGACY_MANIFEST);
+    legacy.is_file().then_some(legacy)
+}
+
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_yaml::Value;
 
 #[derive(Debug, Deserialize)]
-pub struct Pubspec {
+pub struct Manifest {
     pub name: String,
     pub description: Option<String>,
     pub version: Option<String>,
@@ -42,7 +60,7 @@ pub struct CrustSection {
     pub ios: Option<IosSection>,
 }
 
-/// `crust: ios:` settings in pubspec.yaml.
+/// `crust: ios:` settings in crust.yaml.
 #[derive(Debug, Default, Deserialize)]
 pub struct IosSection {
     /// Bundle identifier, e.g. `com.example.my_app`.
@@ -60,7 +78,7 @@ pub struct FontFamily {
     pub fonts: Vec<Value>,
 }
 
-/// `crust: android:` settings in pubspec.yaml.
+/// `crust: android:` settings in crust.yaml.
 #[derive(Debug, Default, Deserialize)]
 pub struct AndroidSection {
     /// Application id, e.g. `com.example.my_app`.
@@ -93,17 +111,20 @@ pub enum Target<'a> {
     Android { root: &'a Path },
 }
 
-impl Pubspec {
+impl Manifest {
     /// Whether the app brings a font of its own, which a web build needs.
     pub fn has_fonts(&self) -> bool {
         self.crust.as_ref().is_some_and(|c| c.fonts.iter().any(|f| !f.fonts.is_empty()))
     }
 
-    pub fn load(project: &Path) -> Result<Pubspec> {
-        let path = project.join("pubspec.yaml");
+    pub fn load(project: &Path) -> Result<Manifest> {
+        let path = manifest_path(project).unwrap_or_else(|| project.join(MANIFEST));
+        if path.file_name().is_some_and(|name| name == LEGACY_MANIFEST) {
+            println!("This project still calls its manifest {LEGACY_MANIFEST}; rename it to {MANIFEST}.");
+        }
         let text = std::fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?;
-        let spec: Pubspec =
-            serde_yaml::from_str(&text).with_context(|| format!("{} is not a valid pubspec", path.display()))?;
+        let spec: Manifest =
+            serde_yaml::from_str(&text).with_context(|| format!("{} is not a valid manifest", path.display()))?;
         if !is_valid_package_name(&spec.name) {
             bail!("invalid package name '{}': use lowercase letters, digits and underscores", spec.name);
         }
@@ -258,10 +279,10 @@ fn dependency_section(
 }
 
 /// Produces the contents of the generated `Cargo.toml`.
-pub fn generate_manifest(spec: &Pubspec, target: Target) -> Result<String> {
+pub fn generate_manifest(spec: &Manifest, target: Target) -> Result<String> {
     let mut out = String::new();
     out.push_str("# GENERATED FILE - DO NOT EDIT.\n");
-    out.push_str("# Produced by `crust pub get` from pubspec.yaml. Edit pubspec.yaml instead.\n\n");
+    out.push_str("# Produced by `crust pkg get` from crust.yaml. Edit crust.yaml instead.\n\n");
     out.push_str("[package]\n");
     out.push_str(&format!("name = {}\n", toml_str(&spec.name)));
     out.push_str(&format!("version = {}\n", toml_str(spec.version.as_deref().unwrap_or("0.1.0"))));
@@ -404,7 +425,7 @@ mod tests {
 
     #[test]
     fn generates_manifest() {
-        let spec: Pubspec = serde_yaml::from_str(
+        let spec: Manifest = serde_yaml::from_str(
             "name: demo\nversion: 1.0.0+1\nenvironment:\n  rust: '>=1.80'\ndependencies:\n  rand: ^0.8.5\n  serde:\n    version: ^1.0\n    features: [derive]\n  local:\n    path: ../local\ndev_dependencies:\n",
         )
         .unwrap();
@@ -424,7 +445,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("lib")).unwrap();
         std::fs::create_dir_all(dir.join("test")).unwrap();
         std::fs::write(dir.join("lib").join("lib.rs"), "// a package").unwrap();
-        let spec: Pubspec = serde_yaml::from_str("name: demo\nversion: 0.1.0\ndependencies:\ndev_dependencies:\n").unwrap();
+        let spec: Manifest = serde_yaml::from_str("name: demo\nversion: 0.1.0\ndependencies:\ndev_dependencies:\n").unwrap();
 
         let m = generate_manifest(&spec, Target::Desktop { windows_resources: false, root: Some(&dir) }).unwrap();
         assert!(m.contains("[lib]"), "{m}");

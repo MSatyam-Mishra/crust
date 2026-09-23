@@ -12,10 +12,10 @@ Tooling for the Crust UI framework, in the spirit of the Flutter and Dart extens
   - **Hot Reload** (`Ctrl+F5`, `Cmd+F5`) saves everything and rebuilds the changed code into a fresh run. Crust is compiled Rust, so this is a quick rebuild, not a stateful reload; `crust.hotRestartOnSave` does it on every save.
   - **Hot Restart** (`Ctrl+Shift+F5`) throws away every widget's state and rebuilds the tree — instantly, without recompiling.
   - **Widget Inspector**, **Performance Overlay**, and a **Debug Tools...** button with debug paint, the repaint rainbow, slow animations, a widget-tree dump, frame statistics and the window list. Their output appears in the Debug Console.
-- **Linting.** `crust analyze` runs when you save, and problems appear in the Problems panel. They include pubspec.yaml mistakes (missing assets or fonts), Android manifest mismatches and clippy lints. Rust compiler problems are hidden by default when rust-analyzer is installed, because it already reports them.
+- **Linting.** `crust analyze` runs when you save, and problems appear in the Problems panel. They include crust.yaml mistakes (missing assets or fonts), Android manifest mismatches and clippy lints. Rust compiler problems are hidden by default when rust-analyzer is installed, because it already reports them.
 - **Syntax highlighting** inside `flutter! { ... }` and `swift! { ... }`. It covers widgets, named arguments, `Colors.blue`/`.orange` members, `${}`/`{}` string interpolation, `$self.x` bindings and SwiftUI modifiers.
-- **pubspec.yaml** validation and completion (with the YAML extension installed). The package commands mirror Flutter:
-  - Get Packages, which also runs automatically when pubspec.yaml is saved
+- **crust.yaml** validation and completion (with the YAML extension installed). The package commands mirror Flutter:
+  - Get Packages, which also runs automatically when crust.yaml is saved
   - Upgrade Packages, and Upgrade Packages (Major Versions)
   - List Outdated Packages
   - Add, Add Dev and Remove Dependency
@@ -50,7 +50,7 @@ crust doctor
 | `crust.cliPath` | `""` | Path to `crust`; empty uses PATH or `~/.cargo/bin` |
 | `crust.analyzeOnSave` | `true` | Run `crust analyze` on save |
 | `crust.analyzer.rustDiagnostics` | `auto` | `auto` / `always` / `never` show rustc and clippy problems |
-| `crust.runPubGetOnPubspecChanges` | `true` | Run `crust pub get` when pubspec.yaml is saved |
+| `crust.runPubGetOnPubspecChanges` | `true` | Run `crust pkg get` when crust.yaml is saved |
 | `crust.newProjectOrganization` | `com.example` | Default organization for new projects |
 | `crust.openProjectInNewWindow` | `false` | Always open new projects in a new window |
 | `crust.showRunCodeLens` | `true` | Show Run above `#[crust::main]` |

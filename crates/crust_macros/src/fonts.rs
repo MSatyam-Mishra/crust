@@ -1,4 +1,4 @@
-//! Reads `crust: fonts:` from pubspec.yaml at compile time and embeds the font files.
+//! Reads `crust: fonts:` from crust.yaml at compile time and embeds the font files.
 //!
 //! ```yaml
 //! crust:
@@ -22,12 +22,17 @@ use serde_yaml::Value;
 
 use crate::common::{code, compile_error};
 
-/// Finds pubspec.yaml for the crate being compiled (the project root, or two
+/// Finds crust.yaml for the crate being compiled (the project root, or two
 /// levels up for the generated Android crate in `.crust/android`).
-fn find_pubspec() -> Option<PathBuf> {
+fn find_manifest() -> Option<PathBuf> {
     let mut dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").ok()?);
     for _ in 0..4 {
-        let candidate = dir.join("pubspec.yaml");
+        // `pubspec.yaml` is what the manifest used to be called; a project
+        // that still has one keeps working.
+        let candidate = [dir.join("crust.yaml"), dir.join("pubspec.yaml")]
+            .into_iter()
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| dir.join("crust.yaml"));
         if candidate.is_file() {
             return Some(candidate);
         }
@@ -46,20 +51,20 @@ fn path_lit(p: &Path) -> String {
     lit(&p.to_string_lossy().replace('\\', "/"))
 }
 
-/// Statements that register every declared font (empty if there is no pubspec).
+/// Statements that register every declared font (empty if there is no manifest).
 pub fn registration() -> TokenStream {
-    let Some(pubspec) = find_pubspec() else { return TokenStream::new() };
-    let root = pubspec.parent().unwrap().to_path_buf();
-    let text = match std::fs::read_to_string(&pubspec) {
+    let Some(manifest) = find_manifest() else { return TokenStream::new() };
+    let root = manifest.parent().unwrap().to_path_buf();
+    let text = match std::fs::read_to_string(&manifest) {
         Ok(t) => t,
-        Err(e) => return compile_error(&format!("cannot read {}: {e}", pubspec.display())),
+        Err(e) => return compile_error(&format!("cannot read {}: {e}", manifest.display())),
     };
     let yaml: Value = match serde_yaml::from_str(&text) {
         Ok(v) => v,
-        Err(e) => return compile_error(&format!("invalid pubspec.yaml: {e}")),
+        Err(e) => return compile_error(&format!("invalid crust.yaml: {e}")),
     };
-    // Rebuild when pubspec.yaml changes.
-    let mut out = code(&format!("const _: &[u8] = ::core::include_bytes!({});", path_lit(&pubspec)));
+    // Rebuild when crust.yaml changes.
+    let mut out = code(&format!("const _: &[u8] = ::core::include_bytes!({});", path_lit(&manifest)));
 
     // The Linux window icon from the platform folder.
     let linux_icon = root.join("linux").join("icon.png");
@@ -73,15 +78,15 @@ pub fn registration() -> TokenStream {
     let families = yaml.get("crust").and_then(|c| c.get("fonts")).and_then(|f| f.as_sequence());
     for family in families.into_iter().flatten() {
         let Some(name) = family.get("family").and_then(|f| f.as_str()) else {
-            return compile_error("pubspec.yaml: every entry under `crust: fonts:` needs a `family:`");
+            return compile_error("crust.yaml: every entry under `crust: fonts:` needs a `family:`");
         };
         for font in family.get("fonts").and_then(|f| f.as_sequence()).into_iter().flatten() {
             let Some(asset) = font.get("asset").and_then(|a| a.as_str()) else {
-                return compile_error(&format!("pubspec.yaml: font in family '{name}' needs an `asset:`"));
+                return compile_error(&format!("crust.yaml: font in family '{name}' needs an `asset:`"));
             };
             let file = root.join(asset);
             if !file.is_file() {
-                return compile_error(&format!("pubspec.yaml: font file not found: {}", file.display()));
+                return compile_error(&format!("crust.yaml: font file not found: {}", file.display()));
             }
             let weight = font.get("weight").and_then(|w| w.as_u64()).unwrap_or(400);
             let italic = font.get("style").and_then(|s| s.as_str()) == Some("italic");

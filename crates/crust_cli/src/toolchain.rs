@@ -50,7 +50,7 @@ fn exe(name: &str) -> String {
 /// The SDK's own folder: where `crates/`, `bin/` and the toolchain cache live.
 pub fn sdk_root() -> Option<PathBuf> {
     // `sdk_path()` is the framework crate, `<sdk>/crates/crust`.
-    let framework = crate::pubspec::sdk_path()?;
+    let framework = crate::manifest::sdk_path()?;
     framework.parent()?.parent().map(Path::to_path_buf)
 }
 

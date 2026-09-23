@@ -9,7 +9,7 @@ repository.workspace = true
 [features]
 default = []
 # The GPU renderer backend (wgpu + Vello). Off by default because it adds a
-# large dependency tree; `crust: renderer: gpu` in pubspec.yaml turns it on.
+# large dependency tree; `crust: renderer: gpu` in crust.yaml turns it on.
 gpu = ["dep:vello", "dep:pollster", "dep:wgpu"]
 
 [dependencies]

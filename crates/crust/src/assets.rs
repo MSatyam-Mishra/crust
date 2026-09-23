@@ -1,4 +1,4 @@
-//! Access to assets declared under `crust: assets:` in `pubspec.yaml`.
+//! Access to assets declared under `crust: assets:` in `crust.yaml`.
 
 use std::io;
 use std::path::PathBuf;

@@ -14,7 +14,7 @@ import { launchArgs, isDesktopDevice } from './logic';
 export const DEBUG_TYPE = 'crust';
 
 export interface CrustLaunchConfig extends vscode.DebugConfiguration {
-  /** The project folder (containing pubspec.yaml). */
+  /** The project folder (containing crust.yaml). */
   cwd?: string;
   /** A device id from `crust devices`; defaults to the device selected in the status bar. */
   deviceId?: string;
@@ -250,7 +250,7 @@ export class CrustDebugConfigurationProvider implements vscode.DebugConfiguratio
     if (!c.cwd) {
       c.cwd = await this.findProject();
       if (!c.cwd) {
-        void vscode.window.showErrorMessage('No Crust project (pubspec.yaml) found to run.');
+        void vscode.window.showErrorMessage('No Crust project (crust.yaml) found to run.');
         return undefined;
       }
     }

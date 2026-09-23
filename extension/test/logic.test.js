@@ -81,13 +81,13 @@ test('filterDiagnostics follows crust.analyzer.rustDiagnostics', () => {
   assert.deepEqual(logic.filterDiagnostics(all, 'never', false).map((d) => d.source), ['crust']);
 });
 
-test('isCrustPubspec', () => {
-  assert.ok(logic.isCrustPubspec('name: a\ndependencies:\n  crust:\n    sdk: crust\n'));
-  assert.ok(logic.isCrustPubspec('name: a\ncrust:\n  assets:\n'));
-  assert.ok(!logic.isCrustPubspec('name: a\ndependencies:\n  flutter:\n    sdk: flutter\n'));
+test('isCrustManifest', () => {
+  assert.ok(logic.isCrustManifest('name: a\ndependencies:\n  crust:\n    sdk: crust\n'));
+  assert.ok(logic.isCrustManifest('name: a\ncrust:\n  assets:\n'));
+  assert.ok(!logic.isCrustManifest('name: a\ndependencies:\n  flutter:\n    sdk: flutter\n'));
 });
 
-test('pubspecDependencies', () => {
+test('manifestDependencies', () => {
   const text = [
     'name: a',
     'dependencies:',
@@ -100,7 +100,7 @@ test('pubspecDependencies', () => {
     'crust:',
     '  assets:',
   ].join('\r\n');
-  assert.deepEqual(logic.pubspecDependencies(text), [
+  assert.deepEqual(logic.manifestDependencies(text), [
     { name: 'crust', dev: false },
     { name: 'serde', dev: false },
     { name: 'pretty_assertions', dev: true },

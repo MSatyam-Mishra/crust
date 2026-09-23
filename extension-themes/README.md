@@ -60,7 +60,7 @@ something:
 
 ![The file icons](images/preview-icons.png)
 
-Thirty-three icons on one 16-pixel grid, in the same palette. `pubspec.yaml`
+Thirty-three icons on one 16-pixel grid, in the same palette. `crust.yaml`
 and `main.rs` wear the Crust mark, and folders are tinted by what is in them:
 `lib` orange, `test` green, `assets` gold, the platform folders (`android`,
 `ios`, `web`, `windows`, `macos`, `linux`) cyan, and `build`, `target` and
@@ -83,7 +83,7 @@ Or in `settings.json`:
 ## Crust
 
 The framework this was drawn for is [Crust](https://github.com/MSatyam-Mishra/crust):
-Flutter-style widgets, `setState`, `pubspec.yaml` and `crust run`, in Rust. Its
+Flutter-style widgets, `setState`, `crust.yaml` and `crust run`, in Rust. Its
 tooling is the separate **Crust** extension — this one is only the colours, and
 needs nothing else installed.
 

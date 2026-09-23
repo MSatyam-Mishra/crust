@@ -12,7 +12,7 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
-use crate::pubspec::Pubspec;
+use crate::manifest::Manifest;
 
 /// The Rust targets for a phone and for the simulator on Apple silicon.
 pub const DEVICE_TARGET: &str = "aarch64-apple-ios";
@@ -21,7 +21,7 @@ pub const SIMULATOR_TARGET: &str = "aarch64-apple-ios-sim";
 pub const SIMULATOR_TARGET_X86: &str = "x86_64-apple-ios";
 
 /// Where an iOS app is built to.
-pub fn build_dir(root: &Path, spec: &Pubspec) -> PathBuf {
+pub fn build_dir(root: &Path, spec: &Manifest) -> PathBuf {
     root.join("build").join("ios").join(format!("{}.app", spec.name))
 }
 
@@ -29,7 +29,7 @@ pub fn build_dir(root: &Path, spec: &Pubspec) -> PathBuf {
 ///
 /// `simulator` builds for the simulator on this Mac rather than for a phone;
 /// a simulator build is not signed and cannot be installed on a device.
-pub fn build(root: &Path, spec: &Pubspec, release: bool, simulator: bool) -> Result<PathBuf> {
+pub fn build(root: &Path, spec: &Manifest, release: bool, simulator: bool) -> Result<PathBuf> {
     ensure_macos()?;
     ensure_xcode()?;
     let target = if simulator { simulator_target() } else { DEVICE_TARGET };
@@ -73,7 +73,7 @@ pub fn build(root: &Path, spec: &Pubspec, release: bool, simulator: bool) -> Res
 
 /// The app's `Info.plist`: the project's own if it has one, with the version
 /// filled in, or a plain one.
-fn info_plist(root: &Path, spec: &Pubspec) -> Result<String> {
+fn info_plist(root: &Path, spec: &Manifest) -> Result<String> {
     let (version, build_number) = crate::split_version(spec.version.as_deref().unwrap_or("0.1.0"));
     let own = root.join("ios").join("Runner").join("Info.plist");
     if own.is_file() {
@@ -90,7 +90,7 @@ fn info_plist(root: &Path, spec: &Pubspec) -> Result<String> {
 
 /// The app's bundle identifier: `crust: ios: bundle_id:` if it is set, else the
 /// one in `ios/Runner/Info.plist`, else `com.example.<name>`.
-pub fn bundle_id(root: &Path, spec: &Pubspec) -> String {
+pub fn bundle_id(root: &Path, spec: &Manifest) -> String {
     if let Some(id) = spec.crust.as_ref().and_then(|c| c.ios.as_ref()).and_then(|i| i.bundle_id.clone()) {
         return id;
     }
@@ -221,7 +221,7 @@ pub fn parse_physical_devices(json: &serde_json::Value) -> Vec<IosDevice> {
 }
 
 /// Builds, installs and launches the app on `device`.
-pub fn run(root: &Path, spec: &Pubspec, release: bool, device: &IosDevice) -> Result<()> {
+pub fn run(root: &Path, spec: &Manifest, release: bool, device: &IosDevice) -> Result<()> {
     let app = build(root, spec, release, device.simulator)?;
     let bundle = bundle_id(root, spec);
     if device.simulator {

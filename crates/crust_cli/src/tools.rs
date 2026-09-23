@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::android::{self, Sdk};
 use crate::platforms;
-use crate::pubspec::{self, Pubspec};
+use crate::manifest::{self, Manifest};
 
 // ---------------------------------------------------------------------------
 // Config (~/.crust/config.json)
@@ -74,10 +74,10 @@ fn line_of(text: &str, needle: &str) -> usize {
     text.lines().position(|l| l.contains(needle)).map(|i| i + 1).unwrap_or(1)
 }
 
-/// Project-level checks that the Rust compiler can't do (pubspec.yaml, platform folders).
+/// Project-level checks that the Rust compiler can't do (crust.yaml, platform folders).
 fn check_project(root: &Path, out: &mut Vec<Diagnostic>) {
-    let pubspec_file = root.join("pubspec.yaml");
-    let text = std::fs::read_to_string(&pubspec_file).unwrap_or_default();
+    let manifest_file = root.join("crust.yaml");
+    let text = std::fs::read_to_string(&manifest_file).unwrap_or_default();
     let mut push = |severity: &str, message: String, file: &str, line: usize, code: &str| {
         out.push(Diagnostic {
             severity: severity.into(),
@@ -91,16 +91,16 @@ fn check_project(root: &Path, out: &mut Vec<Diagnostic>) {
             source: "crust".into(),
         });
     };
-    let spec = match Pubspec::load(root) {
+    let spec = match Manifest::load(root) {
         Ok(s) => s,
         Err(e) => {
-            push("error", format!("{e:#}"), "pubspec.yaml", 1, "invalid_pubspec");
+            push("error", format!("{e:#}"), "crust.yaml", 1, "invalid_manifest");
             return;
         }
     };
     for asset in spec.assets() {
         if !root.join(&asset).exists() {
-            push("error", format!("Asset '{asset}' doesn't exist."), "pubspec.yaml", line_of(&text, &asset), "asset_does_not_exist");
+            push("error", format!("Asset '{asset}' doesn't exist."), "crust.yaml", line_of(&text, &asset), "asset_does_not_exist");
         }
     }
     if let Ok(yaml) = serde_yaml::from_str::<serde_yaml::Value>(&text) {
@@ -109,7 +109,7 @@ fn check_project(root: &Path, out: &mut Vec<Diagnostic>) {
             for font in family.get("fonts").and_then(|f| f.as_sequence()).into_iter().flatten() {
                 if let Some(asset) = font.get("asset").and_then(|a| a.as_str()) {
                     if !root.join(asset).is_file() {
-                        push("error", format!("Font file '{asset}' doesn't exist."), "pubspec.yaml", line_of(&text, asset), "font_does_not_exist");
+                        push("error", format!("Font file '{asset}' doesn't exist."), "crust.yaml", line_of(&text, asset), "font_does_not_exist");
                     }
                 }
             }
@@ -121,7 +121,7 @@ fn check_project(root: &Path, out: &mut Vec<Diagnostic>) {
         if m.contains("android.app.lib_name") && !m.contains(&expected) {
             push(
                 "error",
-                format!("android.app.lib_name must be \"{}\" (the `name` in pubspec.yaml), or the app won't start.", spec.name),
+                format!("android.app.lib_name must be \"{}\" (the `name` in crust.yaml), or the app won't start.", spec.name),
                 "android/app/src/main/AndroidManifest.xml",
                 line_of(&m, "android.app.lib_name"),
                 "android_lib_name_mismatch",
@@ -134,7 +134,7 @@ fn check_project(root: &Path, out: &mut Vec<Diagnostic>) {
         if !src.contains("crust::main") && platforms::android_manifest(root).is_some() {
             push(
                 "warning",
-                "`fn main` should be marked #[crust::main] (needed for Android and for pubspec fonts).".into(),
+                "`fn main` should be marked #[crust::main] (needed for Android and for manifest fonts).".into(),
                 "lib/main.rs",
                 line_of(&src, "fn main"),
                 "missing_crust_main",
@@ -147,7 +147,7 @@ fn check_project(root: &Path, out: &mut Vec<Diagnostic>) {
 pub fn collect_diagnostics(root: &Path) -> Result<Vec<Diagnostic>> {
     let mut out = Vec::new();
     check_project(root, &mut out);
-    if out.iter().any(|d| d.code.as_deref() == Some("invalid_pubspec")) {
+    if out.iter().any(|d| d.code.as_deref() == Some("invalid_manifest")) {
         return Ok(out);
     }
     let output = crate::toolchain::cargo()
@@ -411,7 +411,7 @@ pub fn android_serial(device: &str) -> Result<String> {
 // install / logs / screenshot
 // ---------------------------------------------------------------------------
 
-pub fn install(root: &Path, spec: &Pubspec, device: &str) -> Result<()> {
+pub fn install(root: &Path, spec: &Manifest, device: &str) -> Result<()> {
     let sdk = Sdk::find()?;
     let serial = android_serial(device)?;
     let apk = root.join("build").join("android").join(format!("{}.apk", spec.name));
@@ -483,7 +483,7 @@ fn locked_versions(root: &Path) -> std::collections::HashMap<String, String> {
 }
 
 /// Direct dependencies declared with a plain version constraint (`name: ^1.2`).
-fn versioned_deps(spec: &Pubspec) -> Vec<(String, String, bool)> {
+fn versioned_deps(spec: &Manifest) -> Vec<(String, String, bool)> {
     let mut out = Vec::new();
     for (deps, dev) in [(&spec.dependencies, false), (&spec.dev_dependencies, true)] {
         for (name, value) in deps.iter().flatten() {
@@ -515,8 +515,8 @@ fn is_compatible(constraint: &str, latest: &str) -> bool {
     if cm == 0 { lm == 0 && ln == cn } else { lm == cm }
 }
 
-pub fn pub_outdated(root: &Path) -> Result<()> {
-    let spec = Pubspec::load(root)?;
+pub fn pkg_outdated(root: &Path) -> Result<()> {
+    let spec = Manifest::load(root)?;
     let locked = locked_versions(root);
     let deps = versioned_deps(&spec);
     if deps.is_empty() {
@@ -538,17 +538,17 @@ pub fn pub_outdated(root: &Path) -> Result<()> {
         println!("{label:<24} {constraint:<14} {resolved:<12} {latest:<12}{marker}");
     }
     if upgradable > 0 {
-        println!("\n{upgradable} dependenc{} can be upgraded past its constraint (*): run `crust pub upgrade --major-versions`.", if upgradable == 1 { "y" } else { "ies" });
+        println!("\n{upgradable} dependenc{} can be upgraded past its constraint (*): run `crust pkg upgrade --major-versions`.", if upgradable == 1 { "y" } else { "ies" });
     } else {
-        println!("\nAll constraints allow the latest versions. `crust pub upgrade` updates Cargo.lock.");
+        println!("\nAll constraints allow the latest versions. `crust pkg upgrade` updates Cargo.lock.");
     }
     Ok(())
 }
 
-pub fn pub_upgrade(root: &Path, major_versions: bool) -> Result<()> {
+pub fn pkg_upgrade(root: &Path, major_versions: bool) -> Result<()> {
     if major_versions {
-        let spec = Pubspec::load(root)?;
-        let file = root.join("pubspec.yaml");
+        let spec = Manifest::load(root)?;
+        let file = root.join("crust.yaml");
         let mut yaml = std::fs::read_to_string(&file)?;
         for (name, constraint, dev) in versioned_deps(&spec) {
             let Some(latest) = crate::latest_version(&name) else { continue };
@@ -559,13 +559,13 @@ pub fn pub_upgrade(root: &Path, major_versions: bool) -> Result<()> {
             );
             if is_plain && !is_compatible(&constraint, &latest) {
                 let section = if dev { "dev_dependencies" } else { "dependencies" };
-                yaml = pubspec::add_dependency(&yaml, section, &name, &format!("^{latest}"));
+                yaml = manifest::add_dependency(&yaml, section, &name, &format!("^{latest}"));
                 println!("  {name}: {constraint} -> ^{latest}");
             }
         }
         std::fs::write(&file, yaml)?;
     }
-    crate::pub_get(root, false)?;
+    crate::pkg_get(root, false)?;
     let status = crate::toolchain::cargo().arg("update").current_dir(root).status().context("failed to run cargo update")?;
     if !status.success() {
         bail!("cargo update failed");
@@ -574,8 +574,8 @@ pub fn pub_upgrade(root: &Path, major_versions: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn pub_deps(root: &Path, all: bool) -> Result<()> {
-    crate::pub_get(root, false)?;
+pub fn pkg_deps(root: &Path, all: bool) -> Result<()> {
+    crate::pkg_get(root, false)?;
     let mut cmd = crate::toolchain::cargo();
     cmd.arg("tree").current_dir(root);
     if !all {
@@ -590,7 +590,7 @@ pub fn pub_deps(root: &Path, all: bool) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 pub fn upgrade() -> Result<()> {
-    let sdk = pubspec::sdk_path().context("Crust SDK not found")?;
+    let sdk = manifest::sdk_path().context("Crust SDK not found")?;
     // crates/crust -> repository root
     let repo = sdk.parent().and_then(|p| p.parent()).context("unexpected SDK layout")?.to_path_buf();
     let has_remote = Command::new("git")
