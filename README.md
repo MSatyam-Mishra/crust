@@ -556,14 +556,33 @@ Flutter and Dart extensions:
   `stful`, `swiftview`, ...), and a pubspec.yaml schema.
 - Commands for everything above: pub get/upgrade/outdated/add/remove, build,
   test, format, icons, clean, doctor.
+- **Crust Dracula**, a colour theme, and **Crust Icons**, a file icon theme,
+  in [extension-themes/](extension-themes/) — an extension of their own, so the
+  colours can be installed without the tooling.
+  [Sweet Dracula](https://github.com/PROxZIMA/sweet-dracula) (MIT) with the
+  orange from Crust's own icon in place of its purple, over surfaces a quarter
+  darker. Keywords, declarations, constants and macros
+  walk one orange ramp, and nested brackets, Markdown headings, the terminal
+  and the window's own surfaces walk it too — VS Code paints every colour flat,
+  so a stepped ramp is as close to a gradient as a theme can get. Tuned for
+  Rust, Dart, Swift, Kotlin, JavaScript, TypeScript, HTML, CSS, YAML and TOML,
+  including rust-analyzer's semantic tokens.
 
 ```sh
 cd extension
 npm install
 npm test               # unit, grammar and New Project wizard tests
-npm run package        # crust-0.1.0.vsix
-code --install-extension crust-0.1.0.vsix
+npm run package        # crust-0.3.0.vsix
+code --install-extension crust-0.3.0.vsix
+
+cd ../extension-themes
+npm install
+npm test               # the palette, the ramps, and every icon mapping
+npm run package        # crust-themes-0.1.0.vsix
+code --install-extension crust-themes-0.1.0.vsix
 ```
+
+Then `Ctrl+K Ctrl+T` → **Crust Dracula**, and *File Icon Theme* → **Crust Icons**.
 
 ## Flutter → Crust cheat sheet
 

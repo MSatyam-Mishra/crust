@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- The **Crust Dracula** colour theme and **Crust Icons** file icons, published
+  as their own extension (`crust-dev.crust-themes`) so the colours can be
+  installed without the tooling. Sweet Dracula (PROxZIMA, MIT — a fork of
+  Dracula, MIT) with the extension icon's orange where the purple was, every
+  surface a quarter darker, and the languages a Crust project holds coloured on
+  top of it.
+
 ## 0.2.0
 
 - Run and debug: a `crust` debug type, so F5 (or the Run button) launches the app

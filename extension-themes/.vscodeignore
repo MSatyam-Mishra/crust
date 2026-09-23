@@ -1,0 +1,4 @@
+test/**
+images/preview-*.png
+node_modules/**
+.gitignore

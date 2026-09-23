@@ -2,13 +2,13 @@
   "name": "crust",
   "displayName": "Crust",
   "description": "Crust support for VS Code: create projects, run on devices, lint, and highlight flutter!/swift! widget code.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "crust-dev",
   "license": "MIT",
   "icon": "images/icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/your-org/crust"
+    "url": "https://github.com/MSatyam-Mishra/crust"
   },
   "engines": {
     "vscode": "^1.90.0"
@@ -26,7 +26,9 @@
     "rust",
     "swiftui",
     "ui",
-    "widgets"
+    "widgets",
+    "dart",
+    "kotlin"
   ],
   "activationEvents": [
     "workspaceContains:pubspec.yaml",
@@ -220,75 +222,39 @@
     "menus": {
       "commandPalette": [
         {
-          "command": "crust.run",
+          "command": "crust.toggleDebugPaint",
           "when": "crust:projectLoaded"
         },
         {
-          "command": "crust.runRelease",
+          "command": "crust.togglePerformanceOverlay",
           "when": "crust:projectLoaded"
         },
         {
-          "command": "crust.build",
+          "command": "crust.toggleInspector",
           "when": "crust:projectLoaded"
         },
         {
-          "command": "crust.test",
+          "command": "crust.toggleRepaintRainbow",
           "when": "crust:projectLoaded"
         },
         {
-          "command": "crust.analyze",
+          "command": "crust.toggleSlowAnimations",
           "when": "crust:projectLoaded"
         },
         {
-          "command": "crust.format",
+          "command": "crust.dumpWidgetTree",
           "when": "crust:projectLoaded"
         },
         {
-          "command": "crust.getPackages",
+          "command": "crust.frameStats",
           "when": "crust:projectLoaded"
         },
         {
-          "command": "crust.upgradePackages",
+          "command": "crust.showSelection",
           "when": "crust:projectLoaded"
         },
         {
-          "command": "crust.upgradePackagesMajor",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.outdatedPackages",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.addDependency",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.addDevDependency",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.removeDependency",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.icons",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.clean",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.addPlatforms",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.hotRestart",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.runInTerminal",
+          "command": "crust.listWindows",
           "when": "crust:projectLoaded"
         }
       ],
@@ -336,44 +302,6 @@
           "command": "crust.devtools",
           "when": "debugType == crust",
           "group": "navigation@5"
-        }
-      ],
-      "commandPalette": [
-        {
-          "command": "crust.toggleDebugPaint",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.togglePerformanceOverlay",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.toggleInspector",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.toggleRepaintRainbow",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.toggleSlowAnimations",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.dumpWidgetTree",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.frameStats",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.showSelection",
-          "when": "crust:projectLoaded"
-        },
-        {
-          "command": "crust.listWindows",
-          "when": "crust:projectLoaded"
         }
       ],
       "editor/title/run": [
@@ -577,7 +505,9 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "test": "npm run compile && node --test \"test/*.test.js\"",
-    "package": "npm run compile && vsce package"
+    "package": "npm run compile && vsce package --baseContentUrl https://github.com/MSatyam-Mishra/crust/blob/master/extension/ --baseImagesUrl https://raw.githubusercontent.com/MSatyam-Mishra/crust/master/extension/",
+    "publish": "npm run compile && vsce publish --baseContentUrl https://github.com/MSatyam-Mishra/crust/blob/master/extension/ --baseImagesUrl https://raw.githubusercontent.com/MSatyam-Mishra/crust/master/extension/",
+    "publish:ovsx": "ovsx publish"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
@@ -589,5 +519,13 @@
   },
   "extensionDependencies": [
     "rust-lang.rust-analyzer"
-  ]
+  ],
+  "bugs": {
+    "url": "https://github.com/MSatyam-Mishra/crust/issues"
+  },
+  "homepage": "https://github.com/MSatyam-Mishra/crust#readme",
+  "galleryBanner": {
+    "color": "#10121B",
+    "theme": "dark"
+  }
 }

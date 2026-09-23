@@ -20,7 +20,16 @@ Tooling for the Crust UI framework, in the spirit of the Flutter and Dart extens
   - List Outdated Packages
   - Add, Add Dev and Remove Dependency
 - **Snippets:** `stless`, `stful`, `stlessrs`, `swiftview`, `crustmain`, `setstate`, `set_state`, `widgettest`, `scaffold`, `column`, `row`, `padding`, `dio`, `dioget`, `asyncpressed`, `futurebuilder`, `datatable`, `pickimage`, `pickfile`, `networkimage`, `spawn`, `newwindow`, `windowchannel`, `windowinvoke`.
+- **A theme, and file icons.** `Crust Dracula` and `Crust Icons`, in an extension of their own — see below.
 - **Other commands:** Build... (Windows/macOS/Linux, APK, split APKs, App Bundle), Run Tests, Format, Generate App Icons, Clean, Run Crust Doctor, Launch Emulator, Upgrade Crust SDK.
+
+## The theme and the icons
+
+The colours live in their own extension, **[Crust Dracula](https://marketplace.visualstudio.com/items?itemName=crust-dev.crust-themes)**,
+so they can be had without this one: Sweet Dracula (PROxZIMA, MIT) with the
+orange from Crust's icon in place of its purple, every surface a quarter
+darker, and a matching set of file icons. Install it, then `Ctrl+K Ctrl+T` →
+**Crust Dracula**, and *File Icon Theme* → **Crust Icons**.
 
 ## Requirements
 

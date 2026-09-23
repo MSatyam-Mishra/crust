@@ -1,0 +1,330 @@
+{
+  "//": "The Crust file icons: one 16-pixel grid, the theme's own ramp, and folders tinted by what is in them.",
+  "hidesExplorerArrows": false,
+  "iconDefinitions": {
+    "_cargo": {
+      "iconPath": "./icons/cargo.svg"
+    },
+    "_crust": {
+      "iconPath": "./icons/crust.svg"
+    },
+    "_css": {
+      "iconPath": "./icons/css.svg"
+    },
+    "_dart": {
+      "iconPath": "./icons/dart.svg"
+    },
+    "_file": {
+      "iconPath": "./icons/file.svg"
+    },
+    "_folder": {
+      "iconPath": "./icons/folder.svg"
+    },
+    "_folder-assets": {
+      "iconPath": "./icons/folder-assets.svg"
+    },
+    "_folder-assets-open": {
+      "iconPath": "./icons/folder-assets-open.svg"
+    },
+    "_folder-build": {
+      "iconPath": "./icons/folder-build.svg"
+    },
+    "_folder-build-open": {
+      "iconPath": "./icons/folder-build-open.svg"
+    },
+    "_folder-lib": {
+      "iconPath": "./icons/folder-lib.svg"
+    },
+    "_folder-lib-open": {
+      "iconPath": "./icons/folder-lib-open.svg"
+    },
+    "_folder-open": {
+      "iconPath": "./icons/folder-open.svg"
+    },
+    "_folder-platform": {
+      "iconPath": "./icons/folder-platform.svg"
+    },
+    "_folder-platform-open": {
+      "iconPath": "./icons/folder-platform-open.svg"
+    },
+    "_folder-test": {
+      "iconPath": "./icons/folder-test.svg"
+    },
+    "_folder-test-open": {
+      "iconPath": "./icons/folder-test-open.svg"
+    },
+    "_font": {
+      "iconPath": "./icons/font.svg"
+    },
+    "_git": {
+      "iconPath": "./icons/git.svg"
+    },
+    "_gradle": {
+      "iconPath": "./icons/gradle.svg"
+    },
+    "_html": {
+      "iconPath": "./icons/html.svg"
+    },
+    "_image": {
+      "iconPath": "./icons/image.svg"
+    },
+    "_javascript": {
+      "iconPath": "./icons/javascript.svg"
+    },
+    "_json": {
+      "iconPath": "./icons/json.svg"
+    },
+    "_kotlin": {
+      "iconPath": "./icons/kotlin.svg"
+    },
+    "_lock": {
+      "iconPath": "./icons/lock.svg"
+    },
+    "_markdown": {
+      "iconPath": "./icons/markdown.svg"
+    },
+    "_rust": {
+      "iconPath": "./icons/rust.svg"
+    },
+    "_settings": {
+      "iconPath": "./icons/settings.svg"
+    },
+    "_swift": {
+      "iconPath": "./icons/swift.svg"
+    },
+    "_text": {
+      "iconPath": "./icons/text.svg"
+    },
+    "_typescript": {
+      "iconPath": "./icons/typescript.svg"
+    },
+    "_yaml": {
+      "iconPath": "./icons/yaml.svg"
+    }
+  },
+  "file": "_file",
+  "folder": "_folder",
+  "folderExpanded": "_folder-open",
+  "rootFolder": "_folder-lib",
+  "rootFolderExpanded": "_folder-lib-open",
+  "fileExtensions": {
+    "rs": "_rust",
+    "toml": "_cargo",
+    "wasm": "_cargo",
+    "lock": "_lock",
+    "dart": "_dart",
+    "swift": "_swift",
+    "kt": "_kotlin",
+    "kts": "_kotlin",
+    "js": "_javascript",
+    "mjs": "_javascript",
+    "cjs": "_javascript",
+    "jsx": "_javascript",
+    "ts": "_typescript",
+    "mts": "_typescript",
+    "cts": "_typescript",
+    "tsx": "_typescript",
+    "html": "_html",
+    "htm": "_html",
+    "xhtml": "_html",
+    "css": "_css",
+    "scss": "_css",
+    "sass": "_css",
+    "less": "_css",
+    "json": "_json",
+    "jsonc": "_json",
+    "json5": "_json",
+    "yaml": "_yaml",
+    "yml": "_yaml",
+    "md": "_markdown",
+    "markdown": "_markdown",
+    "mdx": "_markdown",
+    "txt": "_text",
+    "log": "_text",
+    "xml": "_text",
+    "java": "_text",
+    "gitignore": "_text",
+    "gitattributes": "_text",
+    "editorconfig": "_text",
+    "png": "_image",
+    "jpg": "_image",
+    "jpeg": "_image",
+    "gif": "_image",
+    "webp": "_image",
+    "bmp": "_image",
+    "ico": "_image",
+    "svg": "_image",
+    "avif": "_image",
+    "ttf": "_font",
+    "otf": "_font",
+    "woff": "_font",
+    "woff2": "_font",
+    "eot": "_font",
+    "gradle": "_gradle",
+    "properties": "_gradle",
+    "plist": "_settings",
+    "entitlements": "_settings",
+    "code-workspace": "_settings",
+    "cfg": "_settings",
+    "ini": "_settings",
+    "env": "_settings"
+  },
+  "fileNames": {
+    "pubspec.yaml": "_crust",
+    "pubspec.lock": "_crust",
+    "crust.yaml": "_crust",
+    ".crustrc": "_crust",
+    "cargo.toml": "_cargo",
+    "cargo.lock": "_lock",
+    "package-lock.json": "_lock",
+    "pnpm-lock.yaml": "_lock",
+    "yarn.lock": "_lock",
+    ".gitignore": "_git",
+    ".gitattributes": "_git",
+    ".gitmodules": "_git",
+    ".git": "_git",
+    "readme.md": "_markdown",
+    "changelog.md": "_markdown",
+    "contributing.md": "_markdown",
+    "license": "_text",
+    "licence": "_text",
+    "notice": "_text",
+    "authors": "_text",
+    "analysis_options.yaml": "_settings",
+    "tsconfig.json": "_settings",
+    "jsconfig.json": "_settings",
+    ".editorconfig": "_settings",
+    "androidmanifest.xml": "_settings",
+    "info.plist": "_settings",
+    "rustfmt.toml": "_settings",
+    "clippy.toml": "_settings",
+    "rust-toolchain.toml": "_settings",
+    "build.gradle": "_gradle",
+    "build.gradle.kts": "_gradle",
+    "settings.gradle": "_gradle",
+    "settings.gradle.kts": "_gradle",
+    "gradle.properties": "_gradle",
+    "package.json": "_json",
+    "main.rs": "_crust",
+    "lib.rs": "_rust",
+    "build.rs": "_settings",
+    "main.dart": "_dart"
+  },
+  "languageIds": {
+    "rust": "_rust",
+    "dart": "_dart",
+    "swift": "_swift",
+    "kotlin": "_kotlin",
+    "kotlinscript": "_kotlin",
+    "javascript": "_javascript",
+    "javascriptreact": "_javascript",
+    "typescript": "_typescript",
+    "typescriptreact": "_typescript",
+    "html": "_html",
+    "jade": "_html",
+    "pug": "_html",
+    "handlebars": "_html",
+    "css": "_css",
+    "scss": "_css",
+    "less": "_css",
+    "postcss": "_css",
+    "json": "_json",
+    "jsonc": "_json",
+    "yaml": "_yaml",
+    "markdown": "_markdown",
+    "plaintext": "_text",
+    "xml": "_text",
+    "java": "_text",
+    "log": "_text",
+    "toml": "_cargo",
+    "groovy": "_gradle"
+  },
+  "folderNames": {
+    "lib": "_folder-lib",
+    "src": "_folder-lib",
+    "bin": "_folder-lib",
+    "crates": "_folder-lib",
+    "widgets": "_folder-lib",
+    "packages": "_folder-lib",
+    "app": "_folder-lib",
+    "test": "_folder-test",
+    "tests": "_folder-test",
+    "testing": "_folder-test",
+    "__tests__": "_folder-test",
+    "spec": "_folder-test",
+    "e2e": "_folder-test",
+    "assets": "_folder-assets",
+    "images": "_folder-assets",
+    "img": "_folder-assets",
+    "fonts": "_folder-assets",
+    "icons": "_folder-assets",
+    "media": "_folder-assets",
+    "res": "_folder-assets",
+    "static": "_folder-assets",
+    "public": "_folder-assets",
+    "android": "_folder-platform",
+    "ios": "_folder-platform",
+    "web": "_folder-platform",
+    "windows": "_folder-platform",
+    "macos": "_folder-platform",
+    "linux": "_folder-platform",
+    "runner": "_folder-platform",
+    "platform": "_folder-platform",
+    "platforms": "_folder-platform",
+    "build": "_folder-build",
+    "target": "_folder-build",
+    "dist": "_folder-build",
+    "out": "_folder-build",
+    "node_modules": "_folder-build",
+    ".crust": "_folder-build",
+    ".dart_tool": "_folder-build",
+    ".gradle": "_folder-build",
+    ".idea": "_folder-build",
+    "coverage": "_folder-build",
+    "bin/cache": "_folder-build"
+  },
+  "folderNamesExpanded": {
+    "lib": "_folder-lib-open",
+    "src": "_folder-lib-open",
+    "bin": "_folder-lib-open",
+    "crates": "_folder-lib-open",
+    "widgets": "_folder-lib-open",
+    "packages": "_folder-lib-open",
+    "app": "_folder-lib-open",
+    "test": "_folder-test-open",
+    "tests": "_folder-test-open",
+    "testing": "_folder-test-open",
+    "__tests__": "_folder-test-open",
+    "spec": "_folder-test-open",
+    "e2e": "_folder-test-open",
+    "assets": "_folder-assets-open",
+    "images": "_folder-assets-open",
+    "img": "_folder-assets-open",
+    "fonts": "_folder-assets-open",
+    "icons": "_folder-assets-open",
+    "media": "_folder-assets-open",
+    "res": "_folder-assets-open",
+    "static": "_folder-assets-open",
+    "public": "_folder-assets-open",
+    "android": "_folder-platform-open",
+    "ios": "_folder-platform-open",
+    "web": "_folder-platform-open",
+    "windows": "_folder-platform-open",
+    "macos": "_folder-platform-open",
+    "linux": "_folder-platform-open",
+    "runner": "_folder-platform-open",
+    "platform": "_folder-platform-open",
+    "platforms": "_folder-platform-open",
+    "build": "_folder-build-open",
+    "target": "_folder-build-open",
+    "dist": "_folder-build-open",
+    "out": "_folder-build-open",
+    "node_modules": "_folder-build-open",
+    ".crust": "_folder-build-open",
+    ".dart_tool": "_folder-build-open",
+    ".gradle": "_folder-build-open",
+    ".idea": "_folder-build-open",
+    "coverage": "_folder-build-open",
+    "bin/cache": "_folder-build-open"
+  }
+}
