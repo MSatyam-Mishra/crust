@@ -122,6 +122,79 @@ which is the quicker way to work on it.
 * **Reference-style links** (`[text][ref]` with the target defined further
   down) render as the text they were written as. Inline links work.
 
+## Hosting it
+
+The site is a folder of static files, so any host will serve it. What makes
+Vercel (or Netlify, or Pages) slightly unusual here is that **it cannot build
+it**: the build needs Rust, the `wasm32-unknown-unknown` target and
+wasm-bindgen, and no hosting provider's build image has those. Installing them
+per deploy would spend ten minutes on a toolchain and be the first thing to
+break.
+
+So the split is: **build in CI, deploy the folder.**
+[`.github/workflows/crustpack-deploy.yml`](../.github/workflows/crustpack-deploy.yml)
+builds `site/` on every push that touches the store, the framework or
+shadcn_ui, and hands the finished folder to Vercel. The toolchain is cached
+between runs, so it takes a couple of minutes.
+
+### Setting it up once
+
+```sh
+npm i -g vercel
+cd crustpack.store/site          # after a local build
+vercel link                      # creates .vercel/project.json
+cat .vercel/project.json         # the two ids below
+```
+
+Then add three repository secrets (Settings → Secrets and variables →
+Actions):
+
+| Secret | Where it comes from |
+|---|---|
+| `VERCEL_TOKEN` | vercel.com/account/tokens |
+| `VERCEL_ORG_ID` | `orgId` in `.vercel/project.json` |
+| `VERCEL_PROJECT_ID` | `projectId` in the same file |
+
+The workflow builds without them and skips the deploy, so a fork does not
+fail — it just does not publish.
+
+In the Vercel project itself, set the framework preset to **Other** and leave
+the build and install commands empty: the folder arrives finished.
+[`vercel.json`](vercel.json) travels with it and sets the caching, which is
+the part worth getting right — `index.json` is what `crust pkg add`
+downloads, so it is served with a short edge cache and revalidation rather
+than being held for a year.
+
+### The domain
+
+Add `crustpack.store` to the project (Settings → Domains) and point the
+registrar at Vercel: an `A` record for the apex at `76.76.21.21`, and a
+`CNAME` for `www` at `cname.vercel-dns.com`. Vercel issues the certificate.
+
+Once it answers, change one line in
+[`crates/crust_cli/src/registry.rs`](../crates/crust_cli/src/registry.rs) so
+the command reads the index from the domain rather than from raw
+githubusercontent:
+
+```rust
+pub const DEFAULT_REGISTRY: &str = "https://crustpack.store/index.json";
+```
+
+### About the size
+
+The WebAssembly is 4.6 MB, which is a whole UI engine — layout, text shaping,
+a rasterizer and the font. Compressed it is what actually goes over the wire:
+
+| | |
+|---|---|
+| raw | 4.6 MB |
+| gzip | 1.6 MB |
+| brotli | 1.1 MB |
+
+Vercel serves brotli to anything that asks for it, so a first visit is about a
+megabyte and every one after that is a revalidation. `crust build web` does
+not run `wasm-opt` yet; adding it would take a further slice off.
+
 ## Where the command looks
 
 `crust pkg add` fetches `site/index.json` from this repository over HTTPS and

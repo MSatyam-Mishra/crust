@@ -1,0 +1,96 @@
+name: Deploy crustpack.store
+
+# The site is a Crust app compiled to WebAssembly, so building it needs Rust,
+# the wasm target and wasm-bindgen. Vercel's build image has none of those and
+# would spend most of a build installing them — so it is built here, where the
+# toolchain is cached between runs, and the finished folder is what Vercel is
+# handed.
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - "crustpack.store/**"
+      - "packages/ui/shadcn/**"
+      - "crates/crust/**"
+  workflow_dispatch:
+    inputs:
+      production:
+        description: "Deploy to the live domain rather than a preview URL"
+        type: boolean
+        default: true
+
+concurrency:
+  group: crustpack-deploy
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Build and deploy
+    runs-on: ubuntu-latest
+    # Without the token this cannot do anything, and a fork should not try.
+    if: github.repository_owner == 'MSatyam-Mishra'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install the Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            pkg-config libx11-dev libxkbcommon-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libwayland-dev
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet pyyaml
+
+      - name: Build the crust command
+        run: cargo build --release -p crust_cli
+
+      - name: Test the site
+        working-directory: crustpack.store/app
+        run: ../../target/release/crust test
+
+      - name: Build it for the web
+        run: python crustpack.store/tools/build_site.py --no-serve
+
+      # Nothing below here should run against a half-built folder.
+      - name: Check what is about to go out
+        run: |
+          ls -lh crustpack.store/site
+          for file in index.html app.js app_bg.wasm index.json vercel.json; do
+            test -s "crustpack.store/site/$file" || { echo "missing $file"; exit 1; }
+          done
+
+      - name: Deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "No VERCEL_TOKEN secret — built the site but did not deploy it."
+            exit 0
+          fi
+          npm install --global vercel@latest
+          target=""
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.production }}" = "true" ]; then
+            target="--prod"
+          fi
+          vercel deploy crustpack.store/site $target --yes --token "$VERCEL_TOKEN"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crustpack-site
+          path: crustpack.store/site
+          if-no-files-found: error

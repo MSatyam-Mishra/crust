@@ -29,6 +29,10 @@ ROOT = STORE.parent
 # What `crust build web` leaves behind, and what the page needs to run.
 BUILT = ["index.html", "app.js", "app_bg.wasm"]
 
+# Committed beside the sources and copied into the folder that gets deployed,
+# because that folder is not in git.
+ALONGSIDE = ["vercel.json"]
+
 
 def crust() -> str:
     """The `crust` command from this checkout, falling back to the PATH."""
@@ -62,6 +66,11 @@ def build() -> int:
             shutil.copytree(entry, target)
         else:
             shutil.copyfile(entry, target)
+
+    for name in ALONGSIDE:
+        source = STORE / name
+        if source.is_file():
+            shutil.copyfile(source, SITE / name)
 
     print("Writing the index...")
     index = subprocess.run([sys.executable, str(STORE / "tools" / "build_index.py")])
