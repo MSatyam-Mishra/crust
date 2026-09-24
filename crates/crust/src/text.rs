@@ -1230,6 +1230,12 @@ pub fn measure_text(text: &str, style: &TextStyle) -> f32 {
 pub struct TextLine {
     pub text: String,
     pub width: f32,
+    /// Where this line begins in the whole paragraph, counted in characters.
+    ///
+    /// A line's own `text` has its trailing spaces trimmed, so the lines do
+    /// not add up to the original — this is what says where each one came
+    /// from. An editable field needs it to put the caret on the right line.
+    pub start: usize,
     /// The line turned into glyphs, ready to draw.
     pub glyphs: Rc<ShapedText>,
 }
@@ -1370,8 +1376,11 @@ impl TextLayout {
         };
 
         let mut lines = Vec::new();
+        let mut start = 0;
         for paragraph in text.split('\n') {
-            wrap_paragraph(paragraph, style, max_width, &mut lines);
+            wrap_paragraph(paragraph, style, max_width, start, &mut lines);
+            // Past this paragraph, and past the newline that ended it.
+            start += paragraph.chars().count() + 1;
         }
         let truncated = match max_lines {
             Some(max) if lines.len() > max => {
@@ -1446,14 +1455,46 @@ fn ellipsize(line: &mut TextLine, style: &TextStyle, max_width: f32) {
 /// algorithm, so this works for languages that do not put spaces between words
 /// (Chinese, Japanese, Thai) as well as for those that do, and it never breaks
 /// inside a word, after an opening bracket, or before a closing one.
-fn wrap_paragraph(paragraph: &str, style: &TextStyle, max_width: f32, out: &mut Vec<TextLine>) {
-    let push = |text: &str, out: &mut Vec<TextLine>| {
-        let trimmed = text.trim_end();
-        let glyphs = shape(trimmed, style);
-        out.push(TextLine { text: trimmed.to_string(), width: glyphs.width, glyphs });
-    };
+/// Turns byte offsets inside one paragraph into character indexes in the whole
+/// text. Lines only ever start further along than the one before, so keeping
+/// the last answer makes this one walk over the paragraph rather than one per
+/// line.
+struct CharIndex<'a> {
+    paragraph: &'a str,
+    /// Where this paragraph starts in the whole text, in characters.
+    base: usize,
+    byte: usize,
+    index: usize,
+}
+
+impl<'a> CharIndex<'a> {
+    fn new(paragraph: &'a str, base: usize) -> CharIndex<'a> {
+        CharIndex { paragraph, base, byte: 0, index: base }
+    }
+
+    fn at(&mut self, byte: usize) -> usize {
+        if byte < self.byte {
+            self.byte = 0;
+            self.index = self.base;
+        }
+        self.index += self.paragraph[self.byte..byte].chars().count();
+        self.byte = byte;
+        self.index
+    }
+}
+
+/// Adds one wrapped line, trimmed of the spaces the break ate, and remembering
+/// where in the text it started.
+fn push_line(text: &str, at: usize, style: &TextStyle, index: &mut CharIndex, out: &mut Vec<TextLine>) {
+    let trimmed = text.trim_end();
+    let glyphs = shape(trimmed, style);
+    out.push(TextLine { start: index.at(at), text: trimmed.to_string(), width: glyphs.width, glyphs });
+}
+
+fn wrap_paragraph(paragraph: &str, style: &TextStyle, max_width: f32, base: usize, out: &mut Vec<TextLine>) {
+    let mut index = CharIndex::new(paragraph, base);
     if !max_width.is_finite() || paragraph.is_empty() {
-        push(paragraph, out);
+        push_line(paragraph, 0, style, &mut index, out);
         return;
     }
 
@@ -1468,25 +1509,27 @@ fn wrap_paragraph(paragraph: &str, style: &TextStyle, max_width: f32, out: &mut 
         match last_fit {
             // Break at the last opportunity that fitted.
             Some(fit) if fit > line_start => {
-                push(&paragraph[line_start..fit], out);
+                push_line(&paragraph[line_start..fit], line_start, style, &mut index, out);
                 line_start = fit;
                 // The piece that did not fit may still be too wide on its own.
                 if measure_text(paragraph[line_start..end].trim_end(), style) <= max_width {
                     last_fit = Some(end);
                 } else {
-                    line_start = break_oversized(&paragraph[line_start..end], line_start, style, max_width, out);
+                    line_start =
+                        break_oversized(&paragraph[line_start..end], line_start, style, max_width, &mut index, out);
                     last_fit = None;
                 }
             }
             // One unbreakable piece wider than the box: break between characters.
             _ => {
-                line_start = break_oversized(&paragraph[line_start..end], line_start, style, max_width, out);
+                line_start =
+                    break_oversized(&paragraph[line_start..end], line_start, style, max_width, &mut index, out);
                 last_fit = None;
             }
         }
     }
     if line_start < paragraph.len() {
-        push(&paragraph[line_start..], out);
+        push_line(&paragraph[line_start..], line_start, style, &mut index, out);
     }
 }
 
@@ -1497,6 +1540,7 @@ fn break_oversized(
     offset: usize,
     style: &TextStyle,
     max_width: f32,
+    index: &mut CharIndex,
     out: &mut Vec<TextLine>,
 ) -> usize {
     let mut start = 0;
@@ -1507,7 +1551,7 @@ fn break_oversized(
         if width + cw > max_width && i > start {
             let text = &piece[start..i];
             let glyphs = shape(text, style);
-            out.push(TextLine { text: text.to_string(), width: glyphs.width, glyphs });
+            out.push(TextLine { start: index.at(offset + start), text: text.to_string(), width: glyphs.width, glyphs });
             start = i;
             width = 0.0;
         }
@@ -1517,7 +1561,7 @@ fn break_oversized(
     if start < last {
         let text = &piece[start..last];
         let glyphs = shape(text, style);
-        out.push(TextLine { text: text.to_string(), width: glyphs.width, glyphs });
+        out.push(TextLine { start: index.at(offset + start), text: text.to_string(), width: glyphs.width, glyphs });
     }
     offset + piece.len()
 }

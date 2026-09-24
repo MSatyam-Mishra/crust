@@ -60,10 +60,16 @@ returns `.into_widget()`.
 | `Card::new(child)`, `Material`, `InkWell` | surfaces, and the ripple on tap |
 | `ListTile::new().leading(..).title(..).subtitle(..).trailing(..)` | a row of a list |
 | `TextField::new().controller(...)` | typing, with `InputDecoration::new().label_text("Email")` |
+| `TextField::new().max_lines(None)` | a text area: it wraps, grows, and Enter puts in a new line |
 | `Checkbox::new(value).on_changed(...)`, `Switch::new(value).on_changed(...)` | two states |
 | `CircularProgressIndicator`, `LinearProgressIndicator` | something is happening |
 | `DataTable`, `PaginatedDataTable` | rows and columns, sortable |
 | `Divider`, `CircleAvatar`, `Tooltip` | the small pieces |
+
+Material is one of the design systems, not the only one: `shadcn_ui` is a
+package the SDK ships, with the same widget names under shadcn's look.
+See [design-systems.md](design-systems.md) for which to import and what each
+one gives you.
 
 ## Gestures and input
 

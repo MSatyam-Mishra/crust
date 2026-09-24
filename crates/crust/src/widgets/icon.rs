@@ -115,6 +115,19 @@ impl Icons {
             c.draw_circle(g.p(12.0, y), 2.0 * g.unit, col);
         }
     });
+    /// The row-actions button every data table has at the end of a row.
+    pub const MORE_HORIZ: IconData = IconData::custom(|c, g, col| {
+        for x in [5.0, 12.0, 19.0] {
+            c.draw_circle(g.p(x, 12.0), 2.0 * g.unit, col);
+        }
+    });
+    /// Two arrows back to back: a column that can be sorted, but is not.
+    pub const SWAP_VERT: IconData = IconData::custom(|c, g, col| {
+        g.line(c, 8.0, 20.0, 8.0, 5.0, col);
+        g.polyline(c, &[(4.0, 9.0), (8.0, 5.0), (12.0, 9.0)], col);
+        g.line(c, 16.0, 4.0, 16.0, 19.0, col);
+        g.polyline(c, &[(12.0, 15.0), (16.0, 19.0), (20.0, 15.0)], col);
+    });
     pub const SEARCH: IconData = IconData::custom(|c, g, col| {
         c.stroke_circle(g.p(9.5, 9.5), 5.5 * g.unit, col, g.stroke());
         g.line(c, 13.8, 13.8, 20.0, 20.0, col);

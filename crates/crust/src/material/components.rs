@@ -462,6 +462,9 @@ pub struct TextField {
     decoration: InputDecoration,
     style: Option<TextStyle>,
     obscure_text: bool,
+    /// One line by default, as in Flutter. `None` grows with the text.
+    max_lines: Option<usize>,
+    min_lines: usize,
     on_changed: Option<ValueChanged<String>>,
     on_submitted: Option<ValueChanged<String>>,
 }
@@ -473,9 +476,41 @@ impl TextField {
             decoration: InputDecoration::default(),
             style: None,
             obscure_text: false,
+            max_lines: Some(1),
+            min_lines: 1,
             on_changed: None,
             on_submitted: None,
         }
+    }
+
+    /// How many lines the field may grow to, as Flutter's `maxLines`.
+    ///
+    /// `Some(1)`, the default, is a single-line field where Enter submits.
+    /// Anything else makes it a text area: the text wraps, Enter puts in a
+    /// newline, and the up and down arrows move between lines. `None` grows
+    /// for as long as the text does.
+    ///
+    /// ```no_run
+    /// use crust::material::*;
+    ///
+    /// # fn demo() -> TextField {
+    /// TextField::new().max_lines(None).min_lines(3)
+    /// # }
+    /// ```
+    pub fn max_lines(mut self, lines: Option<usize>) -> Self {
+        self.max_lines = lines;
+        self
+    }
+
+    /// How tall the field is before anything is typed, as Flutter's `minLines`.
+    pub fn min_lines(mut self, lines: usize) -> Self {
+        self.min_lines = lines.max(1);
+        if self.max_lines == Some(1) && lines > 1 {
+            // Asking for several lines to start with is asking for a field
+            // that holds several.
+            self.max_lines = None;
+        }
+        self
     }
 
     pub fn controller(mut self, controller: TextEditingController) -> Self {
@@ -564,6 +599,10 @@ impl State for TextFieldState {
             focus_id: Some(focus_id),
             // The Material selection tint is the primary colour at low opacity.
             selection_color: cs.primary.with_opacity(0.35),
+            // An obscured field is a password, which is one line whatever was
+            // asked for: bullets across three lines help nobody.
+            max_lines: if widget.obscure_text { Some(1) } else { widget.max_lines },
+            min_lines: widget.min_lines,
         };
         // What a screen reader says about the field: its label, what is in it,
         // and the hint when it is empty.

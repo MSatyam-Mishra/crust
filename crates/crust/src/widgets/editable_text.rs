@@ -1,4 +1,10 @@
-//! Editable single-line text, its controller, and text selection.
+//! Editable text, its controller, and text selection.
+//!
+//! A field is one line by default and grows to many with `max_lines`: that is
+//! the whole difference between a text field and a text area. A field with
+//! more than one line wraps instead of scrolling sideways, takes a newline
+//! from the Enter key rather than submitting, and moves the caret between
+//! lines with the up and down arrows.
 //!
 //! Selection works the way it does everywhere else: drag to select, double
 //! press for a word, triple press for everything, shift with the arrow keys to
@@ -14,7 +20,7 @@ use crate::geometry::{BoxConstraints, Offset, Rect, Size};
 use crate::input::{KeyEvent, LogicalKey};
 use crate::render::{HitTarget, HitTestResult, RenderObject, TextSelectionHandlers};
 use crate::services::Clipboard;
-use crate::text::{measure_text, TextLayout, TextStyle};
+use crate::text::{measure_text, TextLayout, TextOverflow, TextStyle};
 
 /// A range of selected characters, like Flutter's `TextSelection`.
 ///
@@ -162,11 +168,89 @@ impl EditingValue {
     }
 }
 
+/// Where the text broke into lines, which is the one thing about editing that
+/// depends on how it was drawn. The render object fills this in every time it
+/// lays out; the keyboard reads it to move the caret up and down.
+///
+/// It lives on the controller because a render object is rebuilt on every
+/// keystroke, and the column the caret is aiming for has to outlive that.
+#[derive(Default)]
+struct Wrap {
+    /// Character index where each visual line begins.
+    starts: Vec<usize>,
+    /// Each line as it was laid out, for measuring part of one.
+    lines: Vec<String>,
+    style: TextStyle,
+    /// Whether Enter puts in a newline rather than submitting.
+    multiline: bool,
+    /// Where the caret is aiming for horizontally while it runs up and down,
+    /// so passing through a short line does not pull it left for good.
+    goal_x: Cell<Option<f32>>,
+}
+
+impl Wrap {
+    /// Which visual line character `index` falls on.
+    fn line_of(&self, index: usize) -> usize {
+        match self.starts.binary_search(&index) {
+            Ok(line) => line,
+            Err(0) => 0,
+            Err(next) => next - 1,
+        }
+    }
+
+    fn line_text(&self, line: usize) -> &str {
+        self.lines.get(line).map(String::as_str).unwrap_or("")
+    }
+
+    /// The last character on `line`. The characters a wrap ate — the spaces
+    /// before a break, the newline itself — are not on either line, so the
+    /// caret stops at the last one that was drawn.
+    fn line_end(&self, line: usize) -> usize {
+        self.starts.get(line).copied().unwrap_or(0) + self.line_text(line).chars().count()
+    }
+
+    /// How far into its line character `index` sits, in pixels.
+    fn x_of(&self, index: usize) -> f32 {
+        let line = self.line_of(index);
+        let start = self.starts.get(line).copied().unwrap_or(0);
+        let text = self.line_text(line);
+        let prefix: String = text.chars().take(index.saturating_sub(start)).collect();
+        measure_text(&prefix, &self.style)
+    }
+
+    /// The character on `line` nearest to `x`.
+    fn index_at(&self, line: usize, x: f32) -> usize {
+        let start = self.starts.get(line).copied().unwrap_or(0);
+        let text = self.line_text(line);
+        let count = text.chars().count();
+        // Characters are not all the same width, so walk the boundaries and
+        // take the nearest. Text runs one way, so once the distance stops
+        // shrinking it will not shrink again.
+        let mut best = 0;
+        let mut best_distance = f32::INFINITY;
+        for i in 0..=count {
+            let prefix: String = text.chars().take(i).collect();
+            let distance = (measure_text(&prefix, &self.style) - x).abs();
+            if distance < best_distance {
+                best_distance = distance;
+                best = i;
+            } else {
+                break;
+            }
+        }
+        start + best
+    }
+}
+
 /// Controls the text of a `TextField`, like Flutter's `TextEditingController`.
 /// Cloning gives another handle to the same text.
+///
+/// One controller drives one field: it also remembers where that field's text
+/// broke into lines, which is what the up and down arrows move along.
 #[derive(Clone, Default)]
 pub struct TextEditingController {
     value: Rc<RefCell<EditingValue>>,
+    wrap: Rc<RefCell<Wrap>>,
 }
 
 impl TextEditingController {
@@ -179,6 +263,7 @@ impl TextEditingController {
         let caret = text.chars().count();
         TextEditingController {
             value: Rc::new(RefCell::new(EditingValue { text, selection: TextSelection::collapsed(caret), composing: None })),
+            wrap: Rc::new(RefCell::new(Wrap::default())),
         }
     }
 
@@ -316,8 +401,12 @@ impl TextEditingController {
     /// Replaces the selection with the clipboard's text.
     pub fn paste(&self) -> bool {
         let Some(text) = Clipboard::get_data().filter(|t| !t.is_empty()) else { return false };
-        // A pasted newline would break a single-line field.
-        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        // A newline is what was copied when the field has room for one, and
+        // has nowhere to go when it has not. Windows sends both characters for
+        // one line break, so the carriage return goes either way.
+        let multiline = self.wrap.borrow().multiline;
+        let text: String =
+            text.replace("\r\n", "\n").chars().filter(|c| !c.is_control() || (multiline && *c == '\n')).collect();
         if text.is_empty() {
             return false;
         }
@@ -363,10 +452,26 @@ impl TextEditingController {
                         KeyOutcome::Ignored
                     }
                 }
-                _ => KeyOutcome::Ignored,
+                _ => {
+                    // Ctrl/Cmd with Home or End goes to the ends of the whole
+                    // text, whatever line the caret is on.
+                    let mut v = self.value.borrow_mut();
+                    let len = v.len();
+                    match event.key {
+                        LogicalKey::Home => v.move_caret(0, event.shift),
+                        LogicalKey::End => v.move_caret(len, event.shift),
+                        _ => return KeyOutcome::Ignored,
+                    }
+                    KeyOutcome::Moved
+                }
             };
         }
 
+        let wrap = self.wrap.borrow();
+        // The column the caret is aiming for only lasts a run of up and down.
+        if !matches!(event.key, LogicalKey::ArrowUp | LogicalKey::ArrowDown) {
+            wrap.goal_x.set(None);
+        }
         let mut v = self.value.borrow_mut();
         // A key press settles whatever an input method was composing.
         v.composing = None;
@@ -413,15 +518,47 @@ impl TextEditingController {
                 v.move_caret(to, shift);
                 KeyOutcome::Moved
             }
+            LogicalKey::ArrowUp | LogicalKey::ArrowDown => {
+                let down = matches!(event.key, LogicalKey::ArrowDown);
+                if wrap.starts.len() < 2 {
+                    // One line: there is nowhere to go but the ends of it,
+                    // which is what a single-line field has always done.
+                    v.move_caret(if down { len } else { 0 }, shift);
+                    return KeyOutcome::Moved;
+                }
+                let line = wrap.line_of(selection.extent);
+                let target = if down { line + 1 } else { line.wrapping_sub(1) };
+                if target >= wrap.starts.len() {
+                    // Off the top or the bottom, so to the very start or the
+                    // very end — what every other editor does.
+                    v.move_caret(if down { len } else { 0 }, shift);
+                    wrap.goal_x.set(None);
+                    return KeyOutcome::Moved;
+                }
+                let x = wrap.goal_x.get().unwrap_or_else(|| wrap.x_of(selection.extent));
+                v.move_caret(wrap.index_at(target, x), shift);
+                wrap.goal_x.set(Some(x));
+                KeyOutcome::Moved
+            }
+            // Home and End are about the line the caret is on; Ctrl with them
+            // is about the whole text, and was handled above.
             LogicalKey::Home => {
-                v.move_caret(0, shift);
+                let line = wrap.line_of(selection.extent);
+                v.move_caret(wrap.starts.get(line).copied().unwrap_or(0), shift);
                 KeyOutcome::Moved
             }
             LogicalKey::End => {
-                v.move_caret(len, shift);
+                let to = if wrap.starts.is_empty() { len } else { wrap.line_end(wrap.line_of(selection.extent)) };
+                v.move_caret(to, shift);
                 KeyOutcome::Moved
             }
-            LogicalKey::Enter => KeyOutcome::Submitted,
+            LogicalKey::Enter => {
+                if !wrap.multiline {
+                    return KeyOutcome::Submitted;
+                }
+                v.replace_selection("\n");
+                KeyOutcome::Changed
+            }
             _ => {
                 let Some(text) = &event.text else { return KeyOutcome::Ignored };
                 let typed: String = text.chars().filter(|c| !c.is_control()).collect();
@@ -482,16 +619,53 @@ pub struct EditableText {
     pub focus_id: Option<ElementId>,
     /// Colour of the selection highlight.
     pub selection_color: Color,
+    /// How tall the field is allowed to grow, in lines.
+    ///
+    /// `Some(1)` is a single-line field: it never wraps, scrolls sideways to
+    /// follow the caret, and Enter submits. Anything else is a text area — it
+    /// wraps at its own width, Enter puts in a newline, and the up and down
+    /// arrows move between lines. `None` grows with the text for as long as
+    /// the text goes on; `Some(n)` stops at `n` lines and scrolls inside.
+    pub max_lines: Option<usize>,
+    /// How tall the field is before anything is typed, in lines.
+    pub min_lines: usize,
 }
 
 impl EditableText {
     /// The default Material selection tint.
     pub const DEFAULT_SELECTION_COLOR: Color = Color(0x6633_B5E5);
+
+    /// Whether this field holds more than one line.
+    pub fn is_multiline(&self) -> bool {
+        self.max_lines != Some(1)
+    }
+}
+
+impl Default for EditableText {
+    fn default() -> Self {
+        EditableText {
+            controller: TextEditingController::new(),
+            style: TextStyle::new(),
+            cursor_color: Color(0xFF00_0000),
+            hint_text: None,
+            hint_style: TextStyle::new(),
+            obscure_text: false,
+            on_changed: None,
+            on_submitted: None,
+            focus_id: None,
+            selection_color: EditableText::DEFAULT_SELECTION_COLOR,
+            max_lines: Some(1),
+            min_lines: 1,
+        }
+    }
 }
 
 impl RenderObjectWidget for EditableText {
     fn create_render_object(&self, cx: &mut BuildContext) -> Box<dyn RenderObject> {
         let focus_id = self.focus_id.unwrap_or_else(|| cx.element_id());
+        // Said before the first layout, because a key can arrive before one:
+        // whether Enter submits is not something to get wrong even once.
+        self.controller.wrap.borrow_mut().multiline = self.is_multiline();
         let controller = self.controller.clone();
         let on_changed = self.on_changed.clone();
         let on_submitted = self.on_submitted.clone();
@@ -525,8 +699,11 @@ impl RenderObjectWidget for EditableText {
             match event {
                 ImeEvent::Compose { text, cursor } => composing.set_composing_text(text, *cursor),
                 ImeEvent::Commit(text) => {
+                    // A phone keyboard sends its return key as text. In a
+                    // text area that is a new line; anywhere else it is
+                    // the end of the entry.
                     if text == "
-" {
+" && !composing.wrap.borrow().multiline {
                         composing.end_composing();
                         if let Some(cb) = &submitted {
                             cb(composing.text());
@@ -589,8 +766,11 @@ impl RenderObjectWidget for EditableText {
             hint_style: self.hint_style,
             handlers,
             composing: self.controller.composing(),
-            line: None,
-            scroll: Cell::new(0.0),
+            wrap: self.controller.wrap.clone(),
+            max_lines: self.max_lines,
+            min_lines: self.min_lines.max(1),
+            layout: None,
+            scroll: Cell::new(Offset::ZERO),
             size: Size::ZERO,
         })
     }
@@ -616,53 +796,95 @@ struct RenderEditable {
     handlers: Rc<TextSelectionHandlers>,
     /// What an input method is still working on, drawn underlined.
     composing: Option<TextRange>,
-    line: Option<TextLayout>,
-    /// Horizontal scroll from the last paint, so hit testing agrees with what
-    /// is actually on screen.
-    scroll: Cell<f32>,
+    /// Shared with the controller: this is what publishes the line breaks the
+    /// caret moves along.
+    wrap: Rc<RefCell<Wrap>>,
+    max_lines: Option<usize>,
+    min_lines: usize,
+    layout: Option<TextLayout>,
+    /// The scroll from the last layout, so hit testing agrees with what is
+    /// actually on screen. A single-line field scrolls sideways to follow the
+    /// caret; a text area scrolls down.
+    scroll: Cell<Offset>,
     size: Size,
 }
 
 impl RenderEditable {
-    /// Distance from the start of the text to the left edge of character `index`.
-    fn x_of(&self, index: usize) -> f32 {
-        let prefix: String = self.text.chars().take(index).collect();
-        measure_text(&prefix, &self.style)
+    fn multiline(&self) -> bool {
+        self.max_lines != Some(1)
     }
 
-    /// How far the text is scrolled so the caret stays in view.
-    fn scroll_for_caret(&self) -> f32 {
-        (self.x_of(self.selection.extent) - self.size.width + 2.0).max(0.0)
+    fn line_height(&self) -> f32 {
+        self.layout.as_ref().map(|l| l.line_height).unwrap_or(0.0)
     }
 
-    /// The character boundary nearest to `x` (in this object's coordinates).
-    fn index_at(&self, x: f32) -> usize {
-        let target = x + self.scroll.get();
-        let count = self.text.chars().count();
-        // Character widths vary, so walk the boundaries and take the nearest.
-        // Text runs left to right, so the distance stops shrinking once passed.
-        let mut best = 0;
-        let mut best_distance = f32::INFINITY;
-        for i in 0..=count {
-            let distance = (self.x_of(i) - target).abs();
-            if distance < best_distance {
-                best_distance = distance;
-                best = i;
-            } else {
-                break;
-            }
+    /// Where character `index` sits in the text, before any scrolling: `dx`
+    /// along its line, `dy` at the top of it.
+    fn position_of(&self, index: usize) -> Offset {
+        let wrap = self.wrap.borrow();
+        Offset::new(wrap.x_of(index), wrap.line_of(index) as f32 * self.line_height())
+    }
+
+    /// How far the text has to move for the caret to be on screen.
+    fn scroll_for_caret(&self) -> Offset {
+        let caret = self.position_of(self.selection.extent);
+        if !self.multiline() {
+            return Offset::new((caret.dx - self.size.width + 2.0).max(0.0), 0.0);
         }
-        best
+        // Nothing remembers a scroll between frames — a render object is built
+        // again on every keystroke — so it is worked out from the caret: far
+        // enough for its line to show, and no further than the last line.
+        let content = self.layout.as_ref().map(|l| l.lines.len()).unwrap_or(1) as f32 * self.line_height();
+        let furthest = (content - self.size.height).max(0.0);
+        Offset::new(0.0, (caret.dy + self.line_height() - self.size.height).max(0.0).min(furthest))
+    }
+
+    /// The character boundary nearest to a point in this object's coordinates.
+    fn index_at(&self, position: Offset) -> usize {
+        let scroll = self.scroll.get();
+        let wrap = self.wrap.borrow();
+        let line = if self.multiline() && self.line_height() > 0.0 {
+            let line = ((position.dy + scroll.dy) / self.line_height()).floor().max(0.0) as usize;
+            line.min(wrap.starts.len().saturating_sub(1))
+        } else {
+            0
+        };
+        wrap.index_at(line, position.dx + scroll.dx)
+    }
+
+    /// Publishes where the lines broke, so the keyboard can move along them.
+    fn publish(&self, layout: &TextLayout) {
+        let mut wrap = self.wrap.borrow_mut();
+        wrap.starts = layout.lines.iter().map(|l| l.start).collect();
+        wrap.lines = layout.lines.iter().map(|l| l.text.clone()).collect();
+        wrap.style = self.style;
+        wrap.multiline = self.multiline();
+        if wrap.starts.is_empty() {
+            wrap.starts.push(0);
+            wrap.lines.push(String::new());
+        }
     }
 }
 
 impl RenderObject for RenderEditable {
     fn layout(&mut self, c: BoxConstraints) -> Size {
-        let layout =
-            TextLayout::new(if self.text.is_empty() { " " } else { &self.text }, &self.style, f32::INFINITY, Some(1));
+        let multiline = self.multiline();
+        // A single-line field runs on for as long as the text does and scrolls
+        // to follow the caret; a text area wraps inside its own width.
+        let wrap_at = if multiline && c.has_bounded_width() { c.max_width } else { f32::INFINITY };
+        // Never ellipsized: the caret has to be able to reach every character,
+        // and "…" is not one of them.
+        let layout = TextLayout::with_overflow(&self.text, &self.style, wrap_at, None, TextOverflow::Clip);
         let width = if c.has_bounded_width() { c.max_width } else { layout.size.width + 2.0 };
-        self.size = c.constrain(Size::new(width, layout.line_height.ceil()));
-        self.line = Some(layout);
+
+        let lines = layout.lines.len().max(1);
+        let visible = match self.max_lines {
+            Some(max) => lines.clamp(self.min_lines.min(max.max(1)), max.max(1)),
+            None => lines.max(self.min_lines),
+        };
+        self.size = c.constrain(Size::new(width, (visible as f32 * layout.line_height).ceil()));
+        self.publish(&layout);
+        self.layout = Some(layout);
         // Hit testing happens before the first paint, so fix the scroll now.
         self.scroll.set(self.scroll_for_caret());
         self.size
@@ -673,49 +895,89 @@ impl RenderObject for RenderEditable {
     }
 
     fn paint(&self, canvas: &mut Canvas, offset: Offset) {
-        let Some(line) = &self.line else { return };
+        let Some(layout) = &self.layout else { return };
         let scroll = self.scroll_for_caret();
         self.scroll.set(scroll);
         let bounds = Rect::from_offset_size(offset, self.size);
         canvas.push_clip(bounds.inflate(1.0));
-        let baseline = offset.dy + line.baseline;
-
-        // The highlight goes under the glyphs.
-        if self.focused && !self.selection.is_collapsed() {
-            let from = offset.dx + self.x_of(self.selection.start()) - scroll;
-            let to = offset.dx + self.x_of(self.selection.end()) - scroll;
-            canvas.draw_rect(
-                Rect::from_ltwh(from, offset.dy, (to - from).max(1.0), line.line_height),
-                self.selection_color,
-            );
-        }
+        let line_height = layout.line_height;
+        let selection = self.selection;
 
         if self.text.is_empty() {
             if let Some(hint) = &self.hint {
-                canvas.draw_text_run(hint, offset.dx, baseline, &self.hint_style, self.hint_style.resolved_color());
-            }
-        } else {
-            canvas.draw_text_run(&self.text, offset.dx - scroll, baseline, &self.style, self.style.resolved_color());
-        }
-
-        // Text an input method has not settled on yet is underlined, which is
-        // how every platform shows that it is still being worked out.
-        if let Some(composing) = self.composing {
-            let composing = composing.clamped(self.text.chars().count());
-            if !composing.is_empty() {
-                let from = offset.dx + self.x_of(composing.start) - scroll;
-                let to = offset.dx + self.x_of(composing.end) - scroll;
-                canvas.draw_rect(
-                    Rect::from_ltwh(from, offset.dy + line.line_height - 2.0, (to - from).max(1.0), 1.5),
-                    self.style.resolved_color(),
+                canvas.draw_text_run(
+                    hint,
+                    offset.dx,
+                    offset.dy + layout.baseline,
+                    &self.hint_style,
+                    self.hint_style.resolved_color(),
                 );
             }
         }
 
+        for (index, line) in layout.lines.iter().enumerate() {
+            let top = offset.dy + index as f32 * line_height - scroll.dy;
+            // Lines scrolled out of the box cost nothing to skip.
+            if top + line_height < bounds.top || top > bounds.bottom() {
+                continue;
+            }
+            let left = offset.dx - scroll.dx;
+            let x_of = |at: usize| {
+                let prefix: String = line.text.chars().take(at.saturating_sub(line.start)).collect();
+                left + measure_text(&prefix, &self.style)
+            };
+            let end = line.start + line.text.chars().count();
+
+            // The highlight goes under the glyphs.
+            if self.focused && !selection.is_collapsed() && selection.start() <= end && selection.end() >= line.start {
+                let from = x_of(selection.start().max(line.start));
+                let to = x_of(selection.end().min(end));
+                // A selection that runs on to the next line took in the break
+                // as well, shown as a sliver past the last glyph.
+                let tail = if selection.end() > end { line_height * 0.3 } else { 0.0 };
+                canvas.draw_rect(
+                    Rect::from_ltwh(from, top, (to - from + tail).max(1.0), line_height),
+                    self.selection_color,
+                );
+            }
+
+            if !line.text.is_empty() {
+                canvas.draw_text_run(
+                    &line.text,
+                    left,
+                    top + layout.baseline,
+                    &self.style,
+                    self.style.resolved_color(),
+                );
+            }
+
+            // Text an input method has not settled on yet is underlined, which
+            // is how every platform shows that it is still being worked out.
+            if let Some(composing) = self.composing {
+                let composing = composing.clamped(self.text.chars().count());
+                if !composing.is_empty() && composing.start <= end && composing.end >= line.start {
+                    let from = x_of(composing.start.max(line.start));
+                    let to = x_of(composing.end.min(end));
+                    canvas.draw_rect(
+                        Rect::from_ltwh(from, top + line_height - 2.0, (to - from).max(1.0), 1.5),
+                        self.style.resolved_color(),
+                    );
+                }
+            }
+        }
+
         // A caret is only drawn for a collapsed selection, as elsewhere.
-        if self.focused && self.selection.is_collapsed() {
-            let x = offset.dx + self.x_of(self.selection.extent) - scroll;
-            canvas.draw_rect(Rect::from_ltwh(x, offset.dy + 1.0, 2.0, line.line_height - 2.0), self.cursor_color);
+        if self.focused && selection.is_collapsed() {
+            let caret = self.position_of(selection.extent);
+            canvas.draw_rect(
+                Rect::from_ltwh(
+                    offset.dx + caret.dx - scroll.dx,
+                    offset.dy + caret.dy - scroll.dy + 1.0,
+                    2.0,
+                    line_height - 2.0,
+                ),
+                self.cursor_color,
+            );
         }
         canvas.pop_clip();
     }
@@ -724,7 +986,7 @@ impl RenderObject for RenderEditable {
         if !self.size.contains(position) {
             return false;
         }
-        result.add(self.focus_id, HitTarget::Text(self.index_at(position.dx), self.handlers.clone()));
+        result.add(self.focus_id, HitTarget::Text(self.index_at(position), self.handlers.clone()));
         result.add(self.focus_id, HitTarget::Focus);
         true
     }

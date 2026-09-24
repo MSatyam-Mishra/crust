@@ -197,6 +197,7 @@ Dart, or when the person asks for it. See
 | Question | File |
 |---|---|
 | Which widget, and what can it do? | [references/widgets.md](references/widgets.md) |
+| shadcn/ui, Material, Cupertino — which to import, and the shadcn API | [references/design-systems.md](references/design-systems.md) |
 | Animation, futures, HTTP, timers, navigation | [references/state-and-async.md](references/state-and-async.md) |
 | Android, iOS, web, desktop, assets, fonts, permissions | [references/platforms.md](references/platforms.md) |
 | Widget tests, pixels, debug tools, performance | [references/testing.md](references/testing.md) |
@@ -207,8 +208,8 @@ Dart, or when the person asks for it. See
 
 Complete, compiling programs live in [examples/](examples/): `counter.rs`,
 `list_and_scroll.rs`, `forms.rs`, `networking.rs`, `navigation.rs`,
-`animation.rs`. They are compiled by the repository's own checks, so they are
-current.
+`animation.rs`, `shadcn.rs`. They are compiled by the repository's own checks,
+so they are current.
 
 ## Finishing a change
 

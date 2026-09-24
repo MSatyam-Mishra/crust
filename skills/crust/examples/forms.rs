@@ -23,6 +23,7 @@ struct SignUpPage;
 struct SignUpPageState {
     email: TextEditingController,
     password: TextEditingController,
+    about: TextEditingController,
     newsletter: bool,
     dark: bool,
     /// What is wrong with the form, if anything, after a submit.
@@ -36,6 +37,7 @@ impl StatefulWidget for SignUpPage {
         SignUpPageState {
             email: TextEditingController::new(),
             password: TextEditingController::new(),
+            about: TextEditingController::new(),
             newsletter: true,
             dark: false,
             problem: None,
@@ -73,6 +75,15 @@ impl State for SignUpPageState {
                             .controller(self.password.clone())
                             .obscure_text(true)
                             .decoration(InputDecoration::new().label_text("Password")),
+                        SizedBox::new().height(12.0),
+                        // A text area: anything but `max_lines(Some(1))` and
+                        // the field wraps, grows, and takes a new line from
+                        // the Enter key instead of submitting.
+                        TextField::new()
+                            .controller(self.about.clone())
+                            .max_lines(None)
+                            .min_lines(3)
+                            .decoration(InputDecoration::new().label_text("About you")),
                         SizedBox::new().height(12.0),
                         ListTile::new()
                             .title(Text::new("Send me the newsletter"))

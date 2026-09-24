@@ -25,6 +25,11 @@ def crust_path() -> str:
     return str(ROOT / "crates" / "crust").replace("\\", "/")
 
 
+def shadcn_path() -> str:
+    """The design-system package, which the shadcn example is written against."""
+    return str(ROOT / "packages" / "ui" / "shadcn").replace("\\", "/")
+
+
 def prepare() -> list[pathlib.Path]:
     """Writes a crate whose binaries are the example files."""
     examples = sorted(EXAMPLES.glob("*.rs"))
@@ -43,7 +48,8 @@ def prepare() -> list[pathlib.Path]:
     (BUILD / "Cargo.toml").write_text(
         "# Written by tools/check-skill-examples.py.\n"
         '[package]\nname = "skill_examples"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n\n'
-        f'[dependencies]\ncrust = {{ path = "{crust_path()}" }}\n\n'
+        f'[dependencies]\ncrust = {{ path = "{crust_path()}" }}\n'
+        f'shadcn_ui = {{ path = "{shadcn_path()}" }}\n\n'
         "[workspace]\n",
         encoding="utf-8",
     )

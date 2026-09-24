@@ -237,6 +237,14 @@ impl WidgetTester {
         self.pump();
     }
 
+    /// Sends a key with Ctrl (Cmd on macOS) held — Ctrl+Home and the rest,
+    /// which [`WidgetTester::send_shortcut`] cannot reach because they are not
+    /// characters.
+    pub fn send_key_with_ctrl(&mut self, key: LogicalKey) {
+        self.pipeline.key(&KeyEvent { key, text: None, ctrl: true, shift: false, alt: false, meta: false });
+        self.pump();
+    }
+
     /// Sends Ctrl (Cmd on macOS) plus a character, such as `"c"` for copy.
     pub fn send_shortcut(&mut self, character: &str) {
         self.pipeline.key(&KeyEvent {

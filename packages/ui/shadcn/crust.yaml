@@ -1,0 +1,16 @@
+name: shadcn_ui
+description: "shadcn/ui for Crust: the same tokens, sizes and components, drawn by Crust's engine."
+
+# A package, not an app: it has lib/lib.rs and nothing to run.
+publish_to: 'none'
+
+version: 0.1.0
+
+environment:
+  rust: '>=1.80'
+
+dependencies:
+  crust:
+    sdk: crust
+
+dev_dependencies:

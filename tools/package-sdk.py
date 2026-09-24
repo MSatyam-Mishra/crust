@@ -28,7 +28,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # What a released SDK holds. Everything else — build outputs, the extensions,
 # the vendored theme, node_modules — stays behind.
-INCLUDE_DIRS = ["bin", "crates", "skills", "tools", "examples"]
+INCLUDE_DIRS = ["bin", "crates", "packages", "skills", "tools", "examples"]
 INCLUDE_FILES = [
     "README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE",
     "AGENTS.md", "CLAUDE.md", "Cargo.toml", "Cargo.lock", ".gitignore",
@@ -65,7 +65,16 @@ def build_cli() -> pathlib.Path:
 def wanted(path: pathlib.Path) -> bool:
     if any(part in SKIP_DIRS for part in path.parts):
         return False
-    return path.suffix not in SKIP_SUFFIXES
+    if path.suffix in SKIP_SUFFIXES:
+        return False
+    # `crust pkg get` writes a Cargo.toml full of absolute paths to wherever
+    # the SDK happened to be at the time. Building or testing a package before
+    # packaging leaves one behind; shipping it would point every install at a
+    # build machine. The manifest beside it is the real source, and the
+    # command regenerates the toml on first use.
+    if path.name in {"Cargo.toml", "Cargo.lock"} and (ROOT / path.parent / "crust.yaml").is_file():
+        return False
+    return True
 
 
 def stage(into: pathlib.Path, cli: pathlib.Path) -> pathlib.Path:

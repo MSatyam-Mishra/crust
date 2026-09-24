@@ -56,6 +56,24 @@ jobs:
       - name: Check the documented examples still compile
         run: python tools/check-skill-examples.py
 
+      # The design systems under packages/ are their own workspaces, so
+      # `cargo test --workspace` above does not reach them.
+      - name: Test the packages the SDK ships
+        shell: bash
+        run: |
+          cargo build --quiet -p crust_cli
+          crust="$PWD/target/debug/crust"
+          [ -x "$crust" ] || crust="$crust.exe"
+          for dir in packages/*/*/; do
+            [ -f "${dir}crust.yaml" ] || continue
+            echo "== $dir"
+            (cd "$dir" && "$crust" test)
+            if [ -f "${dir}example/crust.yaml" ]; then
+              echo "== ${dir}example"
+              (cd "${dir}example" && "$crust" test)
+            fi
+          done
+
       - name: Package the SDK
         run: python tools/package-sdk.py --out dist
 

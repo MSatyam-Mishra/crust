@@ -855,17 +855,82 @@ pub struct TextField {
     placeholder: String,
     text: Binding<String>,
     secure: bool,
+    /// `.vertical` lets the field grow downwards, as SwiftUI's `axis:` does.
+    axis: Axis,
+    /// `.lineLimit(n)`: how far it may grow before it scrolls inside itself.
+    line_limit: Option<usize>,
+    min_lines: usize,
 }
 
 impl TextField {
     pub fn new(placeholder: impl Into<String>, text: Binding<String>) -> Self {
-        TextField { placeholder: placeholder.into(), text, secure: false }
+        TextField {
+            placeholder: placeholder.into(),
+            text,
+            secure: false,
+            axis: Axis::Horizontal,
+            line_limit: None,
+            min_lines: 1,
+        }
     }
 
     /// Hides the input (`SecureField`).
     pub fn secure(mut self, secure: bool) -> Self {
         self.secure = secure;
         self
+    }
+
+    /// `TextField("Notes", text: $notes, axis: .vertical)`: the field wraps
+    /// and grows downwards instead of scrolling sideways.
+    pub fn axis(mut self, axis: Axis) -> Self {
+        self.axis = axis;
+        self
+    }
+
+    /// `.lineLimit(6)`: stop growing at this many lines and scroll inside.
+    pub fn line_limit(mut self, lines: usize) -> Self {
+        self.line_limit = Some(lines.max(1));
+        self
+    }
+
+    /// How tall it starts, in lines — the lower end of SwiftUI's `3...6`.
+    pub fn min_lines(mut self, lines: usize) -> Self {
+        self.min_lines = lines.max(1);
+        self
+    }
+}
+
+/// `TextEditor(text: $notes)`: a plain box of editable text, as tall as it is
+/// given and scrolling inside once the text is longer.
+pub struct TextEditor {
+    text: Binding<String>,
+    min_lines: usize,
+    line_limit: Option<usize>,
+}
+
+impl TextEditor {
+    pub fn new(text: Binding<String>) -> Self {
+        TextEditor { text, min_lines: 3, line_limit: None }
+    }
+
+    pub fn min_lines(mut self, lines: usize) -> Self {
+        self.min_lines = lines.max(1);
+        self
+    }
+
+    pub fn line_limit(mut self, lines: usize) -> Self {
+        self.line_limit = Some(lines.max(1));
+        self
+    }
+}
+
+impl StatelessWidget for TextEditor {
+    fn build(&self, _context: &mut BuildContext) -> Widget {
+        let mut field = TextField::new("", self.text.clone()).axis(Axis::Vertical).min_lines(self.min_lines);
+        if let Some(limit) = self.line_limit {
+            field = field.line_limit(limit);
+        }
+        field.into_widget()
     }
 }
 
@@ -901,6 +966,14 @@ impl State for TextFieldState {
             on_submitted: None,
             focus_id: None,
             selection_color: accent.with_opacity(0.35),
+            // A secure field is a password, which is one line whatever the
+            // axis says.
+            max_lines: if widget.secure || widget.axis == Axis::Horizontal {
+                Some(1)
+            } else {
+                widget.line_limit
+            },
+            min_lines: widget.min_lines,
         };
         MouseRegion::new(Align::new(Alignment::CENTER_LEFT, editable).height_factor(1.0))
             .cursor(MouseCursor::Text)

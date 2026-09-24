@@ -1,0 +1,7 @@
+# Build outputs
+/target
+/build
+
+# Generated from crust.yaml by `crust pkg get`
+/Cargo.toml
+/Cargo.lock

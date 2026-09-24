@@ -1,0 +1,19 @@
+name: shadcn_gallery
+description: "Every shadcn_ui component, in both themes."
+
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  rust: '>=1.80'
+
+dependencies:
+  crust:
+    sdk: crust
+  # `sdk: crust` also finds the packages the SDK ships, wherever they sit
+  # under its packages/ folder.
+  shadcn_ui:
+    sdk: crust
+
+dev_dependencies:

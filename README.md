@@ -889,6 +889,64 @@ needed), `Image` (`asset`, `network`, `file`, `memory`), `RawImage`,
 `Builder`, `FutureBuilder`, `MediaQuery`, `TextEditingController`,
 `RootBundle` (assets)
 
+## Design systems
+
+Material comes with the framework. The other design systems are packages the
+SDK ships, under [packages/ui](packages/ui) — depend on one by name and import
+it instead of `crust::material`:
+
+```yaml
+dependencies:
+  crust:
+    sdk: crust
+  shadcn_ui:
+    sdk: crust
+```
+
+`crust pkg add shadcn_ui` writes that for you. `sdk: crust` means "a package
+this SDK carries": the command looks for it under the SDK's `packages/`
+folder, the way `sdk: flutter` finds `flutter_test`.
+
+### shadcn_ui
+
+[shadcn/ui](https://ui.shadcn.com) — its tokens, its sizes and its components,
+drawn by Crust's own renderer. No web view, no CSS, no React: a button is 36
+logical pixels tall with 16 either side and an 8-pixel radius because that is
+what `h-9 px-4 rounded-md` compiles to.
+
+![shadcn_ui](packages/ui/shadcn/doc/gallery-light.png)
+
+```rust
+use shadcn_ui::*;
+
+Shadcn::light(Center::new(
+    Card::new(children![
+        CardHeader::new().title("Login").description("Enter your email to sign in."),
+        CardContent::new(children![
+            Input::new().label("Email").placeholder("m@example.com"),
+            Input::new().label("Password").password(),
+        ]),
+        CardFooter::new(children![Button::new("Sign in").block().on_pressed(sign_in)]).stretch(),
+    ])
+    .width(360.0),
+))
+```
+
+`Button`, `Input` (also exported as `TextField`), `Textarea`, `Label`,
+`Table`, `DataTable` (checkbox column, sortable headings, row actions),
+`Card`, `Badge`, `Alert`, `Separator`, `Checkbox`, `Switch`, `Tabs`,
+`Avatar`, `Progress` and `Skeleton`, in a light and a dark theme with shadcn's
+palette converted from oklch. The package re-exports the core widget set too, so
+`use shadcn_ui::*;` is the only import a file needs. See
+[packages/ui/shadcn](packages/ui/shadcn), and run the gallery with:
+
+```sh
+cd packages/ui/shadcn/example && crust run
+```
+
+[packages/ui/cupertino](packages/ui/cupertino) is planned and empty; its
+README says what it needs.
+
 ## Testing
 
 Widget tests drive the real engine (build, layout, paint, hit testing and
@@ -909,6 +967,37 @@ fn counter_increments() {
 
 The tester also supports `tap_text`, `enter_text`, `send_key`, `scroll_at`
 and `hover`. See [crates/crust/tests/widget_test.rs](crates/crust/tests/widget_test.rs).
+
+## Text areas
+
+A field is one line by default. `max_lines` is the whole difference between a
+text field and a text area:
+
+```rust
+TextField::new().controller(notes.clone())           // one line; Enter submits
+TextField::new().controller(notes.clone()).max_lines(None)          // grows
+TextField::new().controller(notes.clone()).max_lines(Some(6))       // to six
+TextField::new().controller(notes.clone()).min_lines(3)             // starts at three
+```
+
+Anything but `Some(1)` and the field wraps at its own width instead of
+scrolling sideways, Enter puts in a new line rather than submitting, the up and
+down arrows move the caret between lines keeping the column it was aiming for,
+Home and End go to the ends of the line the caret is on (Ctrl with them to the
+ends of the text), and pasting keeps the line breaks it was given. Selection,
+dragging and copying work across lines.
+
+`max_lines(None)` grows for as long as the text does; `max_lines(Some(n))`
+stops at `n` and scrolls inside to follow the caret.
+
+In the SwiftUI syntax it is the axis, as it is in SwiftUI:
+
+```rust
+TextField::new("Notes", notes.clone()).axis(Axis::Vertical).line_limit(6)
+TextEditor::new(notes.clone()).min_lines(3)
+```
+
+An obscured field is a password, so it stays one line whatever was asked for.
 
 ## Typing, and input methods
 

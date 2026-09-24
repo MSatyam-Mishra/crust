@@ -146,6 +146,51 @@ pub fn is_valid_package_name(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// Where a package the SDK ships lives, for `<name>: { sdk: crust }`.
+///
+/// The framework itself is `crates/crust`; everything else the SDK carries is
+/// under `packages/`, the way Flutter keeps `flutter_test` beside `flutter`.
+/// The folder does not have to be called what the package is — `shadcn_ui`
+/// lives in `packages/ui/shadcn` — so the manifests are what is matched.
+pub fn sdk_package_path(name: &str) -> Option<PathBuf> {
+    let framework = sdk_path()?;
+    if name == "crust" {
+        return Some(framework);
+    }
+    // crates/crust -> crates -> the SDK root.
+    let root = framework.parent()?.parent()?;
+    find_sdk_package(&root.join("packages"), name, 3)
+}
+
+/// Looks for a package called `name` under `dir`, no deeper than `depth`.
+fn find_sdk_package(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
+    if depth == 0 || !dir.is_dir() {
+        return None;
+    }
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for entry in &entries {
+        if !entry.is_dir() {
+            continue;
+        }
+        let manifest = entry.join(MANIFEST);
+        if manifest.is_file() {
+            let named = std::fs::read_to_string(&manifest)
+                .ok()
+                .and_then(|text| serde_yaml::from_str::<Manifest>(&text).ok())
+                .map(|spec| spec.name == name)
+                .unwrap_or(false);
+            if named {
+                return Some(strip_verbatim(entry.canonicalize().ok()?));
+            }
+        }
+        if let Some(found) = find_sdk_package(entry, name, depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// Where the Crust framework itself lives, for `crust: { sdk: crust }` dependencies.
 pub fn sdk_path() -> Option<PathBuf> {
     for candidate in sdk_candidates() {
@@ -234,9 +279,17 @@ fn dependency_to_toml(name: &str, value: &Value, base: Option<&Path>) -> Result<
         if sdk.as_str() != Some("crust") {
             bail!("dependency '{name}': unknown sdk '{}' (only `sdk: crust` is supported)", scalar_to_string(sdk).unwrap_or_default());
         }
-        match sdk_path() {
+        match sdk_package_path(name) {
             Some(p) => fields.push(format!("path = {}", toml_path(&p))),
-            None => fields.push(format!("version = {}", toml_str(concat!("^", env!("CARGO_PKG_VERSION"))))),
+            // Without an SDK beside it, only the framework has a published
+            // version to fall back on; a package that ships with the SDK has
+            // to come from the SDK.
+            None if name == "crust" => {
+                fields.push(format!("version = {}", toml_str(concat!("^", env!("CARGO_PKG_VERSION")))))
+            }
+            None => bail!(
+                "dependency '{name}': `sdk: crust` means a package the SDK ships, and no '{name}' was                  found under its packages/ folder. Check the spelling, or point at it with `path:`."
+            ),
         }
     }
     if let Some(v) = get("version").and_then(scalar_to_string) {
@@ -462,6 +515,34 @@ mod tests {
         assert!(m.contains("serde = { version = \"^1.0\", features = [\"derive\"] }"));
         assert!(m.contains("local = { path = \"../local\" }"));
         assert!(m.contains("path = \"lib/main.rs\""));
+    }
+
+    #[test]
+    fn sdk_packages_are_found_by_the_name_in_their_manifest() {
+        // `packages/ui/shadcn` holds a package called `shadcn_ui`: the folder
+        // is not what the package is called, so the manifests decide.
+        let found = sdk_package_path("shadcn_ui").expect("shadcn_ui ships with this SDK");
+        assert!(found.join(MANIFEST).is_file(), "{}", found.display());
+        assert!(found.ends_with("shadcn"), "{}", found.display());
+
+        // The framework itself is not under packages/.
+        assert_eq!(sdk_package_path("crust"), sdk_path());
+
+        // And a name nothing answers to is not silently turned into a version.
+        assert!(sdk_package_path("no_such_package").is_none());
+        let spec: Manifest = serde_yaml::from_str(
+            "name: demo
+version: 0.1.0
+dependencies:
+  no_such_package:
+    sdk: crust
+dev_dependencies:
+",
+        )
+        .unwrap();
+        let error = generate_manifest(&spec, Target::Desktop { windows_resources: false, root: None })
+            .expect_err("an unknown SDK package is an error, not a guess");
+        assert!(error.to_string().contains("no_such_package"), "{error}");
     }
 
     #[test]
