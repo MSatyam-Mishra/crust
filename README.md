@@ -10,10 +10,82 @@ apps look identical on every platform.
 
 ## Write UI in the syntax you like
 
-The same engine and widgets can be written three ways, and you can mix them
-freely, even within one file.
+Crust is Rust, so the first way to write a screen is plain Rust: builders,
+`impl State`, no macros. On top of that sit two macros, `flutter!` and
+`swift!`, which expand at compile time to exactly these calls — so pick
+whichever reads best, and mix them freely, even within one file.
 
-**Flutter syntax** (`flutter!`), the default:
+**Plain Rust** (builders, no macros):
+
+```rust
+use crust::material::*;
+
+#[crust::main]
+fn main() {
+    run_app(MyApp);
+}
+
+struct MyApp;
+
+impl StatelessWidget for MyApp {
+    fn build(&self, _context: &mut BuildContext) -> Widget {
+        MaterialApp::new()
+            .title("Crust Demo")
+            .theme(ThemeData::new().color_scheme(ColorScheme::from_seed(Colors::DEEP_PURPLE)))
+            .home(MyHomePage { title: "Crust Demo Home Page".into() })
+            .into_widget()
+    }
+}
+
+struct MyHomePage {
+    title: String,
+}
+
+impl StatefulWidget for MyHomePage {
+    type State = MyHomePageState;
+
+    fn create_state(&self) -> MyHomePageState {
+        MyHomePageState { counter: 0 }
+    }
+}
+
+struct MyHomePageState {
+    counter: i32,
+}
+
+impl State for MyHomePageState {
+    type Widget = MyHomePage;
+
+    // Runs again every time `set_state` is called.
+    fn build(&self, context: &mut StateContext<Self>) -> Widget {
+        let theme = Theme::of(context);
+
+        Scaffold::new()
+            .app_bar(
+                AppBar::new()
+                    .background_color(theme.color_scheme.inverse_primary)
+                    .title(Text::new(&context.widget().title)),
+            )
+            .body(Center::new(
+                Column::new(children![
+                    Text::new("You have pushed the button this many times:"),
+                    Text::new(self.counter.to_string()).style(theme.text_theme.headline_medium),
+                ])
+                .main_axis_alignment(MainAxisAlignment::Center),
+            ))
+            .floating_action_button(
+                FloatingActionButton::new(Icon::new(Icons::ADD))
+                    .on_pressed(context.set_state(|state| state.counter += 1)),
+            )
+            .into_widget()
+    }
+}
+```
+
+The same `build` body, in the other two syntaxes — everything around it stays
+exactly as above.
+
+**Flutter syntax** (`flutter!`), what `crust create` writes by default:
 
 ```rust
 use crust::material::*;
@@ -80,27 +152,9 @@ impl State for ContentViewState {
 }
 ```
 
-**Plain Rust** (builders, no macros):
-
-```rust
-use crust::material::*;
-
-Scaffold::new()
-    .app_bar(AppBar::new().title(Text::new(&context.widget().title)))
-    .body(Center::new(Column::new(children![
-        Text::new("You have pushed the button this many times:"),
-        Text::new(self.counter.to_string()).style(theme.text_theme.headline_medium),
-    ])))
-    .floating_action_button(
-        FloatingActionButton::new(Icon::new(Icons::ADD))
-            .on_pressed(context.set_state(|s| s.counter += 1)),
-    )
-    .into_widget()
-```
-
-The macros run at compile time and expand to the plain-Rust calls, so every
-style is fully type-checked and has zero runtime cost. Pick a syntax per
-project with `crust create my_app --syntax flutter|swift|rust`.
+The macros run at compile time and expand to the plain-Rust calls above, so
+every style is fully type-checked and has zero runtime cost. Pick a syntax per
+project with `crust create my_app --syntax rust|flutter|swift`.
 
 ### Flutter syntax rules
 
@@ -541,6 +595,27 @@ crust:
 |                            | `crust rust install\|update` | Put Crust's own Rust in the SDK, or update it      |
 |                            | `crust icons image.png`      | Generate every platform's app icons                |
 |                            | `crust completion <shell>`   | Shell completions                                  |
+
+## For AI agents
+
+[skills/](skills/) is what an agent needs in order to write Crust that
+compiles: [`skills/crust/SKILL.md`](skills/crust/SKILL.md) carries the model, a
+complete app and the rules that are easy to get wrong, with reference files
+beside it for widgets, state and async, the platforms, testing, the CLI, the
+`flutter!` and `swift!` macros, porting from Flutter, and troubleshooting.
+
+It is plain Markdown in the [Agent Skills](https://code.claude.com/docs/en/skills)
+format, so anything that reads files can use it. Claude Code, Codex, Cursor and
+Copilot each find it through a file of their own — `CLAUDE.md`, `AGENTS.md`,
+`.cursor/rules/crust.mdc`, `.github/copilot-instructions.md` — all of which say
+the same thing: read the skill.
+
+Every program the skill shows is compiled against this framework, so what an
+agent copies is what the compiler accepts:
+
+```sh
+python tools/check-skill-examples.py
+```
 
 ## VS Code extension
 

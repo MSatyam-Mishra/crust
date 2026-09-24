@@ -1,0 +1,24 @@
+---
+description: Writing Crust — the Flutter-style UI framework for Rust (crust.yaml, crust run, StatefulWidget/State, flutter!/swift!)
+globs: ["**/*.rs", "**/crust.yaml"]
+alwaysApply: false
+---
+
+Crust is a Flutter-style UI framework for Rust. Before writing Crust code, read
+`skills/crust/SKILL.md` in this repository: it has the model, a complete app,
+and the rules that are easy to get wrong. The reference files next to it cover
+widgets, state and async, platforms, testing, the CLI, the `flutter!` and
+`swift!` macros, porting from Flutter, and troubleshooting.
+
+The four that trip everyone up:
+
+- `crust.yaml` is the manifest; `Cargo.toml` is generated from it. Add
+  dependencies with `crust pkg add <crate>`, never by editing Cargo.toml.
+- A `build` returns `Widget`, so end the chain with `.into_widget()`, and use
+  `children![...]` for lists of children.
+- Change state with `context.set_state(|state| ...)`; outside `build`, take
+  `context.state_handle()` first.
+- `crust::time::Instant`, never `std::time::Instant` — the std one panics in a
+  browser. Same for `crust::debug_print!` instead of `println!`.
+
+Check work with `crust analyze`, `crust test`, then `crust run`.
