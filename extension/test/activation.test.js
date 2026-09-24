@@ -216,8 +216,8 @@ test('activation registers every contributed command', async () => {
   assert.equal(resolved.request, 'launch');
   assert.equal(resolved.cwd, project);
   assert.equal(resolved.deviceId, 'desktop');
-  // The CLI path doesn't exist, so the user is told how to install it.
-  assert.ok(mock.shown.errors.some((e) => /crust CLI was not found/.test(e)));
+  // The CLI path doesn't exist, so the user is offered a way to get one.
+  assert.ok(mock.shown.errors.some((e) => /crust command was not found/.test(e)));
   ext.deactivate();
   fs.rmSync(project, { recursive: true, force: true });
 });

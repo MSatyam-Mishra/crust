@@ -11,3 +11,6 @@ bin/cache/
 
 # Release archives from tools/package-sdk.py.
 dist/
+
+# npm installs these; they are not part of the SDK.
+node_modules/

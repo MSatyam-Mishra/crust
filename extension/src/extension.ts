@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { crustExecutable, crustInstalled, disposeTerminals, runCli, runInTerminal } from './cli';
+import { installSdk, locateSdk, offerToInstall } from './sdk';
 import { CrustDebugAdapterFactory, CrustDebugConfigurationProvider, CrustLaunchConfig, DEBUG_TYPE } from './debug';
 import {
   AnalyzerDiagnostic,
@@ -122,10 +123,23 @@ function ensureCli(): boolean {
   }
   void vscode.window
     .showErrorMessage(
-      `The crust CLI was not found (${crustExecutable()}). Install it with \`cargo install --path crates/crust_cli\` from the Crust repository, or set "crust.cliPath".`,
+      `The crust command was not found (${crustExecutable()}). Install the SDK, point at one you already have, or set "crust.cliPath" by hand.`,
+      'Install Crust',
+      'Locate SDK',
       'Open Settings',
     )
-    .then((c) => c && vscode.commands.executeCommand('workbench.action.openSettings', 'crust.cliPath'));
+    .then((choice) => {
+      if (choice === 'Install Crust') {
+        return installSdk(output);
+      }
+      if (choice === 'Locate SDK') {
+        return locateSdk();
+      }
+      if (choice === 'Open Settings') {
+        return vscode.commands.executeCommand('workbench.action.openSettings', 'crust.cliPath');
+      }
+      return undefined;
+    });
   return false;
 }
 
@@ -740,6 +754,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   register('crust.clean', projectCommand((project) => runWithProgress('Cleaning...', ['clean'], project)));
   register('crust.doctor', () => runWithProgress('Running crust doctor...', ['doctor'], undefined, true));
   register('crust.upgradeSdk', () => runInTerminal(['upgrade'], process.cwd()));
+  register('crust.installSdk', () => offerToInstall(ctx, output, true));
 
   ctx.subscriptions.push(
     vscode.debug.registerDebugConfigurationProvider(
@@ -804,6 +819,12 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   await refreshProjectContext();
   void refreshDevices().then(() => codeLens.refresh());
   void prepareRustProjects();
+
+  // Nothing here works without the SDK, so offer to fetch it — once, the way
+  // the Flutter extension does, with `Crust: Install SDK...` to ask again.
+  if (!crustInstalled()) {
+    void offerToInstall(ctx, output);
+  }
 
   // Open lib/main.rs of a project we just created (the window reloaded).
   const justCreated = ctx.globalState.get<string>(OPEN_MAIN_KEY);

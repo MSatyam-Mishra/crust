@@ -34,14 +34,32 @@ darker, and a matching set of file icons. Install it, then `Ctrl+K Ctrl+T` →
 
 ## Requirements
 
-Rust support comes from [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer), which VS Code installs with this extension.
+**The SDK.** If the extension cannot find `crust`, it offers to install it the
+first time it wakes up — the same offer the Flutter extension makes — and
+`Crust: Install SDK...` makes it again whenever you want:
 
-The `crust` CLI must be on your PATH, in `~/.cargo/bin`, or set with `crust.cliPath`:
+* **Install Crust** clones the SDK into a folder you choose, lets its launcher
+  build the `crust` command (installing Rust first if the machine has none),
+  and points `crust.cliPath` at it. It then offers to copy the one line that
+  puts `crust` on your `PATH` for terminals too.
+* **Locate SDK** points at one you already have — any folder with `bin/` and
+  `crates/crust` in it.
+* **Download** opens the [releases](https://github.com/MSatyam-Mishra/crust/releases)
+  page, for the archive rather than a clone.
+
+Declining is remembered, so the offer is made once and not again.
+
+However it gets there, the `crust` command has to be on your `PATH`, in
+`~/.cargo/bin`, or named by `crust.cliPath`. By hand:
 
 ```sh
 cargo install --path crates/crust_cli   # from the Crust repository
 crust doctor
 ```
+
+Rust support itself comes from
+[rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer),
+which VS Code installs alongside this extension.
 
 ## Settings
 

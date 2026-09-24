@@ -35,7 +35,8 @@
     "onLanguage:rust",
     "onDebugResolve:crust",
     "onDebugDynamicConfigurations:crust",
-    "onDebugInitialConfigurations"
+    "onDebugInitialConfigurations",
+    "onStartupFinished"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -211,6 +212,11 @@
       {
         "command": "crust.doctor",
         "title": "Run Crust Doctor",
+        "category": "Crust"
+      },
+      {
+        "command": "crust.installSdk",
+        "title": "Install SDK...",
         "category": "Crust"
       },
       {

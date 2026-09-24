@@ -2,6 +2,12 @@
 
 ## 0.3.0
 
+- **The extension offers to install Crust** when it cannot find it, rather than
+  telling you to go and do it: clone the SDK into a folder of your choosing,
+  build the command, set `crust.cliPath`, and hand over the line that puts it
+  on your `PATH`. `Crust: Install SDK...` asks again at any time, and
+  **Locate SDK** points at one you already have.
+
 - **A project's manifest is now `crust.yaml`**, not `pubspec.yaml`, and the
   command that edits it is `crust pkg` (`get`, `add`, `remove`, `upgrade`,
   `outdated`, `deps`). `crust pub` still works as an alias, and a project that
