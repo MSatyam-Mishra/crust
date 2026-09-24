@@ -202,10 +202,25 @@ Rust expression, `vec![]` or `format!`, passes through unchanged.
 ## Getting started
 
 Crust comes with the compiler it builds with, the way Flutter comes with Dart.
-Clone it, put its `bin` folder on your `PATH`, and that is the install:
+Unpack it, put its `bin` folder on your `PATH`, and that is the install —
+nothing is copied anywhere else on the machine.
+
+**Download** the archive for your system from
+[Releases](https://github.com/MSatyam-Mishra/crust/releases):
+
+| System | Archive | Unpack with |
+|---|---|---|
+| Windows | `crust_windows_<version>.zip` | Explorer, or `Expand-Archive crust_windows_<version>.zip -DestinationPath C:\dev` |
+| macOS | `crust_macos_<version>.zip` | `unzip crust_macos_<version>.zip -d ~/dev` |
+| Linux | `crust_linux_<version>.tar.xz` | `tar -xJf crust_linux_<version>.tar.xz -C ~/dev` |
+
+Each one unpacks to a single `crust/` folder, about 3 MB, with the `crust`
+command already built inside it.
+
+**Or clone it**, which works the same way — the first command builds the tool:
 
 ```sh
-git clone https://github.com/crust-ui/crust.git
+git clone https://github.com/MSatyam-Mishra/crust.git
 ```
 
 **The folder to add to `PATH` is the SDK's `bin`** — the one holding `crust`
@@ -226,6 +241,10 @@ export PATH="$PATH:/path/to/crust/bin"
 [Environment]::SetEnvironmentVariable(
     "Path", $env:Path + ";C:\path\to\crust\bin", "User")
 ```
+
+Then open a new terminal, so it picks the change up. On fish:
+`fish_add_path /path/to/crust/bin`. On macOS and Linux, if the launcher is not
+executable after unpacking: `chmod +x /path/to/crust/bin/crust`.
 
 Then:
 
@@ -595,6 +614,28 @@ crust:
 |                            | `crust rust install\|update` | Put Crust's own Rust in the SDK, or update it      |
 |                            | `crust icons image.png`      | Generate every platform's app icons                |
 |                            | `crust completion <shell>`   | Shell completions                                  |
+
+## Cutting a release
+
+```sh
+python tools/package-sdk.py          # the archive for this platform, into dist/
+```
+
+It builds the `crust` command, lays the SDK out as it will be unpacked —
+`bin/`, `crates/`, `skills/`, `examples/`, the licences, `INSTALL.md` — and
+writes `crust_<system>_<version>.zip` (or `.tar.xz` on Linux) with the command
+already built inside, so the first thing a downloader runs is instant. About
+3 MB.
+
+The binary in each archive is built on the platform it is for, so all three
+come from [.github/workflows/release.yml](.github/workflows/release.yml):
+push a tag and Windows, macOS and Linux runners each test, check the
+documented examples, package, and attach their archive with a checksum to the
+GitHub release.
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
 
 ## For AI agents
 
@@ -1232,9 +1273,11 @@ answer.
 * **Render objects** follow Flutter's box protocol: constraints go down, sizes
   come up, parents position children.
 * **The engine** rasterizes with [tiny-skia] (anti-aliased vector paths) and
-  [fontdue] (glyphs). Windows come from [winit], and pixels reach the screen
-  through [softbuffer]. All drawing goes through `Canvas`, so a GPU backend
-  (wgpu/Vello) can be swapped in without touching widgets.
+  its own glyph blending over outlines from [ttf-parser], shaped by
+  [rustybuzz]. Windows come from [winit]; pixels reach the screen through
+  [softbuffer] on the desktop, and straight into the window's own buffer on
+  Android and in a browser. All drawing goes through `Canvas`, so a GPU
+  backend (wgpu/Vello) can be swapped in without touching widgets.
 
 ```
 crates/
@@ -1418,9 +1461,10 @@ animation, a video, an incoming network response); an idle window costs nothing.
 
 Crust paints every pixel itself, through one of two backends.
 
-**CPU (default).** A software rasterizer ([tiny-skia] and [fontdue]) drawing
-into a pixel buffer that is blitted to the window with [softbuffer]. It needs no
-drivers and works everywhere, including virtual machines and old hardware.
+**CPU (default).** A software rasterizer ([tiny-skia], plus Crust's own glyph
+blending) drawing into a pixel buffer that goes to the window through
+[softbuffer]. It needs no drivers and works everywhere, including virtual
+machines and old hardware.
 
 **GPU (opt-in).** The same painting calls are recorded into a display list and
 replayed into a [Vello](https://github.com/linebender/vello) scene, so shapes,
@@ -1541,6 +1585,84 @@ The clipboard is the real system one on desktop and on Android (through
 `ClipboardManager`). Under `WidgetTester` it is kept inside the process, so
 running tests never reads or overwrites the clipboard of whoever runs them.
 
+## Built with
+
+Crust has no framework underneath it — it draws and lays out everything itself
+— but it stands on a short list of libraries that each do one thing well.
+
+### The engine ([crates/crust](crates/crust))
+
+| Package | What it does here |
+|---|---|
+| [winit](https://crates.io/crates/winit) | windows, events, keyboard, pointers and touch, on every platform |
+| [softbuffer](https://crates.io/crates/softbuffer) | handing a finished frame to a desktop window |
+| [tiny-skia](https://crates.io/crates/tiny-skia) | the software rasterizer: anti-aliased paths, fills, strokes, clips |
+| [rustybuzz](https://crates.io/crates/rustybuzz) | text shaping — kerning, ligatures, joining, reordering (HarfBuzz, in Rust) |
+| [ttf-parser](https://crates.io/crates/ttf-parser) | reading fonts: metrics, outlines, and the colour tables emoji come in |
+| [unicode-bidi](https://crates.io/crates/unicode-bidi) | putting right-to-left and mixed text in visual order |
+| [unicode-linebreak](https://crates.io/crates/unicode-linebreak) | where a line is allowed to break |
+| [image](https://crates.io/crates/image) | decoding PNG, JPEG, GIF, WebP and BMP |
+| [accesskit](https://crates.io/crates/accesskit) · [accesskit_winit](https://crates.io/crates/accesskit_winit) | the semantics tree, and handing it to each platform's screen reader |
+| [web-time](https://crates.io/crates/web-time) | a clock that also works in a browser, behind `crust::time` |
+| [serde](https://crates.io/crates/serde) · [serde_json](https://crates.io/crates/serde_json) | JSON, and the state that survives a hot reload |
+| [percent-encoding](https://crates.io/crates/percent-encoding) | query strings and form bodies |
+| [ureq](https://crates.io/crates/ureq) | the HTTP that `Dio` is built on (desktop and Android) |
+| [rfd](https://crates.io/crates/rfd) | the platform's own file and folder pickers |
+| [arboard](https://crates.io/crates/arboard) | the system clipboard |
+
+**The optional GPU backend** (`renderer: gpu`):
+[vello](https://crates.io/crates/vello) for compute-shader rasterizing,
+[wgpu](https://crates.io/crates/wgpu) for the graphics API underneath it, and
+[pollster](https://crates.io/crates/pollster) to wait for its setup.
+
+**Per platform:** [wasm-bindgen](https://crates.io/crates/wasm-bindgen),
+[web-sys](https://crates.io/crates/web-sys),
+[console_error_panic_hook](https://crates.io/crates/console_error_panic_hook)
+and [getrandom](https://crates.io/crates/getrandom) in a browser;
+[jni](https://crates.io/crates/jni) for talking to Android's Java side;
+[windows-sys](https://crates.io/crates/windows-sys) for UI Automation on
+Windows.
+
+### The macros ([crates/crust_macros](crates/crust_macros))
+
+| Package | What it does here |
+|---|---|
+| [syn](https://crates.io/crates/syn) · [proc-macro2](https://crates.io/crates/proc-macro2) | reading the tokens inside `flutter! { }` and `swift! { }` |
+| [serde_yaml](https://crates.io/crates/serde_yaml) | reading `crust.yaml` at compile time, to compile the fonts in |
+
+### The command ([crates/crust_cli](crates/crust_cli))
+
+| Package | What it does here |
+|---|---|
+| [clap](https://crates.io/crates/clap) · [clap_complete](https://crates.io/crates/clap_complete) | the commands, their flags, and shell completions |
+| [anyhow](https://crates.io/crates/anyhow) | errors with the context that makes them readable |
+| [serde_yaml](https://crates.io/crates/serde_yaml) · [serde](https://crates.io/crates/serde) · [serde_json](https://crates.io/crates/serde_json) | `crust.yaml`, and `--machine` output for tooling |
+| [zip](https://crates.io/crates/zip) | building the `.apks` set for Google Play |
+| [tiny-skia](https://crates.io/crates/tiny-skia) | resizing one PNG into every platform's app icons |
+
+### The VS Code extension ([extension](extension), [extension-themes](extension-themes))
+
+| Package | What it does here |
+|---|---|
+| [typescript](https://www.npmjs.com/package/typescript) · [@types/vscode](https://www.npmjs.com/package/@types/vscode) · [@types/node](https://www.npmjs.com/package/@types/node) | the extension itself |
+| [vscode-textmate](https://www.npmjs.com/package/vscode-textmate) · [vscode-oniguruma](https://www.npmjs.com/package/vscode-oniguruma) | tokenizing Crust code in the grammar tests, with VS Code's own engine |
+| [@vscode/vsce](https://www.npmjs.com/package/@vscode/vsce) | packaging and publishing to the Marketplace |
+| [ovsx](https://www.npmjs.com/package/ovsx) | publishing to [Open VSX](https://open-vsx.org) |
+| [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer) | installed alongside it, for everything Rust |
+
+The colour theme is derived from
+[Sweet Dracula](https://github.com/PROxZIMA/sweet-dracula) by PROxZIMA, itself
+a fork of [Dracula](https://draculatheme.com) — both MIT, both credited in
+[extension-themes/README.md](extension-themes/README.md).
+
+### Underneath all of it
+
+[Rust](https://www.rust-lang.org) and [Cargo](https://doc.rust-lang.org/cargo/),
+with [rustup](https://rustup.rs) fetching the toolchain the SDK carries. The
+ideas — widgets, `setState`, the element tree, `pubspec`-style manifests — come
+from [Flutter](https://flutter.dev) and [SwiftUI](https://developer.apple.com/xcode/swiftui/);
+none of their code does.
+
 ## Status and roadmap
 
 Crust is an early prototype. Works today: **Windows, macOS and Linux desktop,
@@ -1581,7 +1703,7 @@ Next steps, roughly in order:
       Windows, macOS and Linux through AccessKit (Android not yet)
 
 [tiny-skia]: https://github.com/RazrFalcon/tiny-skia
-[fontdue]: https://github.com/mooman219/fontdue
+[ttf-parser]: https://github.com/harfbuzz/ttf-parser
 [winit]: https://github.com/rust-windowing/winit
 [softbuffer]: https://github.com/rust-windowing/softbuffer
 [rustybuzz]: https://github.com/harfbuzz/rustybuzz

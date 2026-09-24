@@ -8,3 +8,6 @@ examples/*/.crust/
 
 # The toolchain and tool the launcher keeps for itself.
 bin/cache/
+
+# Release archives from tools/package-sdk.py.
+dist/

@@ -41,13 +41,15 @@ else
 fi
 
 # --- the tool itself --------------------------------------------------------
+# Windows shells (Git Bash, MSYS) run this script but build an .exe.
 CLI="$SDK/bin/cache/crust"
+[ -x "$CLI.exe" ] && CLI="$CLI.exe"
 NEWEST="$(find "$SDK/crates/crust_cli/src" "$SDK/crates/crust_cli/Cargo.toml" -type f -newer "$CLI" -print -quit 2>/dev/null || true)"
 if [ ! -x "$CLI" ] || [ -n "$NEWEST" ]; then
     echo "Building the crust tool..." >&2
     "$CARGO" build --release --manifest-path "$SDK/Cargo.toml" -p crust_cli >&2
     mkdir -p "$CACHE"
-    cp "$SDK/target/release/crust" "$CLI"
+    cp "$SDK/target/release/crust$([ -f "$SDK/target/release/crust.exe" ] && echo .exe)" "$CLI"
 fi
 
 export CRUST_SDK="${CRUST_SDK:-$SDK/crates/crust}"

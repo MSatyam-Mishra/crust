@@ -148,12 +148,37 @@ pub fn is_valid_package_name(name: &str) -> bool {
 
 /// Where the Crust framework itself lives, for `crust: { sdk: crust }` dependencies.
 pub fn sdk_path() -> Option<PathBuf> {
-    let candidate = match std::env::var("CRUST_SDK") {
-        Ok(p) => PathBuf::from(p),
-        Err(_) => Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("crust"),
-    };
-    let canonical = candidate.canonicalize().ok()?;
-    Some(strip_verbatim(canonical))
+    for candidate in sdk_candidates() {
+        if let Ok(canonical) = candidate.canonicalize() {
+            if canonical.join("Cargo.toml").is_file() {
+                return Some(strip_verbatim(canonical));
+            }
+        }
+    }
+    None
+}
+
+/// Where the framework might be, best first.
+fn sdk_candidates() -> Vec<PathBuf> {
+    // Said outright, by the launcher or by hand.
+    if let Ok(path) = std::env::var("CRUST_SDK") {
+        return vec![PathBuf::from(path)];
+    }
+    let mut candidates = Vec::new();
+    // Beside this executable: a downloaded SDK holds the command in
+    // `bin/cache/`, and the framework in `crates/crust`, so the same folder
+    // works wherever it was unpacked.
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir = exe.parent().map(Path::to_path_buf);
+        for _ in 0..4 {
+            let Some(here) = dir else { break };
+            candidates.push(here.join("crates").join("crust"));
+            dir = here.parent().map(Path::to_path_buf);
+        }
+    }
+    // Where it was built, which is where a `cargo install`ed command finds it.
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("crust"));
+    candidates
 }
 
 /// Windows `canonicalize` returns `\\?\C:\...`; Cargo prefers plain paths.

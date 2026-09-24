@@ -7,4 +7,4 @@ exclude = ["examples"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/your-org/crust"
+repository = "https://github.com/MSatyam-Mishra/crust"
