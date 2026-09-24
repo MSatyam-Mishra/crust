@@ -35,6 +35,15 @@ pub struct Manifest {
     pub description: Option<String>,
     pub version: Option<String>,
     pub publish_to: Option<String>,
+    /// Where the source lives. Needed to publish to crustpack.store, and
+    /// written into the generated Cargo.toml when it is there.
+    pub repository: Option<String>,
+    pub homepage: Option<String>,
+    /// SPDX, as the LICENSE file says: `MIT`, `MIT OR Apache-2.0`.
+    pub license: Option<String>,
+    /// Words people would search crustpack.store for.
+    #[serde(default)]
+    pub topics: Option<Vec<String>>,
     #[serde(default)]
     pub environment: Option<BTreeMap<String, String>>,
     #[serde(default)]
@@ -98,6 +107,18 @@ pub struct SigningSection {
     /// Path to the keystore, relative to the project.
     pub keystore: String,
     pub alias: String,
+}
+
+/// How a `sdk: crust` dependency is written into the generated Cargo.toml.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SdkSource {
+    /// A path into the SDK beside this command. What every local build uses,
+    /// and what makes the file unusable anywhere else — the path is absolute.
+    Local,
+    /// The framework's own repository at this version. A manifest written
+    /// this way works on a machine that has never seen this SDK, which is
+    /// what a package published to crustpack.store has to commit.
+    Published,
 }
 
 /// Which kind of Cargo manifest to generate.
@@ -262,7 +283,7 @@ fn scalar_to_string(v: &Value) -> Option<String> {
     }
 }
 
-fn dependency_to_toml(name: &str, value: &Value, base: Option<&Path>) -> Result<String> {
+fn dependency_to_toml(name: &str, value: &Value, base: Option<&Path>, source: SdkSource) -> Result<String> {
     let map = match value {
         Value::Null => return Ok("\"*\"".into()),
         Value::Mapping(m) => m,
@@ -278,6 +299,18 @@ fn dependency_to_toml(name: &str, value: &Value, base: Option<&Path>) -> Result<
     if let Some(sdk) = get("sdk") {
         if sdk.as_str() != Some("crust") {
             bail!("dependency '{name}': unknown sdk '{}' (only `sdk: crust` is supported)", scalar_to_string(sdk).unwrap_or_default());
+        }
+        if source == SdkSource::Published {
+            // A path to this machine is no use to anyone who clones the
+            // package, so the framework comes from its own repository.
+            if name != "crust" {
+                bail!(
+                    "dependency '{name}': a package published to crustpack.store cannot depend on another                      package that ships inside the SDK. Cargo can only reach the framework itself from a                      git URL, so '{name}' would not build for anyone who installed your package. Depend on                      it with `git:` instead, or fold what you need from it into your own package."
+                );
+            }
+            fields.push(format!("git = {}", toml_str(&format!("{}.git", env!("CARGO_PKG_REPOSITORY").trim_end_matches(".git")))));
+            fields.push(format!("tag = {}", toml_str(&format!("v{}", env!("CARGO_PKG_VERSION")))));
+            return Ok(format!("{{ {} }}", fields.join(", ")));
         }
         match sdk_package_path(name) {
             Some(p) => fields.push(format!("path = {}", toml_path(&p))),
@@ -340,11 +373,12 @@ fn dependency_section(
     deps: &Option<BTreeMap<String, Value>>,
     base: Option<&Path>,
     features: &[&str],
+    source: SdkSource,
 ) -> Result<String> {
     let mut out = format!("[{title}]\n");
     if let Some(deps) = deps {
         for (name, value) in deps {
-            let mut entry = dependency_to_toml(name, value, base)?;
+            let mut entry = dependency_to_toml(name, value, base, source)?;
             // `crust: renderer: gpu` turns on the framework's GPU backend.
             if name == "crust" && !features.is_empty() {
                 let list = features.iter().map(|f| toml_str(f)).collect::<Vec<_>>().join(", ");
@@ -356,8 +390,14 @@ fn dependency_section(
     Ok(out)
 }
 
-/// Produces the contents of the generated `Cargo.toml`.
+/// Produces the contents of the generated `Cargo.toml` for a local build.
 pub fn generate_manifest(spec: &Manifest, target: Target) -> Result<String> {
+    generate_manifest_from(spec, target, SdkSource::Local)
+}
+
+/// The same, saying where `sdk: crust` dependencies come from. A package
+/// about to be published commits the [`SdkSource::Published`] version.
+pub fn generate_manifest_from(spec: &Manifest, target: Target, source: SdkSource) -> Result<String> {
     let mut out = String::new();
     out.push_str("# GENERATED FILE - DO NOT EDIT.\n");
     out.push_str("# Produced by `crust pkg get` from crust.yaml. Edit crust.yaml instead.\n\n");
@@ -367,6 +407,13 @@ pub fn generate_manifest(spec: &Manifest, target: Target) -> Result<String> {
     out.push_str("edition = \"2021\"\n");
     if let Some(d) = &spec.description {
         out.push_str(&format!("description = {}\n", toml_str(d.trim())));
+    }
+    // Cargo understands these three, and crustpack.store asks for them, so
+    // they are said once in crust.yaml and carried through.
+    for (key, value) in [("repository", &spec.repository), ("homepage", &spec.homepage), ("license", &spec.license)] {
+        if let Some(value) = value {
+            out.push_str(&format!("{key} = {}\n", toml_str(value.trim())));
+        }
     }
     if spec.publish_to.as_deref() == Some("none") {
         out.push_str("publish = false\n");
@@ -422,9 +469,9 @@ pub fn generate_manifest(spec: &Manifest, target: Target) -> Result<String> {
     // The GPU backend is a cargo feature of the framework.
     let gpu = spec.crust.as_ref().and_then(|c| c.renderer.as_deref()) == Some("gpu");
     let features: &[&str] = if gpu { &["gpu"] } else { &[] };
-    out.push_str(&dependency_section("dependencies", &spec.dependencies, base, features)?);
+    out.push_str(&dependency_section("dependencies", &spec.dependencies, base, features, source)?);
     out.push('\n');
-    out.push_str(&dependency_section("dev-dependencies", &spec.dev_dependencies, base, &[])?);
+    out.push_str(&dependency_section("dev-dependencies", &spec.dev_dependencies, base, &[], source)?);
     if let Target::Desktop { windows_resources: true, .. } = target {
         out.push_str("\n[build-dependencies]\nembed-resource = \"3\"\n");
     }

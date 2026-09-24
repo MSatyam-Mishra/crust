@@ -801,6 +801,11 @@ async fn dispatch(options: RequestOptions) -> Result<Response, DioException> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let (tx, mut rx) = progress_channel();
     let flag = cancelled.clone();
+    // A blocking transport needs a thread to block; the browser's does not,
+    // and a page has no threads to give it anyway.
+    #[cfg(target_family = "wasm")]
+    transport::execute(wire, tx, flag);
+    #[cfg(not(target_family = "wasm"))]
     std::thread::Builder::new()
         .name("crust-http".into())
         .spawn(move || transport::execute(wire, tx, flag))

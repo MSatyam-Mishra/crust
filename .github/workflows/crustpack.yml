@@ -1,0 +1,86 @@
+name: crustpack.store
+
+# Two things have to hold. The index is the file `crust pkg add` downloads, so
+# a malformed entry is a broken command for everyone — it is validated on every
+# change. And the site is a Crust app compiled to WebAssembly, so it is built
+# and tested the way any Crust app is.
+on:
+  push:
+    branches: [master, main]
+    paths: ["crustpack.store/**", "packages/ui/shadcn/**", "crates/crust/**"]
+  pull_request:
+    paths: ["crustpack.store/**", "packages/ui/shadcn/**", "crates/crust/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  index:
+    name: Validate the index
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: python -m pip install --quiet pyyaml
+
+      - name: Every entry is valid, and site/index.json matches them
+        run: python crustpack.store/tools/build_index.py --check
+
+      - name: The validator's own tests
+        run: python crustpack.store/tools/test_build_index.py
+
+      # On a pull request the repositories and tags belong to someone else, so
+      # a failure here is worth reading rather than blocking: a rate limit
+      # looks the same as a bad link.
+      - name: Every README is really where the entry says
+        continue-on-error: true
+        run: python crustpack.store/tools/build_index.py --online
+
+  site:
+    name: Build the site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install the Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            pkg-config libx11-dev libxkbcommon-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libwayland-dev
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet pyyaml
+
+      - name: Build the crust command
+        run: cargo build --release -p crust_cli
+
+      # The site's own tests: the list, a package page, and the Markdown a
+      # README turns into. They run on the host, not in a browser, because a
+      # Crust app is the same app everywhere.
+      - name: Test the site
+        working-directory: crustpack.store/app
+        run: ../../target/release/crust test
+
+      - name: Build it for the web
+        run: python crustpack.store/tools/build_site.py --no-serve
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crustpack-site
+          path: crustpack.store/site
+          if-no-files-found: error

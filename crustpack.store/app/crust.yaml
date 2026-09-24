@@ -1,0 +1,38 @@
+name: crustpack_store
+description: "crustpack.store: the package index for Crust, built with Crust."
+
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  rust: '>=1.80'
+
+dependencies:
+  crust:
+    sdk: crust
+  # The site is built out of the same components any Crust app would use.
+  shadcn_ui:
+    sdk: crust
+  serde:
+    version: ^1.0
+    features: [derive]
+
+dev_dependencies:
+
+crust:
+  # The fonts are compiled into the binary by the `fonts:` section below, so
+  # there is no assets/ folder to copy beside it.
+  #
+  # A browser lends a page no fonts, so a web app brings its own. Inter for
+  # the text and JetBrains Mono for the code in a README — both OFL, with
+  # their licences beside them.
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Regular.ttf
+        - asset: assets/fonts/Inter-SemiBold.ttf
+          weight: 600
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf

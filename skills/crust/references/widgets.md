@@ -66,6 +66,14 @@ returns `.into_widget()`.
 | `DataTable`, `PaginatedDataTable` | rows and columns, sortable |
 | `Divider`, `CircleAvatar`, `Tooltip` | the small pieces |
 
+`Wrap` is the layout a `Row` cannot do: it puts children on a line and starts
+a new one when the next would not fit. Tags, a toolbar of buttons, or a
+paragraph built out of differently styled pieces all want it.
+
+```rust
+Wrap::new(tags).spacing(6.0).run_spacing(6.0)
+```
+
 Material is one of the design systems, not the only one: `shadcn_ui` is a
 package the SDK ships, with the same widget names under shadcn's look.
 See [design-systems.md](design-systems.md) for which to import and what each

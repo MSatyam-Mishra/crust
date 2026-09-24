@@ -127,7 +127,7 @@ impl State for TabsState {
                     .alignment(Alignment::CENTER)
                     .decoration(decoration)
                     .child(Text::new(tab.label.clone()).style(
-                        TextStyle::new()
+                        theme.font(TextStyle::new())
                             .font_size(theme.text.sm)
                             .font_weight(FontWeight::W500)
                             .color(foreground)

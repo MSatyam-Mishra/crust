@@ -7,6 +7,7 @@ mod ios;
 mod web;
 mod platforms;
 mod manifest;
+mod registry;
 mod toolchain;
 mod tools;
 
@@ -218,6 +219,30 @@ enum PkgCmd {
         #[arg(long)]
         dev: bool,
     },
+    /// Search crustpack.store for a package.
+    Search {
+        /// A name, a tag, or a word from a description.
+        query: String,
+        /// Ask the index again rather than using the copy from this hour.
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// What crustpack.store knows about one package.
+    Info {
+        package: String,
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// Get a package ready to publish to crustpack.store.
+    ///
+    /// Writes the portable `Cargo.toml` a package needs to build from git,
+    /// checks what the index will ask for, and prints the entry to submit.
+    /// Nothing is uploaded: crustpack.store holds no code.
+    Publish {
+        /// Check and print, but write nothing.
+        #[arg(long)]
+        check: bool,
+    },
     /// Update dependencies to the newest versions crust.yaml allows (Cargo.lock).
     Upgrade {
         /// Also raise constraints in crust.yaml to the latest major versions.
@@ -419,6 +444,9 @@ fn main() {
             PkgCmd::Get => project_root().and_then(|root| pkg_get(&root, true)),
             PkgCmd::Add { package, dev, path, git } => pkg_add(&package, dev, path, git),
             PkgCmd::Remove { package, dev } => pkg_remove(&package, dev),
+            PkgCmd::Search { query, refresh } => pkg_search(&query, refresh),
+            PkgCmd::Info { package, refresh } => pkg_info(&package, refresh),
+            PkgCmd::Publish { check } => pkg_publish(check),
             PkgCmd::Upgrade { major_versions } => project_root().and_then(|r| tools::pkg_upgrade(&r, major_versions)),
             PkgCmd::Outdated => project_root().and_then(|r| tools::pkg_outdated(&r)),
             PkgCmd::Deps { all } => project_root().and_then(|r| tools::pkg_deps(&r, all)),
@@ -621,6 +649,8 @@ fn pkg_add(package: &str, dev: bool, path: Option<String>, git: Option<String>) 
         // system under its packages/ folder. Asking for a version by name
         // still means crates.io, so there is a way past this.
         "\n    sdk: crust".to_string()
+    } else if let Some(entry) = from_registry(&name, version.as_deref())? {
+        entry
     } else {
         match version.or_else(|| latest_version(&name).map(|v| format!("^{v}"))) {
             Some(v) => v,
@@ -633,6 +663,185 @@ fn pkg_add(package: &str, dev: bool, path: Option<String>, git: Option<String>) 
     std::fs::write(&file, manifest::add_dependency(&yaml, section, &name, &entry))?;
     println!("Added {name}{} to {section}.", if entry.starts_with('\n') { String::new() } else { format!(": {entry}") });
     pkg_get(&root, true)
+}
+
+/// Looks a name up in crustpack.store and turns it into a manifest entry.
+///
+/// `Ok(None)` means the index was read and has no such package, so the caller
+/// carries on to crates.io. A registry that cannot be reached is only worth a
+/// word, not a failure: the name may well be a crate.
+fn from_registry(name: &str, version: Option<&str>) -> Result<Option<String>> {
+    let found = match registry::find(name) {
+        Ok(found) => found,
+        Err(error) => {
+            println!("crustpack.store could not be reached ({error}); trying crates.io.");
+            return Ok(None);
+        }
+    };
+    let Some(package) = found else { return Ok(None) };
+    let Some(release) = package.release(version) else {
+        let published: Vec<&str> = package.versions.iter().map(|r| r.version.as_str()).collect();
+        bail!(
+            "crustpack.store has '{name}', but not version {}. It has: {}",
+            version.unwrap_or("?"),
+            published.join(", ")
+        );
+    };
+    println!("Found {} on crustpack.store: {}", package.summary(), package.description);
+    Ok(Some(package.manifest_entry(release)))
+}
+
+fn pkg_search(query: &str, refresh: bool) -> Result<()> {
+    if refresh {
+        registry::fetch(true)?;
+    }
+    let hits = registry::search(query)?;
+    if hits.is_empty() {
+        println!("Nothing on crustpack.store matches '{query}'.");
+        println!("The index is at {}", registry::url());
+        return Ok(());
+    }
+    println!("{} package{} matching '{query}':\n", hits.len(), if hits.len() == 1 { "" } else { "s" });
+    for package in &hits {
+        println!("  {}", package.summary());
+        println!("    {}", package.description);
+        if !package.tags.is_empty() {
+            println!("    {}", package.tags.join(", "));
+        }
+        println!();
+    }
+    println!("Add one with `crust pkg add <name>`.");
+    Ok(())
+}
+
+fn pkg_info(name: &str, refresh: bool) -> Result<()> {
+    if refresh {
+        registry::fetch(true)?;
+    }
+    let Some(package) = registry::find(name)? else {
+        println!("crustpack.store has no package called '{name}'.");
+        println!("Try `crust pkg search {name}`.");
+        return Ok(());
+    };
+    println!("{}", package.summary());
+    println!("  {}", package.description);
+    println!("  repository  {}", package.repository);
+    if let Some(homepage) = &package.homepage {
+        println!("  homepage    {homepage}");
+    }
+    if let Some(license) = &package.license {
+        println!("  licence     {license}");
+    }
+    if !package.tags.is_empty() {
+        println!("  tags        {}", package.tags.join(", "));
+    }
+    let versions: Vec<&str> = package.versions.iter().map(|r| r.version.as_str()).collect();
+    println!("  versions    {}", versions.join(", "));
+    println!();
+    println!("Add it with:\n  crust pkg add {}", package.name);
+    Ok(())
+}
+
+/// Gets a package ready to go into the index: the checks the store will make,
+/// the Cargo.toml the package has to commit, and the entry to submit.
+fn pkg_publish(check: bool) -> Result<()> {
+    let root = project_root()?;
+    let spec = Manifest::load(&root)?;
+    let mut problems: Vec<String> = Vec::new();
+
+    if root.join("lib").join("main.rs").is_file() {
+        bail!(
+            "{} is an application, not a package: it has lib/main.rs. crustpack.store lists packages \
+             other projects depend on.",
+            spec.name
+        );
+    }
+    if !root.join("lib").join("lib.rs").is_file() {
+        problems.push("there is no lib/lib.rs, so there is nothing for a project to depend on".into());
+    }
+    if !manifest::is_valid_package_name(&spec.name) {
+        problems.push(format!("`{}` is not a package name: lowercase letters, digits and underscores", spec.name));
+    }
+    match spec.description.as_deref().map(str::trim) {
+        None | Some("") => problems.push("`description:` is missing; it is what shows in search results".into()),
+        Some(d) if d.len() < 10 => problems.push(format!("`description:` is only {} characters", d.len())),
+        Some(d) if d.len() > 200 => {
+            problems.push(format!("`description:` is {} characters; the index allows 200", d.len()))
+        }
+        _ => {}
+    }
+    if spec.version.is_none() {
+        problems.push("`version:` is missing".into());
+    }
+    if spec.repository.is_none() {
+        problems.push("`repository:` is missing; the index needs to know where the code is".into());
+    }
+    if spec.license.is_none() {
+        problems.push("`license:` is missing (SPDX, e.g. `MIT OR Apache-2.0`)".into());
+    }
+    if !root.join("README.md").is_file() {
+        problems.push("there is no README.md; it is the whole of the package's page on the store".into());
+    }
+    if spec.publish_to.as_deref() == Some("none") {
+        problems.push("`publish_to: 'none'` says not to publish this; remove it to publish".into());
+    }
+
+    // The one that is easy to miss: the generated manifest has to be portable
+    // before it is any use to someone cloning the package.
+    let portable = manifest::generate_manifest_from(
+        &spec,
+        manifest::Target::Desktop { windows_resources: false, root: Some(&root) },
+        manifest::SdkSource::Published,
+    );
+    let portable = match portable {
+        Ok(text) => Some(text),
+        Err(error) => {
+            problems.push(error.to_string());
+            None
+        }
+    };
+
+    if !problems.is_empty() {
+        println!("{} is not ready to publish:", spec.name);
+        for problem in &problems {
+            println!("  - {problem}");
+        }
+        bail!("fix the above and run `crust pkg publish` again");
+    }
+    let portable = portable.expect("checked above");
+
+    let version = spec.version.clone().unwrap_or_default();
+    let repository = spec.repository.clone().unwrap_or_default();
+    let tag = format!("v{}", version.split('+').next().unwrap_or(&version));
+
+    if check {
+        println!("{} {version} is ready to publish.", spec.name);
+    } else {
+        std::fs::write(root.join("Cargo.toml"), &portable)?;
+        println!("Wrote a portable Cargo.toml: it names the framework by git tag rather than by a path");
+        println!("on this machine, so the package builds for whoever installs it. Commit it.");
+    }
+
+    println!("\nThen:");
+    println!("  git tag {tag} && git push --tags");
+    println!("  open a pull request adding this to crustpack.store/packages/{}.yaml:\n", spec.name);
+
+    let mut entry = String::new();
+    entry.push_str(&format!("name: {}\n", spec.name));
+    entry.push_str(&format!("description: {:?}\n", spec.description.as_deref().unwrap_or("").trim()));
+    entry.push_str(&format!("repository: {}\n", repository.trim_end_matches('/').trim_end_matches(".git")));
+    entry.push_str(&format!("license: {}\n", spec.license.as_deref().unwrap_or("")));
+    if let Some(homepage) = &spec.homepage {
+        entry.push_str(&format!("homepage: {homepage}\n"));
+    }
+    if let Some(topics) = spec.topics.as_ref().filter(|t| !t.is_empty()) {
+        entry.push_str(&format!("tags: [{}]\n", topics.join(", ")));
+    }
+    entry.push_str("versions:\n");
+    entry.push_str(&format!("  - version: {version}\n    tag: {tag}\n"));
+    println!("{entry}");
+    println!("Nothing is uploaded: the store keeps the entry, your repository keeps the code.");
+    Ok(())
 }
 
 fn pkg_remove(package: &str, dev: bool) -> Result<()> {

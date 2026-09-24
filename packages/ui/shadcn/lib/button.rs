@@ -287,7 +287,7 @@ impl State for ButtonState {
         let enabled = widget.on_pressed.is_some();
         let look = widget.look(&theme, enabled && self.hovered, enabled && self.pressed);
 
-        let mut style = TextStyle::new()
+        let mut style = theme.font(TextStyle::new())
             .font_size(theme.text.sm)
             .font_weight(FontWeight::W500)
             .color(look.foreground)

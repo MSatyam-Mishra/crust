@@ -58,7 +58,7 @@ impl StatelessWidget for Avatar {
         // The initials sit behind the image, so they show through until it
         // arrives and stay if it never does.
         let initials = Text::new(self.fallback.clone()).style(
-            TextStyle::new()
+            theme.font(TextStyle::new())
                 .font_size(self.size * 0.4)
                 .font_weight(FontWeight::W500)
                 .color(c.muted_foreground)

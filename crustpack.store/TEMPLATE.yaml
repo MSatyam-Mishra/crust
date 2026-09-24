@@ -1,0 +1,42 @@
+# Copy this to packages/<your_package>.yaml and open a pull request.
+# The file must be named after the package: `crust_charts` lives in
+# packages/crust_charts.yaml.
+#
+# `crust pkg publish`, run in your package folder, prints this file filled in.
+
+# Lowercase letters, digits and underscores, starting with a letter — the same
+# rule a Rust crate name follows, because that is what it becomes.
+name: crust_charts
+
+# One sentence, 10 to 200 characters. This is what shows in search results, so
+# say what it is rather than how good it is.
+description: "Charts for Crust: line, bar, pie and scatter, drawn by the engine."
+
+# Where the code lives. GitHub, GitLab and Codeberg are understood; the site
+# reads the README from here and `crust pkg add` clones from here.
+repository: https://github.com/someone/crust_charts
+
+# SPDX, as your LICENSE file says. Crust itself is "MIT OR Apache-2.0".
+license: MIT OR Apache-2.0
+
+# Optional: a site of its own, if it has one.
+homepage: https://crust-charts.example
+
+# Optional: words people would search for. Lowercase, a handful at most.
+tags: [charts, dataviz, widgets]
+
+# Optional: where the README is, if it is not README.md at the repository root.
+readme: README.md
+
+# Optional: the branch the site reads the README from when a release has no
+# tag of its own. Defaults to "main".
+branch: main
+
+# Every release, newest or oldest first — the index sorts them. `version` is
+# what a user asks for (`crust pkg add crust_charts:0.2.0`) and `tag` is what
+# Cargo checks out, so the tag has to exist in the repository.
+versions:
+  - version: 0.2.1
+    tag: v0.2.1
+  - version: 0.2.0
+    tag: v0.2.0

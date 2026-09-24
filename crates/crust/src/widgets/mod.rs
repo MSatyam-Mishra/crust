@@ -35,7 +35,7 @@ pub use self::gesture::{GestureDetector, HitTestBehavior, MouseRegion};
 pub use self::icon::{Grid, Icon, IconData, IconTheme, IconThemeData, Icons};
 pub use self::layout::{
     Column, CrossAxisAlignment, Expanded, Flex, Flexible, IndexedStack, MainAxisAlignment, MainAxisSize, Positioned,
-    Row, Spacer, Stack, StackFit,
+    Row, Spacer, Stack, StackFit, Wrap, WrapCrossAlignment,
 };
 pub use self::list::{ListView, ListViewState};
 pub use self::table::{

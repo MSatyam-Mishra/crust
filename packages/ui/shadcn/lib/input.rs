@@ -305,7 +305,7 @@ impl StatelessWidget for Label {
     fn build(&self, context: &mut BuildContext) -> Widget {
         let theme = Theme::of(context);
         let text = Text::new(self.text.clone()).style(
-            TextStyle::new()
+            theme.font(TextStyle::new())
                 .font_size(theme.text.sm)
                 .font_weight(FontWeight::W500)
                 .color(theme.colors.foreground)

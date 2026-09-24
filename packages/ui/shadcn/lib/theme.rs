@@ -76,6 +76,10 @@ pub struct Theme {
     pub colors: Colors,
     pub radius: Radius,
     pub text: TypeScale,
+    /// The family everything is set in. `None` leaves it to the platform,
+    /// which is what a desktop app wants; a web app has to name one, because
+    /// a browser lends a page no fonts.
+    pub font: Option<FontFamily>,
     /// Whether this is the dark theme, for the few places that differ.
     pub dark: bool,
 }
@@ -107,6 +111,7 @@ impl Theme {
             },
             radius: Radius::default(),
             text: TypeScale::default(),
+            font: None,
             dark: false,
         }
     }
@@ -138,6 +143,7 @@ impl Theme {
             },
             radius: Radius::default(),
             text: TypeScale::default(),
+            font: None,
             dark: true,
         }
     }
@@ -161,9 +167,30 @@ impl Theme {
         self
     }
 
+    /// Sets the family everything is drawn in, as a shadcn project sets
+    /// `--font-sans`. A web app needs this: a browser lends a page no fonts,
+    /// so the app brings one and names it here.
+    pub fn with_font(mut self, family: impl Into<FontFamily>) -> Theme {
+        self.font = Some(family.into());
+        self
+    }
+
     /// `text-sm`, which is what most of shadcn is set in.
     pub fn body(&self) -> TextStyle {
-        TextStyle::new().font_size(self.text.sm).color(self.colors.foreground).height(1.43)
+        let style = TextStyle::new().font_size(self.text.sm).color(self.colors.foreground).height(1.43);
+        match self.font {
+            Some(family) => style.font_family(family),
+            None => style,
+        }
+    }
+
+    /// The theme's family applied to a style built from scratch — what a
+    /// component uses when it needs a size the scale does not name.
+    pub fn font(&self, style: TextStyle) -> TextStyle {
+        match self.font {
+            Some(family) => style.font_family(family),
+            None => style,
+        }
     }
 
     /// `text-sm text-muted-foreground`, for descriptions, hints and placeholders.

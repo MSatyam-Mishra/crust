@@ -78,7 +78,7 @@ impl StatelessWidget for Badge {
             BadgeVariant::Destructive => (c.destructive, c.destructive_foreground, Colors::TRANSPARENT),
             BadgeVariant::Outline => (Colors::TRANSPARENT, c.foreground, c.border),
         };
-        let style = TextStyle::new()
+        let style = theme.font(TextStyle::new())
             .font_size(theme.text.xs)
             .font_weight(FontWeight::W500)
             .color(foreground)

@@ -889,6 +889,54 @@ needed), `Image` (`asset`, `network`, `file`, `memory`), `RawImage`,
 `Builder`, `FutureBuilder`, `MediaQuery`, `TextEditingController`,
 `RootBundle` (assets)
 
+## Packages: crustpack.store
+
+**The index is itself a Crust app.** [crustpack.store](crustpack.store) — the
+site, not just the folder — is compiled to WebAssembly and draws into a canvas
+with the same widgets any Crust app uses, built with `shadcn_ui`. It fetches
+the index and each package's README through the browser and renders the
+Markdown as widgets rather than as HTML.
+
+
+[crustpack.store](crustpack.store) is the package index — what pub.dev is to
+Flutter. It holds no code: a package lives in its author's own Git repository,
+and the index says where. `crust pkg add` turns a name into a Git dependency
+and puts it in your `crust.yaml`.
+
+```sh
+crust pkg search charts        # what is there
+crust pkg info crust_charts    # what it is, and how to add it
+crust pkg add crust_charts     # writes the entry and fetches it
+```
+
+That last one adds:
+
+```yaml
+dependencies:
+  crust_charts:
+    git: https://github.com/someone/crust_charts.git
+    tag: v0.2.1
+```
+
+and from then on the index is out of the picture: `crust pkg get` and every
+build after it go straight to Git, so a registry that is down can stop you
+finding a new package but never stop a project building.
+
+`crust pkg add <name>` looks in three places, in order: the packages this SDK
+ships, then crustpack.store, then crates.io. It says which one it used.
+
+**Publishing** is a tag in your own repository and a pull request adding one
+small YAML file. `crust pkg publish` checks what the index will check, writes
+the portable `Cargo.toml` a Git dependency needs, and prints the entry to
+submit — see [crustpack.store/PUBLISHING.md](crustpack.store/PUBLISHING.md).
+
+Point the command at a different index — a fork, or a company's own — with
+`CRUSTPACK_REGISTRY`:
+
+```sh
+export CRUSTPACK_REGISTRY=file:///srv/our-packages/index.json
+```
+
 ## Design systems
 
 Material comes with the framework. The other design systems are packages the
@@ -1465,8 +1513,13 @@ crust::debug_print!("drew in {:?}", started.elapsed());
 console in a browser. If an app does call `std::time::Instant` in a page, the
 panic says which one to use instead.
 
-What is not there yet in a browser: HTTP requests, file and image pickers, the
-clipboard, extra windows, the debug tools' control port, and the accessibility
+HTTP works there: a request becomes the page's own `fetch()` and comes back
+through the same channel a threaded one does, so `Dio` is the same code on
+every platform. Downloading straight to a file is the exception — a page has
+no filesystem to save into.
+
+What is not there yet in a browser: file and image pickers, the clipboard,
+extra windows, the debug tools' control port, and the accessibility
 bridge. Everything else — layout, text, animation, input, state — is the same
 code as on every other platform.
 
@@ -1778,8 +1831,8 @@ Next steps, roughly in order:
       control port, in the CLI and the VS Code toolbar
 - [x] Hot reload that keeps state: widgets say what is worth keeping, and
       `crust run` hands it to the rebuilt app
-- [x] Web target: WebAssembly drawing into a `<canvas>` (no HTTP, pickers or
-      clipboard there yet)
+- [x] Web target: WebAssembly drawing into a `<canvas>`, with HTTP through the
+      page's own `fetch` (no pickers or clipboard there yet)
 - [x] iOS target: builds an `.app` and runs it through Xcode's own tools
       (written against Apple's commands, not yet run on a Mac)
 - [x] Input method composition: Android through an `InputConnection`, desktop

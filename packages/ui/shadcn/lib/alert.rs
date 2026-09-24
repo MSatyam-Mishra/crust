@@ -86,7 +86,7 @@ impl StatelessWidget for Alert {
             lines.push(
                 Text::new(title.clone())
                     .style(
-                        TextStyle::new()
+                        theme.font(TextStyle::new())
                             .font_size(theme.text.sm)
                             .font_weight(FontWeight::W500)
                             .color(foreground)

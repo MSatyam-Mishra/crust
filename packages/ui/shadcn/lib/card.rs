@@ -177,7 +177,7 @@ impl StatelessWidget for CardTitle {
         let theme = Theme::of(context);
         Semantics::new(
             Text::new(self.text.clone()).style(
-                TextStyle::new()
+                theme.font(TextStyle::new())
                     .font_size(theme.text.base)
                     .font_weight(FontWeight::W600)
                     .color(theme.colors.card_foreground)

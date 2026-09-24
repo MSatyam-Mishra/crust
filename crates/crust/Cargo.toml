@@ -45,7 +45,10 @@ accesskit_winit = "0.34"
 # The browser: winit draws into a canvas, and the clock comes from the page.
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["console", "CanvasRenderingContext2d", "Document", "Window", "Element", "HtmlElement", "HtmlCanvasElement", "ImageData", "CssStyleDeclaration"] }
+web-sys = { version = "0.3", features = ["console", "CanvasRenderingContext2d", "Document", "Window", "Element", "HtmlElement", "HtmlCanvasElement", "ImageData", "CssStyleDeclaration", "Request", "RequestInit", "RequestRedirect", "Response", "Headers"] }
+# The page fetches for us: a browser has no socket to open.
+js-sys = "0.3"
+wasm-bindgen-futures = "0.4"
 console_error_panic_hook = "0.1"
 getrandom = { version = "0.3", features = ["wasm_js"] }
 accesskit_winit = "0.34.0"

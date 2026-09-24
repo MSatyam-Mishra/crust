@@ -98,7 +98,7 @@ impl TableHead {
 impl StatelessWidget for TableHead {
     fn build(&self, context: &mut BuildContext) -> Widget {
         let theme = Theme::of(context);
-        let style = TextStyle::new()
+        let style = theme.font(TextStyle::new())
             .font_size(theme.text.sm)
             .font_weight(FontWeight::W500)
             .color(theme.colors.muted_foreground)

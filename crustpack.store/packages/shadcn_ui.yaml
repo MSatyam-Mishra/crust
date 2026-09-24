@@ -1,0 +1,17 @@
+name: shadcn_ui
+description: "shadcn/ui for Crust: the same tokens, sizes and components, drawn by Crust's engine."
+repository: https://github.com/MSatyam-Mishra/crust
+license: MIT OR Apache-2.0
+homepage: https://ui.shadcn.com
+tags: [ui, design-system, shadcn, components, table]
+readme: packages/ui/shadcn/README.md
+branch: master
+
+# This one ships inside the SDK, so there is nothing to clone: `crust pkg add
+# shadcn_ui` writes `sdk: crust` and the command finds it under the SDK's own
+# packages/ folder. It is listed here so it turns up in a search like anything
+# else.
+sdk: true
+
+versions:
+  - version: 0.1.0

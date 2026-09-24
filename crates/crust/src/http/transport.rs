@@ -1,15 +1,19 @@
 //! The HTTP transport: blocking [ureq] on a background thread per request.
 //!
-//! In a browser there is no thread to block and no socket to open — requests
-//! there go through the page, which Crust does not do yet, so a request says so
-//! rather than hanging.
+//! In a browser there is no thread to block and no socket to open, so a
+//! request there becomes the page's own `fetch()` and its answer comes back
+//! through the same channel a threaded one would use. Everything above this
+//! module — `Dio`, `json`, `FormData` — is the same code on both.
 
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 use std::collections::HashMap;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
@@ -26,6 +30,9 @@ pub(crate) enum WireBody {
     Multipart(FormData),
 }
 
+/// The timeouts are the caller's, and a page has no say over them: a browser
+/// times a `fetch` out on its own terms, so they go unread there.
+#[cfg_attr(any(target_family = "wasm", target_os = "ios"), allow(dead_code))]
 pub(crate) struct WireRequest {
     pub method: String,
     pub url: String,
@@ -311,21 +318,152 @@ mod native {
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 pub(crate) use native::{execute, fetch_bytes};
 
-/// What a request says in a browser.
+/// What a request says where Crust has no way to make one.
 #[cfg(any(target_family = "wasm", target_os = "ios"))]
-const IN_A_BROWSER: &str = "HTTP requests are not supported on this platform yet";
+const NOT_HERE: &str = "HTTP requests are not supported on this platform yet";
 
-/// The browser has its own way of fetching, and Crust does not speak it yet.
-#[cfg(any(target_family = "wasm", target_os = "ios"))]
-pub(crate) fn execute(_req: WireRequest, tx: ProgressSender<WireProgress, WireResult>, _cancelled: Arc<AtomicBool>) {
-    tx.finish(Err(err(DioExceptionType::Unknown, IN_A_BROWSER)));
+/// In a browser the page does the fetching: there is no socket to open and no
+/// thread to block on one, so a request becomes `fetch()` and its answer comes
+/// back through the same channel a threaded one would use.
+#[cfg(target_family = "wasm")]
+mod browser {
+    use super::*;
+    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen_futures::JsFuture;
+
+    /// Whatever the browser threw, as a sentence.
+    fn js_message(value: &JsValue) -> String {
+        value
+            .dyn_ref::<js_sys::Error>()
+            .map(|e| String::from(e.message()))
+            .or_else(|| value.as_string())
+            .unwrap_or_else(|| format!("{value:?}"))
+    }
+
+    /// A rejected `fetch` is nearly always the network or CORS — the browser
+    /// does not say which, on purpose.
+    fn failed(value: JsValue) -> WireError {
+        err(
+            DioExceptionType::ConnectionError,
+            format!(
+                "{} (in a browser this is usually the network, or the server not allowing the request \
+                 from this page)",
+                js_message(&value)
+            ),
+        )
+    }
+
+    /// Starts the request and hands the result back when the page has it.
+    pub(crate) fn execute(
+        req: WireRequest,
+        tx: ProgressSender<WireProgress, WireResult>,
+        cancelled: Arc<AtomicBool>,
+    ) {
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = perform(req, &tx).await;
+            // A request cancelled while it was in flight answers the way one
+            // cancelled anywhere else does.
+            if cancelled.load(Ordering::Relaxed) {
+                tx.finish(Err(err(DioExceptionType::Cancel, "cancelled")));
+            } else {
+                tx.finish(result);
+            }
+        });
+    }
+
+    async fn perform(req: WireRequest, tx: &ProgressSender<WireProgress, WireResult>) -> WireResult {
+        if req.save_path.is_some() {
+            return Err(err(
+                DioExceptionType::Unknown,
+                "saving a download to a file needs a filesystem, which a page does not have",
+            ));
+        }
+        let window = web_sys::window().ok_or_else(|| err(DioExceptionType::Unknown, "there is no window"))?;
+
+        let init = web_sys::RequestInit::new();
+        init.set_method(&req.method);
+        // `Manual` would hand back an opaque response nothing can read, so a
+        // request that says not to follow redirects is told about them instead.
+        init.set_redirect(if req.follow_redirects {
+            web_sys::RequestRedirect::Follow
+        } else {
+            web_sys::RequestRedirect::Error
+        });
+
+        let headers = web_sys::Headers::new().map_err(failed)?;
+        for (name, value) in &req.headers {
+            // Some headers are the browser's to set; it refuses the rest.
+            let _ = headers.append(name, value);
+        }
+        init.set_headers(&headers);
+
+        let body = match req.body {
+            WireBody::Empty => None,
+            WireBody::Bytes(bytes) => Some(bytes),
+            WireBody::Multipart(form) => {
+                Some(form.encode().map_err(|e| err(DioExceptionType::Unknown, format!("building the form: {e}")))?)
+            }
+        };
+        if let Some(bytes) = &body {
+            let total = bytes.len() as i64;
+            let array = js_sys::Uint8Array::new_with_length(bytes.len() as u32);
+            array.copy_from(bytes);
+            init.set_body(array.as_ref());
+            // The page gives no word on how much of the body has gone out, so
+            // it is reported as having gone in one piece.
+            tx.progress(WireProgress::Sent(total, total));
+        }
+
+        let request = web_sys::Request::new_with_str_and_init(&req.url, &init).map_err(failed)?;
+        let response = JsFuture::from(window.fetch_with_request(&request)).await.map_err(failed)?;
+        let response: web_sys::Response =
+            response.dyn_into().map_err(|_| err(DioExceptionType::Unknown, "fetch did not answer with a response"))?;
+
+        let status = response.status();
+        let reason = response.status_text();
+        let final_url = response.url();
+        let headers = read_headers(&response.headers());
+
+        let buffer = JsFuture::from(response.array_buffer().map_err(failed)?).await.map_err(failed)?;
+        let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
+        let total = bytes.len() as i64;
+        tx.progress(WireProgress::Received(total, total));
+
+        Ok(WireResponse { status, reason, headers, body: bytes, final_url })
+    }
+
+    fn read_headers(headers: &web_sys::Headers) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        // `Headers` iterates as [name, value] pairs.
+        let Some(entries) = js_sys::try_iter(headers.as_ref()).ok().flatten() else { return out };
+        for entry in entries.flatten() {
+            let pair = js_sys::Array::from(&entry);
+            if pair.length() == 2 {
+                if let (Some(name), Some(value)) = (pair.get(0).as_string(), pair.get(1).as_string()) {
+                    out.push((name, value));
+                }
+            }
+        }
+        out
+    }
 }
 
+#[cfg(target_family = "wasm")]
+pub(crate) use browser::execute;
+
+#[cfg(target_os = "ios")]
+pub(crate) fn execute(_req: WireRequest, tx: ProgressSender<WireProgress, WireResult>, _cancelled: Arc<AtomicBool>) {
+    tx.finish(Err(err(DioExceptionType::Unknown, NOT_HERE)));
+}
+
+/// Reading a whole body without a future to wait on. A page can only fetch
+/// asynchronously, so this one stays unavailable there — [`crate::Dio`] and
+/// anything built on it work.
 #[cfg(any(target_family = "wasm", target_os = "ios"))]
 pub(crate) fn fetch_bytes(
     _url: &str,
     _headers: &[(String, String)],
     _progress: impl FnMut(i64, i64),
 ) -> Result<Vec<u8>, String> {
-    Err(IN_A_BROWSER.to_string())
+    Err(NOT_HERE.to_string())
 }

@@ -588,3 +588,170 @@ impl RenderObject for RenderStack {
         false
     }
 }
+
+// ---------------------------------------------------------------------------
+// Wrap
+// ---------------------------------------------------------------------------
+
+/// How a run's children line up against each other, across the run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WrapCrossAlignment {
+    Start,
+    #[default]
+    Center,
+    End,
+}
+
+/// Lays children out in a line, starting a new one whenever the next child
+/// would not fit — Flutter's `Wrap`.
+///
+/// A `Row` puts everything on one line and overflows; this breaks instead, so
+/// it is what a set of tags, a toolbar of buttons, or a paragraph built out of
+/// differently styled pieces wants.
+///
+/// ```no_run
+/// use crust::widgets::*;
+///
+/// # fn demo(tags: Vec<String>) -> Widget {
+/// Wrap::new(tags.into_iter().map(|t| Text::new(t).into_widget()).collect())
+///     .spacing(6.0)
+///     .run_spacing(6.0)
+///     .into_widget()
+/// # }
+/// ```
+///
+/// The width it reports is the width it was given when that is bounded, since
+/// a wrapped line fills what it has. With no bound there is nothing to wrap
+/// against and every child goes on one line.
+pub struct Wrap {
+    children: Vec<Widget>,
+    spacing: f32,
+    run_spacing: f32,
+    alignment: WrapCrossAlignment,
+}
+
+impl Wrap {
+    pub fn new(children: Vec<Widget>) -> Self {
+        Wrap { children, spacing: 0.0, run_spacing: 0.0, alignment: WrapCrossAlignment::default() }
+    }
+
+    /// Between children on the same line.
+    pub fn spacing(mut self, spacing: f32) -> Self {
+        self.spacing = spacing;
+        self
+    }
+
+    /// Between one line and the next.
+    pub fn run_spacing(mut self, spacing: f32) -> Self {
+        self.run_spacing = spacing;
+        self
+    }
+
+    /// How children shorter than their line sit in it.
+    pub fn cross_axis_alignment(mut self, alignment: WrapCrossAlignment) -> Self {
+        self.alignment = alignment;
+        self
+    }
+}
+
+impl RenderObjectWidget for Wrap {
+    fn create_render_object(&self, cx: &mut BuildContext) -> Box<dyn RenderObject> {
+        let children = cx.build_children(&self.children);
+        let n = children.len();
+        Box::new(RenderWrap {
+            children,
+            offsets: vec![Offset::ZERO; n],
+            spacing: self.spacing,
+            run_spacing: self.run_spacing,
+            alignment: self.alignment,
+            size: Size::ZERO,
+        })
+    }
+}
+
+struct RenderWrap {
+    children: Vec<Box<dyn RenderObject>>,
+    offsets: Vec<Offset>,
+    spacing: f32,
+    run_spacing: f32,
+    alignment: WrapCrossAlignment,
+    size: Size,
+}
+
+impl RenderObject for RenderWrap {
+    fn layout(&mut self, c: BoxConstraints) -> Size {
+        // Each child is as big as it wants to be; the line decides where it
+        // goes, not how large it is.
+        let loose = BoxConstraints::new(0.0, c.max_width, 0.0, f32::INFINITY);
+        let sizes: Vec<Size> = self.children.iter_mut().map(|child| child.layout(loose)).collect();
+
+        let limit = if c.max_width.is_finite() { c.max_width } else { f32::INFINITY };
+        // One run at a time: where it starts in `offsets`, how wide it is, and
+        // how tall its tallest child is.
+        let mut runs: Vec<(usize, usize, f32)> = Vec::new();
+        let mut start = 0;
+        let mut x = 0.0f32;
+        let mut run_height = 0.0f32;
+        let mut widest = 0.0f32;
+
+        for (index, size) in sizes.iter().enumerate() {
+            let gap = if index == start { 0.0 } else { self.spacing };
+            // A child that does not fit starts the next line — unless it is
+            // the first on this one, in which case there is nowhere else for
+            // it to go and it overflows on its own.
+            if index > start && x + gap + size.width > limit {
+                runs.push((start, index, run_height));
+                widest = widest.max(x);
+                start = index;
+                x = size.width;
+                run_height = size.height;
+            } else {
+                x += gap + size.width;
+                run_height = run_height.max(size.height);
+            }
+            self.offsets[index] = Offset::new(x - size.width, 0.0);
+        }
+        if start < sizes.len() {
+            runs.push((start, sizes.len(), run_height));
+            widest = widest.max(x);
+        }
+
+        let mut y = 0.0f32;
+        for (from, to, height) in &runs {
+            for (index, size) in sizes.iter().enumerate().take(*to).skip(*from) {
+                let dy = match self.alignment {
+                    WrapCrossAlignment::Start => 0.0,
+                    WrapCrossAlignment::Center => (height - size.height) / 2.0,
+                    WrapCrossAlignment::End => height - size.height,
+                };
+                self.offsets[index] = Offset::new(self.offsets[index].dx, y + dy);
+            }
+            y += height + self.run_spacing;
+        }
+        // The last line adds no gap after it.
+        let height = if runs.is_empty() { 0.0 } else { y - self.run_spacing };
+        let width = if c.max_width.is_finite() { c.max_width } else { widest };
+        self.size = c.constrain(Size::new(width, height));
+        self.size
+    }
+
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn paint(&self, canvas: &mut Canvas, offset: Offset) {
+        for (child, o) in self.children.iter().zip(&self.offsets) {
+            child.paint(canvas, offset + *o);
+        }
+    }
+
+    fn hit_test(&self, position: Offset, result: &mut HitTestResult) -> bool {
+        for (child, o) in self.children.iter().zip(&self.offsets).rev() {
+            let local = position - *o;
+            if child.size().contains(local) && child.hit_test(local, result) {
+                return true;
+            }
+        }
+        false
+    }
+}

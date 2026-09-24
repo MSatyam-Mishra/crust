@@ -91,8 +91,12 @@ everywhere:
 * `println!` goes nowhere. Use `crust::debug_print!`, which reaches a terminal
   on desktop, logcat on Android and the console in a browser.
 
-Not in a browser yet: HTTP requests, file and image pickers, the clipboard,
-extra windows, the accessibility bridge.
+HTTP works in a browser: a request becomes the page's `fetch()`, so `Dio` and
+`FutureBuilder` are the same code there as anywhere. `Dio::download` to a file
+is the exception — a page has no filesystem.
+
+Not in a browser yet: file and image pickers, the clipboard, extra windows,
+the accessibility bridge.
 
 ## Desktop
 

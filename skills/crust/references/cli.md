@@ -41,7 +41,23 @@ crust pkg upgrade                       # newest the constraints allow
 crust pkg upgrade --major-versions      # raise the constraints too
 crust pkg outdated
 crust pkg deps                          # the tree
+
+crust pkg search charts                 # crustpack.store, the package index
+crust pkg info crust_charts
+crust pkg publish                       # get a package ready to be listed
 ```
+
+`crust pkg add <name>` looks in three places, in order, and says which one it
+used:
+
+1. **The packages this SDK ships** (`packages/`), written as `sdk: crust`.
+2. **[crustpack.store](../../../crustpack.store)**, written as a `git:` entry
+   pinned to the release's tag.
+3. **crates.io**, written as a version.
+
+Asking for a version by name (`crust pkg add rand:^0.8.5`) skips the first two,
+so a crate is always reachable. `CRUSTPACK_REGISTRY` points the command at a
+different index — a fork, a company's own, or a `file://` path.
 
 Dependencies are ordinary crates, written Dart-style in `crust.yaml`:
 
