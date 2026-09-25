@@ -18,12 +18,18 @@ pub struct Span {
     pub bold: bool,
     pub italic: bool,
     pub code: bool,
-    pub link: bool,
+    /// Where the link goes, for the spans that are one.
+    pub link: Option<String>,
 }
 
 impl Span {
     fn plain(text: &str) -> Span {
-        Span { text: text.to_string(), bold: false, italic: false, code: false, link: false }
+        Span { text: text.to_string(), bold: false, italic: false, code: false, link: None }
+    }
+
+    /// Whether this run is a link that can be opened.
+    pub fn is_link(&self) -> bool {
+        self.link.is_some()
     }
 }
 
@@ -54,7 +60,7 @@ pub fn spans(line: &str) -> Vec<Span> {
                     bold: false,
                     italic: false,
                     code: true,
-                    link: false,
+                    link: None,
                 });
                 i = end + 1;
                 continue;
@@ -68,7 +74,7 @@ pub fn spans(line: &str) -> Vec<Span> {
                     bold: true,
                     italic: false,
                     code: false,
-                    link: false,
+                    link: None,
                 });
                 i = end + 2;
                 continue;
@@ -82,7 +88,7 @@ pub fn spans(line: &str) -> Vec<Span> {
                     bold: false,
                     italic: true,
                     code: false,
-                    link: false,
+                    link: None,
                 });
                 i = end + 1;
                 continue;
@@ -97,6 +103,7 @@ pub fn spans(line: &str) -> Vec<Span> {
                     if let Some(end) = find(&chars, close + 2, ')') {
                         push(&mut out, &mut plain);
                         let label: String = chars[open + 1..close].iter().collect();
+                        let url: String = chars[close + 2..end].iter().collect();
                         if chars[i] == '!' {
                             if !label.is_empty() {
                                 out.push(Span::plain(&format!("[{label}]")));
@@ -107,7 +114,9 @@ pub fn spans(line: &str) -> Vec<Span> {
                                 bold: false,
                                 italic: false,
                                 code: false,
-                                link: true,
+                                // The URL as written; whether it can be opened
+                                // is decided when it is clicked.
+                                link: Some(url.split_whitespace().next().unwrap_or("").to_string()),
                             });
                         }
                         i = end + 1;
@@ -332,7 +341,7 @@ fn paragraph(text: &str, theme: &Theme, base: TextStyle) -> Widget {
             if span.italic {
                 style = style.font_style(FontStyle::Italic);
             }
-            if span.link {
+            if span.is_link() {
                 style = style.color(ACCENT).decoration(TextDecoration::UNDERLINE);
             }
             style
@@ -352,6 +361,8 @@ fn paragraph(text: &str, theme: &Theme, base: TextStyle) -> Widget {
                         .child(Text::new(word).style(style))
                         .into_widget(),
                 );
+            } else if let Some(url) = &span.link {
+                words.push(link(word, url, style));
             } else {
                 words.push(Text::new(word).style(style).into_widget());
             }
@@ -364,6 +375,20 @@ fn paragraph(text: &str, theme: &Theme, base: TextStyle) -> Widget {
 
 /// Crust's orange, which this site uses for links and accents.
 pub const ACCENT: Color = Color(0xFFEA580C);
+
+/// A word that opens a link when it is clicked. Refused schemes simply do
+/// nothing — `launch_url` decides, not the README.
+pub fn link(word: &str, url: &str, style: TextStyle) -> Widget {
+    let url = url.to_string();
+    MouseRegion::new(
+        GestureDetector::new(Text::new(word.to_string()).style(style))
+            .on_tap(move || {
+                crust::services::launch_url(&url);
+            }),
+    )
+    .cursor(MouseCursor::Click)
+    .into_widget()
+}
 
 /// Registers the fonts this app bundles.
 ///

@@ -1,7 +1,10 @@
 # Crust
 
 A Flutter-style UI framework for Rust. See [AGENTS.md](AGENTS.md) for how this
-repository is laid out and what to run before calling a change done.
+repository is laid out and what to run before calling a change done, and
+[HANDOFF.md](HANDOFF.md) for where the project currently stands — what was
+built recently, what is uncommitted, the known gaps, and the mistakes that
+have already cost someone an afternoon.
 
 **Writing Crust code?** Read [`skills/crust/SKILL.md`](skills/crust/SKILL.md)
 first — the model, a complete app, and the rules that are easy to get wrong —

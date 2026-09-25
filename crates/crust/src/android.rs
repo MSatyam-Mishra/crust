@@ -107,6 +107,29 @@ fn clipboard_manager<'a>(env: &mut JNIEnv<'a>, activity: &JObject) -> jni::error
     env.call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[(&name).into()])?.l()
 }
 
+/// `startActivity(new Intent(ACTION_VIEW, Uri.parse(url)))` — whatever the
+/// phone has registered for the link opens it.
+pub(crate) fn open_url(url: &str) -> bool {
+    with_activity(|env, activity| {
+        let text = env.new_string(url)?;
+        let uri = env
+            .call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[(&text).into()])?
+            .l()?;
+        let action = env.new_string("android.intent.action.VIEW")?;
+        let intent = env.new_object(
+            "android/content/Intent",
+            "(Ljava/lang/String;Landroid/net/Uri;)V",
+            &[(&action).into(), (&uri).into()],
+        )?;
+        // The activity is not the one starting the task, so the link needs a
+        // task of its own.
+        env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[0x1000_0000i32.into()])?;
+        env.call_method(activity, "startActivity", "(Landroid/content/Intent;)V", &[(&intent).into()])?;
+        Ok(())
+    })
+    .is_some()
+}
+
 pub(crate) fn set_clipboard(text: &str) {
     with_activity(|env, activity| {
         let manager = clipboard_manager(env, activity)?;

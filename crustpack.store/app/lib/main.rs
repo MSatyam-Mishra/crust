@@ -13,6 +13,7 @@
 
 pub mod index;
 pub mod markdown;
+pub mod publish;
 
 use index::{Index, Package};
 use shadcn_ui::*;
@@ -29,6 +30,8 @@ pub struct StoreState {
     index: Task<Result<Index, String>>,
     /// The package being read, by name, and its README once it arrives.
     open: Option<String>,
+    /// Whether the publishing page is showing instead of a package.
+    publishing: bool,
     readme: Option<Task<Result<String, String>>>,
     query: TextEditingController,
     dark: bool,
@@ -40,6 +43,7 @@ impl StatefulWidget for Store {
         StoreState {
             index: index::load(),
             open: None,
+            publishing: false,
             readme: None,
             query: TextEditingController::new(),
             dark: false,
@@ -77,7 +81,12 @@ impl StoreState {
     fn header(&self, context: &mut StateContext<'_, Self>, theme: &Theme) -> Widget {
         let home = context.set_state_with(|s, _: ()| {
             s.open = None;
+            s.publishing = false;
             s.readme = None;
+        });
+        let publish = context.set_state_with(|s, _: ()| {
+            s.publishing = true;
+            s.open = None;
         });
         let brand = GestureDetector::new(
             Row::new(children![
@@ -114,6 +123,8 @@ impl StoreState {
                 Row::new(children![
                     MouseRegion::new(brand).cursor(MouseCursor::Click),
                     Spacer::new(),
+                    Button::new("Publish a package").ghost().small().on_pressed(move || publish(())),
+                    SizedBox::new().width(16.0),
                     Switch::new(self.dark)
                         .label("Dark")
                         .on_changed(context.set_state_with(|s, on: bool| s.dark = on)),
@@ -126,6 +137,7 @@ impl StoreState {
     fn body(&self, context: &mut StateContext<'_, Self>) -> Widget {
         FutureBuilder::new(self.index.clone(), {
             let open = self.open.clone();
+            let publishing = self.publishing;
             let dark = self.dark;
             let query = self.query.clone();
             let readme = self.readme.clone();
@@ -156,6 +168,7 @@ impl StoreState {
                         .description(problem.clone())
                         .destructive()
                         .into_widget(),
+                    Some(Ok(index)) if publishing => publish::page(&theme, back.clone()),
                     Some(Ok(index)) => match &open {
                         Some(name) => match index.packages.iter().find(|p| &p.name == name) {
                             Some(package) => package_page(package, readme.clone(), &theme, back.clone()),

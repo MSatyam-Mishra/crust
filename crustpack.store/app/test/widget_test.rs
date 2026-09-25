@@ -34,6 +34,18 @@ fn package(name: &str, sdk: bool) -> Package {
     }
 }
 
+/// The publish page is long, and a tap lands where the widget was painted —
+/// so it needs a surface tall enough to hold the whole thing.
+fn tall_page(child: Widget) -> WidgetTester {
+    app::markdown::load_fonts();
+    let mut tester = WidgetTester::with_size(
+        Shadcn::light(SingleChildScrollView::new(Padding::new(EdgeInsets::all(20.0), child))),
+        Size::new(860.0, 2400.0),
+    );
+    tester.pump();
+    tester
+}
+
 fn page(child: Widget) -> WidgetTester {
     // The fonts a web build embeds; `#[crust::main]` loads them for real.
     app::markdown::load_fonts();
@@ -162,7 +174,7 @@ fn the_back_link_goes_back() {
 #[test]
 fn inline_runs_are_picked_apart() {
     let spans = markdown::spans("plain **bold** and *thin* and `code`");
-    assert_eq!(spans[0], Span { text: "plain ".into(), bold: false, italic: false, code: false, link: false });
+    assert_eq!(spans[0], Span { text: "plain ".into(), bold: false, italic: false, code: false, link: None });
     assert!(spans.iter().any(|s| s.bold && s.text == "bold"));
     assert!(spans.iter().any(|s| s.italic && s.text == "thin"));
     assert!(spans.iter().any(|s| s.code && s.text == "code"));
@@ -171,7 +183,9 @@ fn inline_runs_are_picked_apart() {
 #[test]
 fn a_link_keeps_its_label_and_loses_its_url() {
     let spans = markdown::spans("see [the docs](https://example.com) for more");
-    assert!(spans.iter().any(|s| s.link && s.text == "the docs"));
+    let link = spans.iter().find(|s| s.is_link()).expect("a link span");
+    assert_eq!(link.text, "the docs", "the label is what is shown");
+    assert_eq!(link.link.as_deref(), Some("https://example.com"), "and the URL is what it opens");
     assert!(!spans.iter().any(|s| s.text.contains("https://example.com")), "the URL is not read out: {spans:?}");
 }
 
@@ -273,6 +287,83 @@ fn a_long_paragraph_runs_onto_more_than_one_line() {
     let first = tester.find_text("alpha").expect("the first word");
     let last = tester.find_text("tau").expect("the last word");
     assert!(last.top > first.top, "the paragraph wrapped");
+}
+
+// ---------------------------------------------------------------------------
+// Publishing
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_publish_page_says_what_the_four_steps_are() {
+    let tester = page(app::publish::page(&Theme::light(), |_| ()));
+    for text in [
+        "Publish a package",
+        "Fill in crust.yaml",
+        "Run crust pkg publish",
+        "Tag the release",
+        "Open a pull request",
+        "Start the pull request",
+    ] {
+        assert!(tester.has_text(text), "{text} is missing: {:?}", tester.texts());
+    }
+    // The command, spelled out rather than described.
+    assert!(tester.has_text("crust pkg publish"), "{:?}", tester.texts());
+    assert!(tester.has_text("git tag v0.2.1"));
+}
+
+#[test]
+fn it_says_there_is_nothing_to_upload() {
+    // The question this page exists to answer: there is no upload button, and
+    // that is the design rather than something missing.
+    let tester = page(app::publish::page(&Theme::light(), |_| ()));
+    assert!(
+        tester.texts().iter().any(|t| t.contains("upload")),
+        "it should say so outright: {:?}",
+        tester.texts()
+    );
+}
+
+#[test]
+fn the_pull_request_button_opens_githubs_new_file_form() {
+    crust::services::clear_launched();
+    let mut tester = tall_page(app::publish::page(&Theme::light(), |_| ()));
+    tester.tap_text("Start the pull request");
+    let opened = crust::services::launched_urls();
+    assert_eq!(opened.len(), 1, "one link, not none: {opened:?}");
+    let url = &opened[0];
+    assert!(url.starts_with("https://github.com/"), "{url}");
+    assert!(url.contains("/new/master?filename=crustpack.store/packages/"), "it opens the right path: {url}");
+    assert!(url.contains("value=name%3A%20crust_charts"), "with the entry filled in: {url}");
+}
+
+#[test]
+fn the_guide_button_opens_the_guide() {
+    crust::services::clear_launched();
+    let mut tester = tall_page(app::publish::page(&Theme::light(), |_| ()));
+    tester.tap_text("Read the full guide");
+    assert_eq!(crust::services::launched_urls(), vec![app::publish::PUBLISHING_GUIDE]);
+}
+
+#[test]
+fn a_link_in_a_readme_opens_when_it_is_clicked() {
+    crust::services::clear_launched();
+    let widgets = markdown::render("see [the docs](https://example.com/page) for more", &Theme::light());
+    let mut tester = page(Column::new(widgets).main_axis_size(MainAxisSize::Min).into_widget());
+    tester.tap_text("docs");
+    assert_eq!(crust::services::launched_urls(), vec!["https://example.com/page"]);
+}
+
+#[test]
+fn a_link_a_readme_should_not_have_does_nothing() {
+    crust::services::clear_launched();
+    let widgets = markdown::render("[click](javascript:alert(1))", &Theme::light());
+    let mut tester = page(Column::new(widgets).main_axis_size(MainAxisSize::Min).into_widget());
+    // It is not even made into a link, so there is nothing to click; and if
+    // it were, `launch_url` would refuse the scheme.
+    if tester.has_text("click") {
+        tester.tap_text("click");
+    }
+    assert!(crust::services::launched_urls().is_empty(), "{:?}", crust::services::launched_urls());
 }
 
 // ---------------------------------------------------------------------------
