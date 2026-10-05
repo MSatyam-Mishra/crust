@@ -20,7 +20,7 @@ pub const TARGET: &str = "wasm32-unknown-unknown";
 /// Builds `build/web/`: the WebAssembly module, its JavaScript, a page that
 /// loads them, and the app's assets.
 pub fn build(root: &Path, spec: &Manifest, release: bool) -> Result<PathBuf> {
-    ensure_tools()?;
+    crate::toolchain::ensure_target(TARGET)?;
     ensure_font(root, spec)?;
 
     let mut args = vec!["build", "--target", TARGET];
@@ -40,6 +40,8 @@ pub fn build(root: &Path, spec: &Manifest, release: bool) -> Result<PathBuf> {
         std::fs::remove_dir_all(&out_dir)?;
     }
     std::fs::create_dir_all(&out_dir)?;
+
+    ensure_wasm_bindgen(root)?;
 
     // wasm-bindgen writes the module and the JavaScript that starts it.
     let status = crate::toolchain::tool("wasm-bindgen")
@@ -130,18 +132,77 @@ fn html_escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// The web target needs two things that are not part of a plain Rust install.
-fn ensure_tools() -> Result<()> {
-    crate::toolchain::ensure_target(TARGET)?;
-    if crate::toolchain::tool("wasm-bindgen").arg("--version").output().is_err() {
-        println!("Installing wasm-bindgen, which turns the build into something a page can load...");
-        let status = crate::toolchain::cargo()
-            .args(["install", "wasm-bindgen-cli"])
-            .status()
-            .context("failed to run cargo install")?;
-        if !status.success() {
-            bail!("installing wasm-bindgen-cli failed");
+/// The wasm-bindgen the app was compiled against, read from its lockfile.
+///
+/// The command and the crate have to be the exact same version: wasm-bindgen
+/// refuses to process a module built by a different one, and says so in a wall
+/// of text about schema versions. The lockfile is the only place that knows
+/// which one was compiled in, which is why this is checked after the build
+/// rather than before it.
+pub fn required_wasm_bindgen(lockfile: &str) -> Option<String> {
+    let mut lines = lockfile.lines();
+    while let Some(line) = lines.next() {
+        if line.trim() != r#"name = "wasm-bindgen""# {
+            continue;
         }
+        for line in lines.by_ref() {
+            let line = line.trim();
+            if let Some(version) = line.strip_prefix("version = ") {
+                return Some(version.trim_matches('"').to_string());
+            }
+            // Past the end of this entry without a version: give up rather
+            // than report the next package's.
+            if line.starts_with("[[package]]") {
+                break;
+            }
+        }
+        break;
+    }
+    None
+}
+
+/// The version `wasm-bindgen --version` reports, if it is installed at all.
+fn installed_wasm_bindgen() -> Option<String> {
+    let output = crate::toolchain::tool("wasm-bindgen").arg("--version").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    // "wasm-bindgen 0.2.128"
+    String::from_utf8_lossy(&output.stdout).split_whitespace().nth(1).map(str::to_string)
+}
+
+/// Installs the wasm-bindgen command this app needs, if it is not already the
+/// one installed.
+fn ensure_wasm_bindgen(root: &Path) -> Result<()> {
+    let required = std::fs::read_to_string(root.join("Cargo.lock"))
+        .ok()
+        .as_deref()
+        .and_then(required_wasm_bindgen);
+    let installed = installed_wasm_bindgen();
+
+    match (&required, &installed) {
+        (Some(required), Some(installed)) if required == installed => return Ok(()),
+        // Nothing in the lockfile to check against — anything installed will
+        // have to do, and failing here would be worse than letting it try.
+        (None, Some(_)) => return Ok(()),
+        (Some(required), Some(installed)) => println!(
+            "This app was built with wasm-bindgen {required}, and {installed} is installed. 
+             Installing {required}, because the two have to match."
+        ),
+        _ => println!("Installing wasm-bindgen, which turns the build into something a page can load..."),
+    }
+
+    let mut cargo = crate::toolchain::cargo();
+    cargo.args(["install", "wasm-bindgen-cli", "--locked"]);
+    if let Some(required) = &required {
+        cargo.args(["--version", required]);
+    }
+    let status = cargo.status().context("failed to run cargo install")?;
+    if !status.success() {
+        bail!(
+            "installing wasm-bindgen-cli{} failed",
+            required.map(|v| format!(" {v}")).unwrap_or_default()
+        );
     }
     Ok(())
 }
@@ -282,6 +343,70 @@ description: A demo app.
 version: 1.0.0
 ").unwrap();
         Manifest::load(root).expect("a manifest")
+    }
+
+    #[test]
+    fn the_wasm_bindgen_version_comes_from_the_lockfile() {
+        // The command and the crate must be the same version or wasm-bindgen
+        // refuses the module. The lockfile is the only thing that knows which
+        // one was compiled in.
+        let lock = "[[package]]
+name = \"wasm-bindgen\"
+version = \"0.2.128\"
+source = \"registry+https://github.com/rust-lang/crates.io-index\"
+";
+        assert_eq!(required_wasm_bindgen(lock).as_deref(), Some("0.2.128"));
+    }
+
+    #[test]
+    fn the_near_misses_in_a_lockfile_are_not_mistaken_for_it() {
+        // `wasm-bindgen-futures` and `wasm-bindgen-backend` sit right beside
+        // it and carry their own versions; taking one of those would install a
+        // command that cannot read the module.
+        let lock = "[[package]]
+name = \"wasm-bindgen-futures\"
+version = \"0.4.51\"
+
+[[package]]
+name = \"wasm-bindgen\"
+version = \"0.2.128\"
+
+[[package]]
+name = \"wasm-bindgen-backend\"
+version = \"0.2.128\"
+";
+        assert_eq!(required_wasm_bindgen(lock).as_deref(), Some("0.2.128"));
+
+        // And an entry with no version at all does not borrow the next one's.
+        let lock = "[[package]]
+name = \"wasm-bindgen\"
+
+[[package]]
+name = \"zzz\"
+version = \"9.9.9\"
+";
+        assert_eq!(required_wasm_bindgen(lock), None);
+    }
+
+    #[test]
+    fn a_lockfile_without_wasm_bindgen_asks_for_nothing() {
+        // A project that does not build for the web has no opinion, and
+        // guessing one would install something for no reason.
+        assert_eq!(required_wasm_bindgen("[[package]]
+name = \"serde\"
+version = \"1.0.0\"
+"), None);
+        assert_eq!(required_wasm_bindgen(""), None);
+    }
+
+    #[test]
+    fn the_real_lockfile_agrees_with_what_is_installed_here() {
+        // This repository's own lockfile, so the parser is read against the
+        // thing it actually parses rather than a handwritten sample.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let lock = std::fs::read_to_string(root.join("Cargo.lock")).expect("the workspace lockfile");
+        let version = required_wasm_bindgen(&lock).expect("crust depends on wasm-bindgen");
+        assert!(version.starts_with("0.2."), "{version}");
     }
 
     #[test]

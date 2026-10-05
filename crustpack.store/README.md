@@ -156,14 +156,21 @@ For a host that builds from git, that means:
 | Setting | Value |
 |---|---|
 | Root Directory | `crustpack.store/app` |
-| Build Command | `crust build web` |
+| Install Command | *(none)* |
+| Build Command | `../../bin/crust build web` |
 | Output Directory | `build/web` |
 
-...with whatever install command gets `crust` onto the machine. The catch is
-that building needs Rust, the `wasm32-unknown-unknown` target and wasm-bindgen,
-and no hosting provider's build image has them — which is why
-[the workflow](../.github/workflows/crustpack-deploy.yml) builds in CI and
-uploads the folder instead.
+There is no install command because [`bin/crust`](../bin/crust) brings its own
+Rust if the machine has none, builds the `crust` tool the first time it is
+asked for, and `crust build web` adds the `wasm32-unknown-unknown` target and
+the matching wasm-bindgen itself. A host needs `curl` and a shell, and nothing
+else.
+
+What it costs is time: a cold build compiles the toolchain, the command and
+the framework from nothing, which is why
+[the workflow](../.github/workflows/crustpack-deploy.yml) builds in CI with a
+warm cargo cache and uploads the finished folder instead. Both routes work;
+the CI one is a couple of minutes rather than a couple of tens of them.
 
 ## Running the site
 

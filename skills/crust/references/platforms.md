@@ -82,6 +82,12 @@ crust run -d chrome      # build, serve on localhost, open a browser
 crust build web          # build/web/, to put on any server
 ```
 
+`crust build web` installs what it needs: the `wasm32-unknown-unknown` target,
+and the wasm-bindgen matching the version in the project's `Cargo.lock` — the
+command and the crate have to agree exactly or wasm-bindgen refuses the module.
+With [`bin/crust`](../../../bin/crust), which brings its own Rust, a machine
+with `curl` and a shell needs nothing installed first.
+
 WebAssembly drawing into a `<canvas>` — the same engine, not HTML widgets. Two
 habits from desktop break there, and Crust has replacements that work
 everywhere:
