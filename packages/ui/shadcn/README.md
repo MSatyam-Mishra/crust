@@ -79,6 +79,7 @@ you are still wiring things up.
 | `Table`, `TableRow`, `TableHead`, `TableCell` | `<Table />` and friends | header, body, footer, caption, row hover and selection |
 | `DataTable`, `DataColumn`, `DataRow` | `<DataTable />` | the checkbox column, sortable headings, a row-actions button and the paging bar |
 | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter` | `<Card />` | |
+| `Dialog`, `AlertDialog` | `<Dialog />`, `<AlertDialog />` | over the page, dimming it; closes on the scrim, a button, or the back button |
 | `Badge` | `<Badge />` | default, secondary, destructive, outline |
 | `Alert` | `<Alert />` | default and destructive, with an icon |
 | `Separator` | `<Separator />` | horizontal and vertical |
@@ -135,9 +136,12 @@ Every component, in both themes, with a switch in the corner.
 
 ## Not here yet
 
-* **The components that need a layer above the page** — dialog, sheet, popover,
-  dropdown menu, tooltip, command palette. They need an overlay that floats
-  above the whole app, which is the next thing to build here.
+* **The components that need to be positioned against something else** —
+  popover, dropdown menu and tooltip all hang off the widget that opened them,
+  which needs a way to ask where that widget ended up on screen. The overlay
+  they sit in exists now; the anchoring does not.
+* **Sheet and command palette.** Both are an overlay entry aligned to an edge,
+  so they are a short job on top of what `Dialog` already does.
 * **Form**, which in shadcn is a binding to react-hook-form. The pieces it
   composes — `Label`, `Input`, `Checkbox`, the descriptions and the messages —
   are all here.

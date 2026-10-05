@@ -66,6 +66,18 @@ returns `.into_widget()`.
 | `DataTable`, `PaginatedDataTable` | rows and columns, sortable |
 | `Divider`, `CircleAvatar`, `Tooltip` | the small pieces |
 
+`Overlay` is where anything that has to escape the page goes — a dialog, a
+sheet, a menu. `MaterialApp` and `Shadcn` each put one above their content, so
+`Overlay::of(context)` reaches it from anywhere below:
+
+```rust
+let entry = Overlay::of(context).insert(|_cx| Center::new(Text::new("over everything")));
+entry.remove();
+```
+
+Entries fill the overlay and place themselves; the newest is on top; and the
+back button closes the topmost before a page pops.
+
 `Wrap` is the layout a `Row` cannot do: it puts children on a line and starts
 a new one when the next would not fit. Tags, a toolbar of buttons, or a
 paragraph built out of differently styled pieces all want it.

@@ -89,6 +89,7 @@ impl Size {
 ///
 /// A button with no `on_pressed` is disabled, and is drawn at half opacity the
 /// way `disabled:opacity-50` draws it.
+#[derive(Clone)]
 pub struct Button {
     label: Option<String>,
     child: Option<Widget>,
@@ -196,6 +197,23 @@ impl Button {
     /// disabled, which is how shadcn spells a form that is not ready yet.
     pub fn on_pressed_opt(mut self, f: Option<VoidCallback>) -> Self {
         self.on_pressed = f;
+        self
+    }
+
+    /// Runs `f` first, then whatever the button was already going to do.
+    ///
+    /// This is how a [`Dialog`](crate::Dialog) closes itself when one of its
+    /// buttons is pressed without taking that button's own handler away. A
+    /// button with nothing on it becomes enabled, since closing the dialog is
+    /// now something it does.
+    pub fn on_pressed_before(mut self, f: impl Fn() + 'static) -> Self {
+        let already = self.on_pressed.take();
+        self.on_pressed = Some(Rc::new(move || {
+            f();
+            if let Some(already) = &already {
+                already();
+            }
+        }));
         self
     }
 }

@@ -11,6 +11,7 @@ mod gesture;
 mod icon;
 mod layout;
 mod list;
+mod overlay;
 mod scroll;
 mod scroll_controller;
 mod table;
@@ -38,6 +39,7 @@ pub use self::layout::{
     Row, Spacer, Stack, StackFit, Wrap, WrapCrossAlignment,
 };
 pub use self::list::{ListView, ListViewState};
+pub use self::overlay::{Overlay, OverlayEntry, OverlayHost, OverlayId, OverlayState};
 pub use self::table::{
     FixedColumnWidth, FlexColumnWidth, FractionColumnWidth, IntrinsicColumnWidth, IntoTableRows, Table, TableBorder,
     TableCell, TableCellVerticalAlignment, TableColumnWidth, TableRow,

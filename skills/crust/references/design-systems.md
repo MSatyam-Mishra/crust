@@ -221,6 +221,43 @@ wide as their content, so an amount column stays snug against the actions.
 A data table needs room: `WidgetTester::new` is a 420-wide phone, so tests for
 one want `WidgetTester::with_size`.
 
+## Dialog
+
+```rust
+// At build time, where there is a context:
+Dialog::new()
+    .title("Share this project")
+    .description("Anyone with the link will be able to view it.")
+    .content(children![Input::new().label("Link")])
+    .action(Button::new("Cancel").outline().on_pressed(|| ()))
+    .action(Button::new("Copy link").on_pressed(copy))
+    .show(context);
+
+// The one that has to be answered: no closing by clicking past it.
+AlertDialog::new("Are you absolutely sure?")
+    .description("This cannot be undone.")
+    .cancel("Cancel")
+    .confirm(Button::new("Continue").destructive().on_pressed(delete))
+    .show(context);
+```
+
+A dialog goes into the [`Overlay`], so it escapes whatever clip, scroll view
+or column the page is made of. `Shadcn` and `MaterialApp` both provide one.
+
+**Opening one from a callback** needs a context that outlives the build:
+
+```rust
+let here = context.handle();              // a ContextHandle
+Button::new("Open").on_pressed(move || {
+    Dialog::new().title("Hello").show(&here);
+})
+```
+
+An action button closes the dialog *and* runs its own handler — in that order.
+`action_keeping_open` is for one that starts something the dialog then reports
+on. `show` hands back an `OverlayEntry`, so whatever opened a dialog can also
+close it.
+
 ## Card
 
 ```rust

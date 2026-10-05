@@ -65,6 +65,7 @@
 //! | [`Table`] | `<Table />` and everything in one |
 //! | [`DataTable`] | `<DataTable />` — checkbox column, sortable headers, row actions |
 //! | [`Card`] | `<Card />`, header, title, description, content, footer |
+//! | [`Dialog`], [`AlertDialog`] | `<Dialog />`, `<AlertDialog />` — over the page, in the overlay |
 //! | [`Badge`] | `<Badge />` |
 //! | [`Alert`] | `<Alert />` |
 //! | [`Separator`] | `<Separator />` |
@@ -88,6 +89,7 @@ mod badge;
 mod button;
 mod card;
 mod data_table;
+mod dialog;
 mod focus;
 mod input;
 mod progress;
@@ -110,6 +112,7 @@ pub use crate::button::{Button, ButtonState, Size as ButtonSize, Variant as Butt
 pub use crate::data_table::{
     DataColumn, DataRow, DataTable, Sort, ACTIONS_COLUMN, CHECKBOX_COLUMN,
 };
+pub use crate::dialog::{AlertDialog, Dialog, DIALOG_PADDING, DIALOG_WIDTH, SCRIM_OPACITY};
 pub use crate::card::{Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, CARD_GAP, CARD_PADDING};
 pub use crate::input::{Input, InputState, Label, INPUT_HEIGHT};
 pub use crate::progress::{Progress, Skeleton, SkeletonState, PROGRESS_HEIGHT};

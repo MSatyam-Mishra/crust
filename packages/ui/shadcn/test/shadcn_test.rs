@@ -687,6 +687,173 @@ fn a_data_table_without_selection_or_actions_is_just_a_table() {
 }
 
 // ---------------------------------------------------------------------------
+// Dialog
+// ---------------------------------------------------------------------------
+
+/// A page with a button that opens whatever dialog the test asks for.
+///
+/// `context.handle()` is the long-lived context a callback needs: a
+/// `BuildContext` only lives for the build it was handed to.
+fn with_dialog(open: impl Fn(&ContextHandle) + 'static) -> WidgetTester {
+    let open = Rc::new(open);
+    let mut tester = WidgetTester::with_size(
+        Shadcn::light(Builder::new(move |context| {
+            let here = context.handle();
+            let open = open.clone();
+            Center::new(
+                Column::new(children![
+                    Text::new("the page underneath"),
+                    Button::new("Open").on_pressed(move || open(&here)),
+                ])
+                .main_axis_size(MainAxisSize::Min),
+            )
+        })),
+        crust::geometry::Size::new(600.0, 600.0),
+    );
+    tester.pump();
+    tester
+}
+
+#[test]
+fn a_dialog_goes_over_the_page_and_dims_it() {
+    let mut tester = with_dialog(|cx| {
+        Dialog::new().title("Are you sure?").description("This cannot be undone.").show(cx);
+    });
+    assert!(tester.has_text("the page underneath"));
+
+    tester.tap_text("Open");
+    assert!(tester.has_text("Are you sure?"), "the dialog is showing: {:?}", tester.texts());
+    assert!(tester.has_text("This cannot be undone."));
+    // `bg-black/50` over the page: the corner is dimmed, not white.
+    let corner = tester.pixel(Offset::new(10.0, 10.0));
+    assert!(corner.red() < 200, "the page behind should be dimmed, found {corner:?}");
+}
+
+#[test]
+fn a_button_in_a_dialog_runs_its_handler_and_closes_it() {
+    let pressed = Rc::new(RefCell::new(0));
+    let counter = pressed.clone();
+    let mut tester = with_dialog(move |cx| {
+        let counter = counter.clone();
+        Dialog::new()
+            .title("Delete this?")
+            .action(Button::new("Cancel").outline().on_pressed(|| ()))
+            .action(Button::new("Delete").destructive().on_pressed(move || *counter.borrow_mut() += 1))
+            .show(cx);
+    });
+    tester.tap_text("Open");
+    assert!(tester.has_text("Delete this?"));
+
+    tester.tap_text("Delete");
+    assert_eq!(*pressed.borrow(), 1, "the handler ran");
+    assert!(!tester.has_text("Delete this?"), "and it closed: {:?}", tester.texts());
+}
+
+#[test]
+fn clicking_the_dimmed_page_closes_a_dialog_and_says_it_was_dismissed() {
+    let dismissed = Rc::new(RefCell::new(0));
+    let sink = dismissed.clone();
+    let mut tester = with_dialog(move |cx| {
+        let sink = sink.clone();
+        Dialog::new().title("Pick one").on_dismissed(move || *sink.borrow_mut() += 1).show(cx);
+    });
+    tester.tap_text("Open");
+    assert!(tester.has_text("Pick one"));
+
+    // Far from the card, which is centred.
+    tester.tap_at(Offset::new(20.0, 20.0));
+    assert!(!tester.has_text("Pick one"), "{:?}", tester.texts());
+    assert_eq!(*dismissed.borrow(), 1);
+}
+
+#[test]
+fn clicking_the_dialog_itself_does_not_close_it() {
+    let mut tester = with_dialog(|cx| {
+        Dialog::new().title("Still here").description("Clicking me changes nothing.").show(cx);
+    });
+    tester.tap_text("Open");
+    tester.tap_text("Still here");
+    assert!(tester.has_text("Still here"), "it stayed: {:?}", tester.texts());
+}
+
+#[test]
+fn an_alert_dialog_cannot_be_dismissed_by_clicking_past_it() {
+    let mut tester = with_dialog(|cx| {
+        AlertDialog::new("Are you absolutely sure?")
+            .description("This permanently deletes your account.")
+            .cancel("Cancel")
+            .confirm(Button::new("Continue").destructive().on_pressed(|| ()))
+            .show(cx);
+    });
+    tester.tap_text("Open");
+    tester.tap_at(Offset::new(20.0, 20.0));
+    assert!(tester.has_text("Are you absolutely sure?"), "it has to be answered: {:?}", tester.texts());
+
+    tester.tap_text("Cancel");
+    assert!(!tester.has_text("Are you absolutely sure?"), "and Cancel answers it");
+}
+
+#[test]
+fn a_dialog_can_be_closed_by_whatever_opened_it() {
+    let handle: Rc<RefCell<Option<OverlayEntry>>> = Default::default();
+    let slot = handle.clone();
+    let mut tester = with_dialog(move |cx| {
+        *slot.borrow_mut() = Some(Dialog::new().title("Working…").not_dismissible().show(cx));
+    });
+    tester.tap_text("Open");
+    assert!(tester.has_text("Working…"));
+
+    handle.borrow().as_ref().expect("the entry").remove();
+    tester.pump();
+    assert!(!tester.has_text("Working…"), "{:?}", tester.texts());
+}
+
+#[test]
+fn the_back_button_closes_a_dialog_before_the_page_under_it() {
+    let mut tester = with_dialog(|cx| {
+        Dialog::new().title("Close me").show(cx);
+    });
+    tester.tap_text("Open");
+    assert!(tester.has_text("Close me"));
+    assert!(tester.press_back(), "the back button was taken");
+    assert!(!tester.has_text("Close me"), "{:?}", tester.texts());
+    assert!(tester.has_text("the page underneath"), "and the page is still there");
+}
+
+#[test]
+fn two_dialogs_stack_and_close_newest_first() {
+    let mut tester = with_dialog(|cx| {
+        Dialog::new().title("First").show(cx);
+        Dialog::new().title("Second").show(cx);
+    });
+    tester.tap_text("Open");
+    assert!(tester.has_text("First") && tester.has_text("Second"));
+
+    tester.press_back();
+    assert!(!tester.has_text("Second"), "the newest closed first: {:?}", tester.texts());
+    assert!(tester.has_text("First"));
+}
+
+#[test]
+fn a_dialog_needs_an_overlay_and_says_so_when_there_is_none() {
+    // `Shadcn` and `MaterialApp` both provide one; a bare tree does not, and
+    // a caller who wanted a dialog should hear about that.
+    let mut tester = WidgetTester::new(Builder::new(|context| {
+        let has = Overlay::maybe_of(context).is_some();
+        Text::new(format!("overlay: {has}"))
+    }));
+    tester.pump();
+    assert!(tester.has_text("overlay: false"));
+
+    let mut tester = WidgetTester::new(Shadcn::light(Builder::new(|context| {
+        let has = Overlay::maybe_of(context).is_some();
+        Text::new(format!("overlay: {has}"))
+    })));
+    tester.pump();
+    assert!(tester.has_text("overlay: true"), "Shadcn provides one: {:?}", tester.texts());
+}
+
+// ---------------------------------------------------------------------------
 // Card
 // ---------------------------------------------------------------------------
 

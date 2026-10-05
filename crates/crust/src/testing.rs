@@ -237,6 +237,18 @@ impl WidgetTester {
         self.pump();
     }
 
+    /// Presses the system back button — Android's gesture, and the browser's
+    /// back. It is not an ordinary key: it unfocuses whatever had focus, then
+    /// goes to whoever registered a back handler, which is how a dialog closes
+    /// before the page under it pops.
+    ///
+    /// Returns whether anything took it. `false` is what closes the app.
+    pub fn press_back(&mut self) -> bool {
+        let handled = self.pipeline.back();
+        self.pump();
+        handled
+    }
+
     /// Sends a key with Ctrl (Cmd on macOS) held — Ctrl+Home and the rest,
     /// which [`WidgetTester::send_shortcut`] cannot reach because they are not
     /// characters.

@@ -13,7 +13,8 @@ use crate::framework::{
 use crate::geometry::Offset;
 use crate::material::theme::{Theme, ThemeData};
 use crate::widgets::{
-    Builder, DefaultTextStyle, FadeTransition, IconTheme, IconThemeData, IndexedStack, Provider, ScaleTransition,
+    Builder, DefaultTextStyle, FadeTransition, IconTheme, IconThemeData, IndexedStack, Overlay, Provider,
+    ScaleTransition,
     SlideTransition, StackFit, Text,
 };
 
@@ -107,7 +108,9 @@ impl StatelessWidget for MaterialApp {
                 theme.text_theme.body_medium,
                 IconTheme::new(
                     IconThemeData { color: Some(theme.color_scheme.on_surface), size: Some(24.0) },
-                    navigator,
+                    // Above the navigator: a dialog covers the page that
+                    // opened it, and stays put when another is pushed.
+                    Overlay::new(navigator),
                 ),
             ),
         )
@@ -462,7 +465,17 @@ impl State for NavigatorStateImpl {
         };
 
         let navigator = self.handle.clone();
-        context.register_back_handler(move || navigator.pop());
+        // Whatever is over the page takes the back button first — a dialog
+        // closes before the page under it goes anywhere.
+        let overlay = Overlay::maybe_of(context);
+        context.register_back_handler(move || {
+            if let Some(overlay) = &overlay {
+                if overlay.pop() {
+                    return true;
+                }
+            }
+            navigator.pop()
+        });
         Provider::new(self.handle.clone(), IndexedStack::new(top, pages).underlay(under).fit(StackFit::Expand))
             .into_widget()
     }

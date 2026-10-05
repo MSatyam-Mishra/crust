@@ -108,31 +108,34 @@ Each of these is finished and tested unless it says otherwise.
    reads it (`crust pkg search/info/add/publish`), and the site.
 9. **The site as a Crust app**, which needed two framework additions:
    **HTTP in the browser** (`fetch`) and the **`Wrap` layout**.
-10. **`launch_url`**, and the site's **Publish page** — see *uncommitted*
-    below.
+10. **`launch_url`**, and the site's **Publish page**.
+11. **The overlay layer** — `Overlay`/`OverlayEntry` in the framework,
+    `WidgetTester::press_back`, and shadcn's `Dialog` and `AlertDialog` on top
+    of it. See *uncommitted* below.
 
 ---
 
 ## Uncommitted right now
 
 ```
- M crates/crust/src/android.rs          launch_url's Android side
- M crates/crust/src/services.rs         launch_url
- M crustpack.store/app/lib/main.rs      the Publish route and header button
- M crustpack.store/app/lib/markdown.rs  links carry their URL and open
- M crustpack.store/app/test/widget_test.rs
- M crustpack.store/site/index.json      only the `generated` timestamp
-?? crates/crust/tests/launch_url_test.rs
-?? crustpack.store/app/lib/publish.rs
+ M crates/crust/src/material/app.rs      the overlay above the navigator
+ M crates/crust/src/testing.rs           WidgetTester::press_back
+ M crates/crust/src/widgets/mod.rs
+ M packages/ui/shadcn/lib/button.rs      Clone, and on_pressed_before
+ M packages/ui/shadcn/lib/lib.rs
+ M packages/ui/shadcn/lib/theme.rs       Shadcn provides an overlay
+?? crates/crust/src/widgets/overlay.rs   Overlay, OverlayEntry, OverlayState
+?? crates/crust/tests/overlay_test.rs    10 tests
+?? packages/ui/shadcn/lib/dialog.rs      Dialog, AlertDialog
 ```
 
-All of it passes its tests. The one thing **not verified** is
-`android::open_url` — building for Android needs the NDK, which was not
-installed on the machine this was written on, so that function has never been
-compiled. It mirrors the clipboard code beside it exactly, but check it before
-trusting it.
+Plus the documentation that goes with them. All of it passes: 31 workspace
+test binaries, 58 shadcn.
 
----
+The one thing **not verified** is `android::open_url` from the session before
+this one — building for Android needs the NDK, which was not installed on the
+machine this was written on, so that function has never been compiled. It
+mirrors the clipboard code beside it exactly, but check it before trusting it.
 
 ## The things that catch people out
 
@@ -172,9 +175,12 @@ with escapes in it, and never run a blanket regex over a source file.
 
 **Framework**
 
-- **No overlay layer.** Dialogs, sheets, popovers, dropdown menus, tooltips
-  and command palettes all need one. This is the single biggest blocker —
-  shadcn cannot finish without it, and neither can Cupertino.
+- **No anchored positioning.** The overlay exists now (`Overlay`,
+  `OverlayEntry`), and `Dialog`/`AlertDialog` are built on it. What is still
+  missing is a way to ask where a widget ended up on screen, which popovers,
+  dropdown menus and tooltips all need to hang off the thing that opened them.
+  Flutter does this with a `LayerLink` the target writes its global offset
+  into during paint; the same shape would work here.
 - **No rich text.** A paragraph with mixed styling is built out of one `Text`
   per word inside a `Wrap`. It works and it wraps, but a real `TextSpan` tree
   would be better.
@@ -187,9 +193,10 @@ with escapes in it, and never run a blanket regex over a source file.
   page's URL, so the store's package pages cannot be linked to.
 - **iOS has no HTTP, pickers or clipboard.**
 
-**shadcn_ui** — no `Textarea` scrollbar (above); dialog/sheet/popover/dropdown/
-tooltip/command all wait on the overlay layer; `Form` is react-hook-form glue
-whose pieces already exist.
+**shadcn_ui** — no `Textarea` scrollbar (above); `Dialog` and `AlertDialog`
+are done, `Sheet` and the command palette are short jobs on the same overlay,
+and popover/dropdown/tooltip wait on anchored positioning; `Form` is
+react-hook-form glue whose pieces already exist.
 
 **crustpack.store**
 
@@ -235,5 +242,6 @@ Full detail in [crustpack.store/README.md](crustpack.store/README.md).
 broken until then: the registry's default URL, every README link on the store,
 and the `--online` index check. It is a five-minute job that unblocks the rest.
 
-After that, the **overlay layer** is the highest-value framework work — it is
-what a dozen components are queued behind.
+After that, **anchored positioning** is the highest-value framework work: the
+overlay is in, so popover, dropdown menu and tooltip are only waiting on a way
+to ask where a widget is on screen.

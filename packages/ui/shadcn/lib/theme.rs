@@ -255,7 +255,12 @@ impl StatelessWidget for Shadcn {
         let theme = self.theme;
         Provider::new(
             theme,
-            DefaultTextStyle::new(theme.body(), ColoredBox::new(theme.colors.background, self.child.clone())),
+            DefaultTextStyle::new(
+                theme.body(),
+                // The overlay goes inside the theme, so a dialog it holds
+                // reads the same colours as the page that opened it.
+                ColoredBox::new(theme.colors.background, Overlay::new(self.child.clone())),
+            ),
         )
         .into_widget()
     }
