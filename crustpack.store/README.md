@@ -65,15 +65,17 @@ cd crustpack.store/app && crust run            # or run it in a window
 ```
 crustpack.store/
 ├── packages/           one YAML file per package — the index itself
-├── app/                the site, as a Crust app
+├── app/                the site, as a Crust app — and the whole deployment
 │   ├── lib/main.rs     the pages
 │   ├── lib/index.rs    the index, and the two requests it makes
 │   ├── lib/github.rs   signing in, and submitting a package from the page
 │   ├── lib/submit.rs   the part of the publish page that does that
-│   └── lib/markdown.rs Markdown, rendered as widgets
-├── api/github.mjs      the only server-side code here: the sign-in proxy
-├── site/               what gets published (only index.json is committed)
-├── tools/              the validator, the index builder and the site build
+│   ├── lib/markdown.rs Markdown, rendered as widgets
+│   └── web/            everything else that ships: see below
+│       ├── index.json  the index itself, as the site serves it
+│       ├── vercel.json caching and headers
+│       └── api/        the sign-in proxy, the only server-side code here
+├── tools/              the validator, the index builder and a local server
 ├── TEMPLATE.yaml       copy this to add a package
 └── PUBLISHING.md       how to publish one
 ```
@@ -128,7 +130,7 @@ node crustpack.store/tools/test_api.mjs   # the function's own tests
 
 ```sh
 python crustpack.store/tools/build_index.py --check      # validate, change nothing
-python crustpack.store/tools/build_index.py              # rewrite site/index.json
+python crustpack.store/tools/build_index.py              # rewrite app/web/index.json
 python crustpack.store/tools/build_index.py --online     # also check the links resolve
 python crustpack.store/tools/test_build_index.py         # the validator's own tests
 ```
@@ -136,14 +138,42 @@ python crustpack.store/tools/test_build_index.py         # the validator's own t
 CI runs the first of those on every pull request that touches `packages/`, so
 a malformed entry is caught before it reaches anyone's `crust pkg add`.
 
+## Building and deploying it
+
+```sh
+cd crustpack.store/app && crust build web
+```
+
+That is the whole build. `build/web/` is then the site, ready to upload
+anywhere: the page, the WebAssembly, `index.json`, `vercel.json` and the
+serverless function. Nothing copies anything in afterwards, because
+`crust build web` ships everything in the project's `web/` folder beside the
+app — see
+[the platform reference](../skills/crust/references/platforms.md#the-browser).
+
+For a host that builds from git, that means:
+
+| Setting | Value |
+|---|---|
+| Root Directory | `crustpack.store/app` |
+| Build Command | `crust build web` |
+| Output Directory | `build/web` |
+
+...with whatever install command gets `crust` onto the machine. The catch is
+that building needs Rust, the `wasm32-unknown-unknown` target and wasm-bindgen,
+and no hosting provider's build image has them — which is why
+[the workflow](../.github/workflows/crustpack-deploy.yml) builds in CI and
+uploads the folder instead.
+
 ## Running the site
 
 ```sh
 python crustpack.store/tools/build_site.py
 ```
 
-That compiles the app to WebAssembly, puts it in `site/` beside the index, and
-serves <http://localhost:8000>. Only `site/index.json` is committed — it is
+That rebuilds the index, runs `crust build web` and serves
+<http://localhost:8000>. It is a convenience, not part of the build: the build
+is the one line above. Only `app/web/index.json` is committed — it is
 what `crust pkg add` downloads, so it has to be there whether or not anyone
 has built the page; CI builds the rest.
 
@@ -171,7 +201,7 @@ break.
 
 So the split is: **build in CI, deploy the folder.**
 [`.github/workflows/crustpack-deploy.yml`](../.github/workflows/crustpack-deploy.yml)
-builds `site/` on every push that touches the store, the framework or
+builds `app/build/web/` on every push that touches the store, the framework or
 shadcn_ui, and hands the finished folder to Vercel. The toolchain is cached
 between runs, so it takes a couple of minutes.
 
@@ -179,7 +209,7 @@ between runs, so it takes a couple of minutes.
 
 ```sh
 npm i -g vercel
-cd crustpack.store/site          # after a local build
+cd crustpack.store/app/build/web # after a local build
 vercel link                      # creates .vercel/project.json
 cat .vercel/project.json         # the two ids below
 ```
@@ -235,7 +265,7 @@ not run `wasm-opt` yet; adding it would take a further slice off.
 
 ## Where the command looks
 
-`crust pkg add` fetches `site/index.json` from this repository over HTTPS and
+`crust pkg add` fetches `app/web/index.json` from this repository over HTTPS and
 keeps it for an hour. Point it somewhere else — a fork, a company's own index,
 a file on disk — with `CRUSTPACK_REGISTRY`:
 

@@ -1,7 +1,7 @@
 """Validates every package entry and writes the index the `crust` command reads.
 
 The index is the one file that has to be right: a malformed entry is a broken
-`crust pkg add` for everyone. So nothing reaches `site/index.json` without
+`crust pkg add` for everyone. So nothing reaches `app/web/index.json` without
 passing every check here, and CI runs this on each pull request that touches
 `packages/`.
 
@@ -29,7 +29,10 @@ except ModuleNotFoundError:  # pragma: no cover - said once, clearly
 
 STORE = pathlib.Path(__file__).resolve().parent.parent
 PACKAGES = STORE / "packages"
-INDEX = STORE / "site" / "index.json"
+# The index lives beside the app's other static files, because `crust build
+# web` copies everything in `app/web/` into the build. That is what makes the
+# deploy one command with no glue around it.
+INDEX = STORE / "app" / "web" / "index.json"
 
 NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 # Enough of semver to sort by and to match what a user asks for. The build

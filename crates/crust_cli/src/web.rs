@@ -57,23 +57,39 @@ pub fn build(root: &Path, spec: &Manifest, release: bool) -> Result<PathBuf> {
         bail!("wasm-bindgen failed");
     }
 
-    // A project can own its page: `crust create . --platforms web` writes one
-    // into web/, and anything there is used as it is.
-    let custom = root.join("web").join("index.html");
+    stage_page_and_extras(root, &out_dir, spec)?;
+    crate::copy_assets(root, spec, &out_dir)?;
+    Ok(out_dir)
+}
+
+/// Writes the page and copies everything else the build ships with.
+///
+/// A project can own its page: `crust create . --platforms web` writes one
+/// into `web/`, and anything there is used as it is.
+///
+/// Everything else in `web/` ships beside the app whether or not the page is a
+/// custom one — a serverless function, a hosting config, robots.txt, a
+/// favicon. Requiring an `index.html` before any of that would copy meant
+/// owning a page you only wanted the generated one of, and watching it go
+/// stale, so projects reached for a script instead. `web/` is simply "what
+/// else goes in the build".
+fn stage_page_and_extras(root: &Path, out_dir: &Path, spec: &Manifest) -> Result<()> {
+    let web = root.join("web");
+    let custom = web.join("index.html");
     if custom.is_file() {
         std::fs::copy(&custom, out_dir.join("index.html"))?;
-        for entry in std::fs::read_dir(root.join("web")).into_iter().flatten().flatten() {
-            let name = entry.file_name();
-            if name == "index.html" {
-                continue;
-            }
-            crate::copy_recursive(&entry.path(), &out_dir.join(name))?;
-        }
     } else {
         std::fs::write(out_dir.join("index.html"), page(spec))?;
     }
-    crate::copy_assets(root, spec, &out_dir)?;
-    Ok(out_dir)
+
+    for entry in std::fs::read_dir(&web).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        if name == "index.html" {
+            continue;
+        }
+        crate::copy_recursive(&entry.path(), &out_dir.join(name))?;
+    }
+    Ok(())
 }
 
 /// The page that loads the app.
@@ -251,6 +267,81 @@ pub fn open_browser(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("crust-web-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A crust.yaml on disk, since that is the only way to make a Manifest.
+    fn manifest_in(root: &std::path::Path) -> Manifest {
+        std::fs::write(root.join("crust.yaml"), "name: demo
+description: A demo app.
+version: 1.0.0
+").unwrap();
+        Manifest::load(root).expect("a manifest")
+    }
+
+    #[test]
+    fn a_project_with_nothing_in_web_still_gets_a_page() {
+        let root = scratch("plain");
+        let out = root.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let spec = manifest_in(&root);
+        stage_page_and_extras(&root, &out, &spec).unwrap();
+        let page = std::fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(page.contains("app.js"), "the generated page loads the app: {page}");
+    }
+
+    #[test]
+    fn web_ships_what_is_in_it_without_taking_over_the_page() {
+        // The gap this closes: shipping one extra file used to mean owning an
+        // index.html as well, and a hand-copied page goes stale the moment the
+        // generated one improves. Projects reached for a build script instead.
+        let root = scratch("extras");
+        let web = root.join("web");
+        std::fs::create_dir_all(web.join("api")).unwrap();
+        std::fs::write(web.join("api").join("hello.mjs"), "export default () => {}").unwrap();
+        std::fs::write(web.join("robots.txt"), "User-agent: *").unwrap();
+        let out = root.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+
+        let spec = manifest_in(&root);
+        stage_page_and_extras(&root, &out, &spec).unwrap();
+
+        // The page is still the generated one.
+        let page = std::fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(page.contains("app.js"), "{page}");
+        // And the extras came too, nested folders included.
+        assert_eq!(
+            std::fs::read_to_string(out.join("api").join("hello.mjs")).unwrap(),
+            "export default () => {}"
+        );
+        assert_eq!(std::fs::read_to_string(out.join("robots.txt")).unwrap(), "User-agent: *");
+    }
+
+    #[test]
+    fn a_custom_page_is_used_as_it_is_and_still_brings_its_neighbours() {
+        let root = scratch("custom");
+        let web = root.join("web");
+        std::fs::create_dir_all(&web).unwrap();
+        std::fs::write(web.join("index.html"), "<!doctype html><title>mine</title>").unwrap();
+        std::fs::write(web.join("vercel.json"), "{}").unwrap();
+        let out = root.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+
+        let spec = manifest_in(&root);
+        stage_page_and_extras(&root, &out, &spec).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(out.join("index.html")).unwrap(),
+            "<!doctype html><title>mine</title>",
+            "a custom page is used as it is"
+        );
+        assert_eq!(std::fs::read_to_string(out.join("vercel.json")).unwrap(), "{}");
+    }
 
     #[test]
     fn serves_only_what_is_in_the_folder() {

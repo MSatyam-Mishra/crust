@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const FUNCTION = join(HERE, '..', 'api', 'github.mjs');
+const FUNCTION = join(HERE, '..', 'app', 'web', 'api', 'github.mjs');
 const handler = (await import('file://' + FUNCTION)).default;
 
 function fakeResponse() {

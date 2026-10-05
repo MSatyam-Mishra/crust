@@ -18,7 +18,7 @@ use serde::Deserialize;
 /// Where the index lives when nothing says otherwise. It is a file in the
 /// framework's own repository, so there is no server to keep running.
 pub const DEFAULT_REGISTRY: &str =
-    "https://raw.githubusercontent.com/MSatyam-Mishra/crust/master/crustpack.store/site/index.json";
+    "https://raw.githubusercontent.com/MSatyam-Mishra/crust/master/crustpack.store/app/web/index.json";
 
 /// How long a downloaded index is reused before asking again.
 const FRESH_FOR: Duration = Duration::from_secs(60 * 60);

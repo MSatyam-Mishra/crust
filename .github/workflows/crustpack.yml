@@ -28,7 +28,7 @@ jobs:
 
       - run: python -m pip install --quiet pyyaml
 
-      - name: Every entry is valid, and site/index.json matches them
+      - name: Every entry is valid, and app/web/index.json matches them
         run: python crustpack.store/tools/build_index.py --check
 
       - name: The validator's own tests
@@ -82,5 +82,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: crustpack-site
-          path: crustpack.store/site
+          path: crustpack.store/app/build/web
           if-no-files-found: error

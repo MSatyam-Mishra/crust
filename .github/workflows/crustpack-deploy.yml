@@ -67,9 +67,9 @@ jobs:
       # Nothing below here should run against a half-built folder.
       - name: Check what is about to go out
         run: |
-          ls -lh crustpack.store/site
+          ls -lh crustpack.store/app/build/web
           for file in index.html app.js app_bg.wasm index.json vercel.json api/github.mjs; do
-            test -s "crustpack.store/site/$file" || { echo "missing $file"; exit 1; }
+            test -s "crustpack.store/app/build/web/$file" || { echo "missing $file"; exit 1; }
           done
 
       - name: Deploy
@@ -87,10 +87,10 @@ jobs:
           if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.production }}" = "true" ]; then
             target="--prod"
           fi
-          vercel deploy crustpack.store/site $target --yes --token "$VERCEL_TOKEN"
+          vercel deploy crustpack.store/app/build/web $target --yes --token "$VERCEL_TOKEN"
 
       - uses: actions/upload-artifact@v4
         with:
           name: crustpack-site
-          path: crustpack.store/site
+          path: crustpack.store/app/build/web
           if-no-files-found: error

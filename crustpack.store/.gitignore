@@ -1,8 +1,2 @@
 # Written by running the tools.
 __pycache__/
-
-# The site is built from app/ — only the index is committed, because that is
-# what `crust pkg add` downloads and it has to be there whether or not anyone
-# has built the page. CI builds the rest and publishes it.
-site/*
-!site/index.json

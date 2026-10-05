@@ -170,7 +170,7 @@ class TheIndexItself(unittest.TestCase):
         committed = json.loads(build_index.INDEX.read_text(encoding="utf-8"))
         self.assertTrue(
             build_index.same_but_for_the_clock(committed, index),
-            "site/index.json is stale — run build_index.py and commit it",
+            "app/web/index.json is stale — run build_index.py and commit it",
         )
 
     def test_the_template_is_a_valid_entry(self):

@@ -95,6 +95,30 @@ HTTP works in a browser: a request becomes the page's `fetch()`, so `Dio` and
 `FutureBuilder` are the same code there as anywhere. `Dio::download` to a file
 is the exception — a page has no filesystem.
 
+### Shipping other files with the build
+
+Anything in the project's `web/` folder is copied into `build/web/` beside the
+WebAssembly:
+
+```
+web/
+├── index.html        optional — replaces the generated page if it is there
+├── favicon.ico
+├── robots.txt
+├── vercel.json       or netlify.toml, or whatever the host reads
+├── index.json        data the app fetches from beside itself
+└── api/hello.mjs     a serverless function, for hosts that pick those up
+```
+
+So `crust build web` produces a folder that can be deployed as it is, with no
+script around it to copy things in afterwards. `index.html` is the only name
+with a meaning: write one and it is used as it is, leave it out and the
+generated page is written instead — either way the rest of `web/` comes along.
+
+[crustpack.store](../../../crustpack.store) is built this way: its package
+index, its hosting config and its one serverless function all live in
+`app/web/`, and deploying it is `crust build web` and uploading the folder.
+
 Not in a browser yet: file and image pickers, the clipboard, extra windows,
 the accessibility bridge.
 
