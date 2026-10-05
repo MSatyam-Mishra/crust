@@ -207,6 +207,8 @@ pub fn page(theme: &Theme, back: impl Fn(()) + 'static) -> Widget {
                 ])
                 .main_axis_size(MainAxisSize::Min)
                 .into_widget(),
+                SizedBox::new().height(18.0).into_widget(),
+                super::submit::SubmitCard.into_widget(),
             ],
             theme,
         ),

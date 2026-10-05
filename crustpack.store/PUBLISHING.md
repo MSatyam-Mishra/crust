@@ -86,12 +86,37 @@ git push && git push --tags
 
 ## 4. Open a pull request
 
-Copy what `crust pkg publish` printed into
+There are three ways, and they all end in the same pull request.
+
+**Let the command do it.** Sign in once, then publish with `--submit`:
+
+```sh
+crust pkg login            # prints a code to enter on github.com
+crust pkg publish --submit
+```
+
+It forks the index, commits `crustpack.store/packages/crust_charts.yaml` on a
+branch and opens the request, then prints the link. The sign-in asks for the
+`public_repo` scope — enough to fork a public repository and open a request
+against it, and nothing else. The token is kept outside your project
+(`%APPDATA%\crust` or `~/.config/crust`); `crust pkg logout` forgets it, and
+revoking it properly is done at
+[github.com/settings/applications](https://github.com/settings/applications).
+
+**Let the site do it.** [crustpack.store/publish](https://crustpack.store) has
+the same thing behind "Sign in with GitHub": paste what `crust pkg publish`
+printed, and it opens the request.
+
+**Or do it by hand.** Copy what `crust pkg publish` printed into
 `crustpack.store/packages/crust_charts.yaml` in a fork of the Crust
-repository, and open a pull request. CI validates it; a person reads it.
+repository, and open a pull request. Nothing about the index requires you to
+sign in to anything.
+
+Either way CI validates it and a person reads it.
 
 For a new release of a package already listed, add the version to the top of
-its `versions:` list. Nothing else changes.
+its `versions:` list — `--submit` does this for you, and says it is updating
+rather than adding. Nothing else changes.
 
 ## What gets checked
 

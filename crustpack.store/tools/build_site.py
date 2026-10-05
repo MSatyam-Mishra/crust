@@ -33,6 +33,11 @@ BUILT = ["index.html", "app.js", "app_bg.wasm"]
 # because that folder is not in git.
 ALONGSIDE = ["vercel.json"]
 
+# Vercel looks for serverless functions in `api/` at the root of whatever is
+# deployed, and what gets deployed is `site/` — so the function has to be
+# copied in beside the page. There is one: the sign-in proxy.
+FOLDERS = ["api"]
+
 
 def crust() -> str:
     """The `crust` command from this checkout, falling back to the PATH."""
@@ -71,6 +76,13 @@ def build() -> int:
         source = STORE / name
         if source.is_file():
             shutil.copyfile(source, SITE / name)
+
+    for name in FOLDERS:
+        source = STORE / name
+        if source.is_dir():
+            target = SITE / name
+            shutil.rmtree(target, ignore_errors=True)
+            shutil.copytree(source, target)
 
     print("Writing the index...")
     index = subprocess.run([sys.executable, str(STORE / "tools" / "build_index.py")])

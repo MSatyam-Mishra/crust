@@ -111,29 +111,55 @@ Each of these is finished and tested unless it says otherwise.
 10. **`launch_url`**, and the site's **Publish page**.
 11. **The overlay layer** — `Overlay`/`OverlayEntry` in the framework,
     `WidgetTester::press_back`, and shadcn's `Dialog` and `AlertDialog` on top
-    of it. See *uncommitted* below.
+    of it.
+12. **Signing in, and submitting a package in one command.** `crust pkg login`
+    signs in through GitHub's device flow; `crust pkg publish --submit` forks
+    the index, commits the entry on a branch and opens the pull request. The
+    site's publish page does the same behind "Sign in with GitHub". See
+    *uncommitted* below.
 
 ---
 
 ## Uncommitted right now
 
 ```
- M crates/crust/src/material/app.rs      the overlay above the navigator
- M crates/crust/src/testing.rs           WidgetTester::press_back
- M crates/crust/src/widgets/mod.rs
- M packages/ui/shadcn/lib/button.rs      Clone, and on_pressed_before
- M packages/ui/shadcn/lib/lib.rs
- M packages/ui/shadcn/lib/theme.rs       Shadcn provides an overlay
-?? crates/crust/src/widgets/overlay.rs   Overlay, OverlayEntry, OverlayState
-?? crates/crust/tests/overlay_test.rs    10 tests
-?? packages/ui/shadcn/lib/dialog.rs      Dialog, AlertDialog
+ M crates/crust_cli/src/main.rs          pkg login/logout/whoami, publish --submit
+?? crates/crust_cli/src/github.rs        the device flow and the submission
+ M crustpack.store/app/crust.yaml        serde_json
+ M crustpack.store/app/lib/main.rs       one page width for the header and the body
+ M crustpack.store/app/lib/publish.rs    the submit card on step 4
+ M crustpack.store/app/test/widget_test.rs
+?? crustpack.store/app/lib/github.rs     the same flow, from the browser
+?? crustpack.store/app/lib/submit.rs     the sign-in and submit card
+?? crustpack.store/api/github.mjs        the sign-in proxy (the only server code)
+?? crustpack.store/tools/test_api.mjs    its tests
+ M crustpack.store/tools/build_site.py   copies api/ into what gets deployed
+ M crustpack.store/README.md
+ M crustpack.store/PUBLISHING.md
+ M skills/crust/references/cli.md
+ M .github/workflows/crustpack-deploy.yml
 ```
 
-Plus the documentation that goes with them. All of it passes: 31 workspace
-test binaries, 58 shadcn.
+All of it passes: 31 workspace test binaries (34 in `crust_cli`, one of them
+ignored because it needs the network), 39 in the store app, 19 shadcn doc
+tests, 26 index-validator tests, 10 for the serverless function.
 
-The one thing **not verified** is `android::open_url` from the session before
-this one — building for Android needs the NDK, which was not installed on the
+**None of the signing in works until an OAuth app exists**, and creating one is
+an account-level thing nobody else can do for you:
+
+1. [github.com/settings/applications/new](https://github.com/settings/applications/new),
+   tick **Enable Device Flow** — it is off by default and the sign-in 404s
+   without it.
+2. `GITHUB_CLIENT_ID` in the Vercel project, for the site.
+3. `DEFAULT_CLIENT_ID` in `crates/crust_cli/src/github.rs`, for the command —
+   or `CRUSTPACK_GITHUB_CLIENT_ID` in the environment. A client id is public;
+   there is no secret anywhere in this, because the device flow has none.
+
+Until then both say so plainly and point at the by-hand route, which still
+works and always will.
+
+The other thing **not verified** is `android::open_url` from an earlier
+session — building for Android needs the NDK, which was not installed on the
 machine this was written on, so that function has never been compiled. It
 mirrors the clipboard code beside it exactly, but check it before trusting it.
 
@@ -166,8 +192,22 @@ publish page — needs `with_size`, or taps land outside the surface and miss.
 should scan a couple of rows for the darkest, not pin an exact one.
 
 **The bash heredoc in this environment mangles `\n` inside Python strings.**
-Several files were damaged this way. Use the Edit/Write tools for anything
-with escapes in it, and never run a blanket regex over a source file.
+Several files were damaged this way — a `\r\n` written through one came out as
+a literal CR followed by a CRLF, which rustc rejects as a bare CR. Use the
+Edit/Write tools for anything with escapes in it, and never run a blanket regex
+over a source file.
+
+**Tests that set environment variables cannot run beside each other.** Rust
+runs a crate's tests in threads of one process, so `CRUSTPACK_GITHUB_API` set
+by one test is seen by the next. The sign-in tests take a mutex first — see
+`exclusive()` in [`crates/crust_cli/src/github.rs`](crates/crust_cli/src/github.rs).
+They passed one at a time and failed together, which is the confusing way
+round.
+
+**A web app cannot read its own URL.** This is why signing in from the site
+uses the device flow rather than a "Sign in with GitHub" redirect: a redirect
+comes back with `?code=` in the URL, and there would be nothing to read it out
+of. Worth revisiting if deep links ever land.
 
 ---
 
@@ -202,8 +242,12 @@ react-hook-form glue whose pieces already exist.
 
 - The repository is **not public yet** — `github.com/MSatyam-Mishra/crust`
   returns 404. Until it is pushed, the default registry URL and the seeded
-  `shadcn_ui` README both 404. `build_index.py --online` reports this
-  correctly.
+  `shadcn_ui` README both 404, and nothing can be submitted at all: a
+  submission forks the index, and there is nothing there to fork.
+  `build_index.py --online` reports this correctly, and
+  `crust pkg publish --submit` says so in as many words.
+- **No OAuth app exists yet**, so neither sign-in has anything to sign in to.
+  See *Uncommitted* above for the three places a client id goes.
 - The index holds **one package**, `shadcn_ui`.
 - Not hosted yet. See *Deploying* below.
 
@@ -238,9 +282,15 @@ Full detail in [crustpack.store/README.md](crustpack.store/README.md).
 
 ## If you only do one thing next
 
-**Push the repository publicly.** Several things are waiting on it and look
-broken until then: the registry's default URL, every README link on the store,
-and the `--online` index check. It is a five-minute job that unblocks the rest.
+**Push the repository publicly, then create the OAuth app.** More is waiting
+on the first than before: the registry's default URL, every README link on the
+store, the `--online` index check, and now the whole submission path, which
+cannot fork a repository that is not there. The second is three minutes at
+[github.com/settings/applications/new](https://github.com/settings/applications/new)
+— tick **Enable Device Flow**, then put the client id in the two places listed
+under *Uncommitted*. Together they turn `crust pkg login` and the site's
+"Sign in with GitHub" from code that has never run into the normal way to
+publish.
 
 After that, **anchored positioning** is the highest-value framework work: the
 overlay is in, so popover, dropdown menu and tooltip are only waiting on a way

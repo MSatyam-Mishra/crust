@@ -45,7 +45,24 @@ crust pkg deps                          # the tree
 crust pkg search charts                 # crustpack.store, the package index
 crust pkg info crust_charts
 crust pkg publish                       # get a package ready to be listed
+crust pkg publish --submit              # ...and open the pull request that lists it
+
+crust pkg login                         # sign in to GitHub, for --submit
+crust pkg whoami
+crust pkg logout
 ```
+
+`crust pkg publish` checks everything the index checks, writes the portable
+`Cargo.toml` a published package has to commit, and prints the entry to add to
+`crustpack.store/packages/`. `--submit` goes further: it forks the index,
+commits that entry on a branch and opens the pull request, so publishing is one
+command rather than a trip through a web form.
+
+That needs `crust pkg login` first, which signs in through GitHub's device flow
+— it prints a code, you enter it on github.com, and the token is kept outside
+your project. It asks for the `public_repo` scope, which is enough to fork a
+public repository and open a request against it and nothing else. `CRUSTPACK_TOKEN`
+overrides the stored one, which is what CI should use.
 
 `crust pkg add <name>` looks in three places, in order, and says which one it
 used:

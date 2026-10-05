@@ -2,6 +2,7 @@
 
 mod android;
 mod devtools;
+mod github;
 mod icons;
 mod ios;
 mod web;
@@ -242,7 +243,21 @@ enum PkgCmd {
         /// Check and print, but write nothing.
         #[arg(long)]
         check: bool,
+        /// Open the pull request that adds this to the index, rather than
+        /// printing the entry to submit by hand. Needs `crust pkg login`.
+        #[arg(long)]
+        submit: bool,
     },
+    /// Sign in to GitHub, so `crust pkg publish --submit` can open the pull
+    /// request that lists a package.
+    ///
+    /// Opens a page, waits for a code to be approved, and keeps the token
+    /// outside the project. Nothing is written into your repository.
+    Login,
+    /// Forget the GitHub sign-in.
+    Logout,
+    /// Which GitHub account `crust pkg` is signed in as.
+    Whoami,
     /// Update dependencies to the newest versions crust.yaml allows (Cargo.lock).
     Upgrade {
         /// Also raise constraints in crust.yaml to the latest major versions.
@@ -446,7 +461,10 @@ fn main() {
             PkgCmd::Remove { package, dev } => pkg_remove(&package, dev),
             PkgCmd::Search { query, refresh } => pkg_search(&query, refresh),
             PkgCmd::Info { package, refresh } => pkg_info(&package, refresh),
-            PkgCmd::Publish { check } => pkg_publish(check),
+            PkgCmd::Publish { check, submit } => pkg_publish(check, submit),
+            PkgCmd::Login => pkg_login(),
+            PkgCmd::Logout => pkg_logout(),
+            PkgCmd::Whoami => pkg_whoami(),
             PkgCmd::Upgrade { major_versions } => project_root().and_then(|r| tools::pkg_upgrade(&r, major_versions)),
             PkgCmd::Outdated => project_root().and_then(|r| tools::pkg_outdated(&r)),
             PkgCmd::Deps { all } => project_root().and_then(|r| tools::pkg_deps(&r, all)),
@@ -744,7 +762,7 @@ fn pkg_info(name: &str, refresh: bool) -> Result<()> {
 
 /// Gets a package ready to go into the index: the checks the store will make,
 /// the Cargo.toml the package has to commit, and the entry to submit.
-fn pkg_publish(check: bool) -> Result<()> {
+fn pkg_publish(check: bool, submit: bool) -> Result<()> {
     let root = project_root()?;
     let spec = Manifest::load(&root)?;
     let mut problems: Vec<String> = Vec::new();
@@ -814,33 +832,118 @@ fn pkg_publish(check: bool) -> Result<()> {
     let repository = spec.repository.clone().unwrap_or_default();
     let tag = format!("v{}", version.split('+').next().unwrap_or(&version));
 
+    let entry = index_entry(&spec, &version, &tag, &repository);
+
     if check {
-        println!("{} {version} is ready to publish.", spec.name);
-    } else {
-        std::fs::write(root.join("Cargo.toml"), &portable)?;
-        println!("Wrote a portable Cargo.toml: it names the framework by git tag rather than by a path");
-        println!("on this machine, so the package builds for whoever installs it. Commit it.");
+        println!("{} {version} is ready to publish.
+", spec.name);
+        println!("{entry}");
+        return Ok(());
     }
 
-    println!("\nThen:");
-    println!("  git tag {tag} && git push --tags");
-    println!("  open a pull request adding this to crustpack.store/packages/{}.yaml:\n", spec.name);
+    std::fs::write(root.join("Cargo.toml"), &portable)?;
+    println!("Wrote a portable Cargo.toml: it names the framework by git tag rather than by a path");
+    println!("on this machine, so the package builds for whoever installs it. Commit it.");
 
+    if !submit {
+        println!("
+Then:");
+        println!("  git tag {tag} && git push --tags");
+        println!("  open a pull request adding this to {}/{}.yaml:
+", github::PACKAGES_DIR, spec.name);
+        println!("{entry}");
+        println!("Or let `crust pkg publish --submit` open that pull request for you.");
+        println!("Nothing is uploaded either way: the store keeps the entry, your repository keeps the code.");
+        return Ok(());
+    }
+
+    // --submit. The tag is the one thing that cannot be checked from here and
+    // is the usual reason a submission is sent back, so say it plainly before
+    // asking a reviewer to look.
+    println!("
+Make sure {tag} is pushed — the index checks out that tag, so an entry without one");
+    println!("is an entry nobody can install:
+  git tag {tag} && git push --tags
+");
+
+    let submission = github::submit(&spec.name, &version, &entry)?;
+    println!(
+        "Opened the pull request that {} {} {version} on crustpack.store:",
+        if submission.update { "updates" } else { "adds" },
+        spec.name
+    );
+    println!("  {}", submission.url);
+    println!("
+It is reviewed by hand, so it is listed once that is merged. Nothing was uploaded:");
+    println!("the store keeps the entry, your repository keeps the code.");
+    Ok(())
+}
+
+/// The index entry for a package: what a pull request adds to
+/// `crustpack.store/packages/<name>.yaml`.
+fn index_entry(spec: &Manifest, version: &str, tag: &str, repository: &str) -> String {
     let mut entry = String::new();
-    entry.push_str(&format!("name: {}\n", spec.name));
-    entry.push_str(&format!("description: {:?}\n", spec.description.as_deref().unwrap_or("").trim()));
-    entry.push_str(&format!("repository: {}\n", repository.trim_end_matches('/').trim_end_matches(".git")));
-    entry.push_str(&format!("license: {}\n", spec.license.as_deref().unwrap_or("")));
+    entry.push_str(&format!("name: {}
+", spec.name));
+    entry.push_str(&format!("description: {:?}
+", spec.description.as_deref().unwrap_or("").trim()));
+    entry.push_str(&format!("repository: {}
+", repository.trim_end_matches('/').trim_end_matches(".git")));
+    entry.push_str(&format!("license: {}
+", spec.license.as_deref().unwrap_or("")));
     if let Some(homepage) = &spec.homepage {
-        entry.push_str(&format!("homepage: {homepage}\n"));
+        entry.push_str(&format!("homepage: {homepage}
+"));
     }
     if let Some(topics) = spec.topics.as_ref().filter(|t| !t.is_empty()) {
-        entry.push_str(&format!("tags: [{}]\n", topics.join(", ")));
+        entry.push_str(&format!("tags: [{}]
+", topics.join(", ")));
     }
-    entry.push_str("versions:\n");
-    entry.push_str(&format!("  - version: {version}\n    tag: {tag}\n"));
-    println!("{entry}");
-    println!("Nothing is uploaded: the store keeps the entry, your repository keeps the code.");
+    entry.push_str("versions:
+");
+    entry.push_str(&format!("  - version: {version}
+    tag: {tag}
+"));
+    entry
+}
+
+fn pkg_login() -> Result<()> {
+    if let Some(who) = github::whoami()? {
+        println!("Already signed in to GitHub as {who}.");
+        println!("Run `crust pkg logout` first to sign in as someone else.");
+        return Ok(());
+    }
+    println!("Signing in to GitHub, so a submission can open its own pull request.");
+    println!("This asks for the `public_repo` scope — enough to fork the index and open a request,");
+    println!("and nothing else. The token is kept outside this project.");
+    let who = github::login()?;
+    println!("
+Signed in as {who}. `crust pkg publish --submit` will open pull requests as you.");
+    Ok(())
+}
+
+fn pkg_logout() -> Result<()> {
+    if github::logout()? {
+        println!("Signed out. The token is still valid on GitHub until you revoke it at");
+        println!("https://github.com/settings/applications — do that if it may have leaked.");
+    } else {
+        println!("Not signed in.");
+    }
+    Ok(())
+}
+
+fn pkg_whoami() -> Result<()> {
+    match github::whoami() {
+        Ok(Some(who)) => println!("{who}"),
+        Ok(None) => println!("Not signed in. Run `crust pkg login`."),
+        // Asking GitHub is the honest answer, because a token can be revoked
+        // there. But being off the network is not the same as being signed
+        // out, and saying so would send someone to sign in again for nothing.
+        Err(error) => match github::signed_in_as() {
+            Some(who) => println!("{who} (recorded here; could not reach github.com to confirm)"),
+            None => return Err(error),
+        },
+    }
     Ok(())
 }
 

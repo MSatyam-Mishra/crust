@@ -11,12 +11,33 @@
 //! It reads `index.json` from beside itself and each README from the
 //! repository that owns it.
 
+pub mod github;
 pub mod index;
 pub mod markdown;
 pub mod publish;
+pub mod submit;
 
 use index::{Index, Package};
 use shadcn_ui::*;
+
+/// The widest the page's content gets, and the gutter either side of it.
+///
+/// The header and the body both measure themselves against this, so the logo
+/// and the first line of the page start at the same x. They did not once, and
+/// a column of text floating in the middle of a full-width header is the kind
+/// of thing you cannot stop seeing.
+pub const PAGE_WIDTH: f32 = 1080.0;
+const GUTTER: f32 = 20.0;
+
+/// Centres `child` in a column no wider than [`PAGE_WIDTH`], with the gutter
+/// inside it so the edges line up whatever the window is doing.
+pub fn page_shell<M: 'static>(child: impl IntoWidget<M>) -> Widget {
+    Center::new(ConstrainedBox::new(
+        BoxConstraints::new(0.0, PAGE_WIDTH + GUTTER * 2.0, 0.0, f32::INFINITY),
+        Padding::new(EdgeInsets::symmetric(0.0, GUTTER), child),
+    ))
+    .into_widget()
+}
 
 #[crust::main]
 fn main() {
@@ -62,14 +83,10 @@ impl State for StoreState {
             theme,
             Column::new(children![
                 self.header(context, &theme),
-                Expanded::new(SingleChildScrollView::new(Center::new(
-                    // A column of text is unreadable at full width on a
-                    // desktop, so it stops at something a page can hold.
-                    SizedBox::new().width(820.0).child(Padding::new(
-                        EdgeInsets::symmetric(32.0, 20.0),
-                        self.body(context),
-                    )),
-                ))),
+                Expanded::new(SingleChildScrollView::new(page_shell(Padding::new(
+                    EdgeInsets::symmetric(32.0, 0.0),
+                    self.body(context),
+                )))),
             ])
             .cross_axis_alignment(CrossAxisAlignment::Stretch),
         )
@@ -114,12 +131,12 @@ impl StoreState {
         .on_tap(move || home(()));
 
         Container::new()
-            .padding(EdgeInsets::symmetric(12.0, 20.0))
+            .padding(EdgeInsets::symmetric(12.0, 0.0))
             .decoration(BoxDecoration::new().color(theme.colors.background).border(Border::all(
                 theme.colors.border,
                 1.0,
             )))
-            .child(
+            .child(page_shell(
                 Row::new(children![
                     MouseRegion::new(brand).cursor(MouseCursor::Click),
                     Spacer::new(),
@@ -130,7 +147,7 @@ impl StoreState {
                         .on_changed(context.set_state_with(|s, on: bool| s.dark = on)),
                 ])
                 .cross_axis_alignment(CrossAxisAlignment::Center),
-            )
+            ))
             .into_widget()
     }
 

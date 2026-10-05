@@ -414,3 +414,170 @@ fn screenshots() {
         tester.screenshot(format!("../doc/{file}.png")).expect("the screenshot is written");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Signing in, and submitting from the page
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_page_offers_to_submit_it_for_you() {
+    let tester = tall_page(app::publish::page(&Theme::light(), |_| ()));
+    for text in ["Submit it from here", "Sign in with GitHub"] {
+        assert!(tester.has_text(text), "{text} is missing: {:?}", tester.texts());
+    }
+    // The by-hand route stays: someone who would rather not sign in to
+    // anything still has a way through.
+    assert!(tester.has_text("Start the pull request"), "{:?}", tester.texts());
+}
+
+#[test]
+fn it_says_what_signing_in_is_allowed_to_do() {
+    // A sign-in that does not say what it can do is one nobody should accept.
+    let tester = tall_page(app::publish::page(&Theme::light(), |_| ()));
+    let said = tester.texts().join(" ");
+    assert!(said.contains("public_repo"), "the scope, by name: {said}");
+    assert!(said.contains("fork the index"), "and what that is for: {said}");
+}
+
+#[test]
+fn an_entry_is_read_for_its_name_and_version() {
+    // What `crust pkg publish` prints, which is what people will paste.
+    let entry = "name: crust_charts\n\
+                 description: \"Charts for Crust: line, bar and pie.\"\n\
+                 repository: https://github.com/someone/crust_charts\n\
+                 license: MIT OR Apache-2.0\n\
+                 tags: [charts, dataviz]\n\
+                 versions:\n  - version: 0.2.1\n    tag: v0.2.1\n";
+    assert_eq!(
+        app::github::describe(entry).unwrap(),
+        ("crust_charts".to_string(), "0.2.1".to_string())
+    );
+}
+
+#[test]
+fn the_fields_can_be_in_any_order_and_quoted() {
+    // Hand-written entries will not look like the generated one.
+    let entry = "versions:\n  - version: '1.0.0'\n    tag: v1.0.0\nname: \"thing\"\nlicense: MIT\n";
+    assert_eq!(app::github::describe(entry).unwrap(), ("thing".to_string(), "1.0.0".to_string()));
+}
+
+#[test]
+fn a_nested_name_is_not_mistaken_for_the_package() {
+    // `name:` also appears under `authors:` in some entries, indented. The
+    // top-level one is the package; an indented one is not, and submitting
+    // under the wrong file name would be a pull request nobody can merge.
+    let entry = "name: real_package\nauthors:\n  - name: Someone Else\nversions:\n  - version: 0.1.0\n";
+    assert_eq!(app::github::describe(entry).unwrap().0, "real_package");
+
+    // And with only the nested one, there is no package name at all.
+    let entry = "authors:\n  - name: Someone Else\nversions:\n  - version: 0.1.0\n";
+    assert!(app::github::describe(entry).is_err(), "an indented name is not the package's");
+}
+
+#[test]
+fn an_entry_that_is_not_ready_says_which_line_is_missing() {
+    let problem = app::github::describe("description: just a description\n").unwrap_err();
+    assert!(problem.contains("name:"), "{problem}");
+
+    let problem = app::github::describe("name: thing\n").unwrap_err();
+    assert!(problem.contains("version"), "{problem}");
+
+    // A name the index would reject is worth catching before four API calls.
+    let problem = app::github::describe("name: Crust-Charts\nversions:\n  - version: 1.0.0\n").unwrap_err();
+    assert!(problem.contains("lowercase"), "{problem}");
+}
+
+#[test]
+fn the_entry_goes_to_github_as_the_contents_api_wants_it() {
+    // The one place a bug would be invisible until a pull request arrived
+    // holding garbage: the file is sent base64, on one line.
+    let entry = "name: thing\nversions:\n  - version: 1.0.0\n";
+    let encoded = app::github::base64(entry.as_bytes());
+    assert!(!encoded.contains('\n'), "{encoded}");
+    assert_eq!(app::github::base64(b"foobar"), "Zm9vYmFy");
+    assert_eq!(app::github::base64(b"fo"), "Zm8=");
+}
+
+#[test]
+fn the_site_and_the_command_submit_to_the_same_place() {
+    // These are two implementations of one thing. If they drift, the site
+    // opens pull requests against a repository nobody is watching.
+    assert_eq!(app::github::UPSTREAM_OWNER, "MSatyam-Mishra");
+    assert_eq!(app::github::UPSTREAM_REPO, "crust");
+    assert_eq!(app::github::UPSTREAM_BRANCH, "master");
+    assert_eq!(app::github::PACKAGES_DIR, "crustpack.store/packages");
+    // And the same path the publishing guide tells people to use by hand.
+    assert!(app::publish::REPOSITORY.ends_with("/crust"));
+}
+
+#[test]
+fn the_header_and_the_page_start_at_the_same_x() {
+    // The complaint this fixes: the header ran the full width of the window
+    // while the page under it was a narrow column in the middle, so the logo
+    // and the first line of the page were nowhere near each other.
+    //
+    // They line up now because both go through one shell, so this measures
+    // where that shell actually puts things — two different children, two
+    // separate uses of it, same left edge.
+    app::markdown::load_fonts();
+    let wide = Size::new(1280.0, 400.0);
+    let mut tester = WidgetTester::with_size(
+        Shadcn::light(Column::new(children![
+            app::page_shell(Row::new(children![Text::new("logo"), Spacer::new(), Text::new("header end")])),
+            app::page_shell(Row::new(children![Text::new("the page"), Spacer::new(), Text::new("page end")])),
+        ])),
+        wide,
+    );
+    tester.pump();
+
+    let logo = tester.find_text("logo").expect("the logo");
+    let page = tester.find_text("the page").expect("the page");
+    assert!(
+        (logo.left - page.left).abs() < 1.0,
+        "the header starts at {} and the page at {}",
+        logo.left,
+        page.left
+    );
+    let header_end = tester.find_text("header end").expect("the header's right");
+    let page_end = tester.find_text("page end").expect("the page's right");
+    assert!(
+        (header_end.right() - page_end.right()).abs() < 1.0,
+        "they should end together: {} and {}",
+        header_end.right(),
+        page_end.right()
+    );
+
+    // A window wider than the page gets a gutter either side, not a page
+    // stretched to fill it.
+    let gutter = logo.left;
+    assert!(gutter > 20.0, "1280 is wider than the page, so there should be one: {gutter}");
+    assert!(
+        (header_end.right() - (wide.width - gutter)).abs() < 2.0,
+        "and the same gutter on the right: content ends at {}, window is {}",
+        header_end.right(),
+        wide.width
+    );
+}
+
+#[test]
+fn a_narrow_window_wastes_no_margin() {
+    // A phone is narrower than the page, so it should get all of it bar the
+    // gutter — not a column centred inside a column.
+    app::markdown::load_fonts();
+    let mut tester = WidgetTester::with_size(
+        Shadcn::light(app::page_shell(Row::new(children![Text::new("logo"), Spacer::new(), Text::new("end")]))),
+        Size::new(420.0, 200.0),
+    );
+    tester.pump();
+    let logo = tester.find_text("logo").expect("the logo");
+    let end = tester.find_text("end").expect("the end");
+    assert!(logo.left < 25.0, "the gutter, and no more: {}", logo.left);
+    assert!(end.right() > 395.0, "it should reach the other side: {}", end.right());
+}
+
+#[test]
+fn the_page_is_wide_enough_to_have_been_the_point() {
+    // The number itself, because the bug was that it was 820 against a header
+    // running the full width of the window.
+    assert!(app::PAGE_WIDTH >= 1000.0, "{} is the bug, not the fix", app::PAGE_WIDTH);
+}

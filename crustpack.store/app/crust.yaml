@@ -17,6 +17,9 @@ dependencies:
   serde:
     version: ^1.0
     features: [derive]
+  # The GitHub API is JSON, and the submission builds request bodies by hand.
+  serde_json:
+    version: ^1.0
 
 dev_dependencies:
 

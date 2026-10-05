@@ -68,7 +68,10 @@ crustpack.store/
 ├── app/                the site, as a Crust app
 │   ├── lib/main.rs     the pages
 │   ├── lib/index.rs    the index, and the two requests it makes
+│   ├── lib/github.rs   signing in, and submitting a package from the page
+│   ├── lib/submit.rs   the part of the publish page that does that
 │   └── lib/markdown.rs Markdown, rendered as widgets
+├── api/github.mjs      the only server-side code here: the sign-in proxy
 ├── site/               what gets published (only index.json is committed)
 ├── tools/              the validator, the index builder and the site build
 ├── TEMPLATE.yaml       copy this to add a package
@@ -82,9 +85,44 @@ The short version: put your package on GitHub, tag a release, copy
 pull request. `crust pkg publish` in your package folder prints the exact file
 to paste.
 
+Or skip the pull request: `crust pkg login` once, then `crust pkg publish
+--submit` forks the index, commits the entry and opens the request for you.
+The site's publish page does the same thing behind "Sign in with GitHub".
+
 [PUBLISHING.md](PUBLISHING.md) has the long version, including the one thing
 that catches people out: a published package commits its `Cargo.toml`, because
 Cargo needs one to build from Git and yours is normally generated and ignored.
+
+### The one piece of server-side code
+
+[`api/github.mjs`](api/github.mjs) is a serverless function that forwards two
+requests to github.com and nothing else. It exists because github.com's two
+sign-in endpoints send no CORS headers, so a page cannot read their answers —
+everything after the sign-in goes straight from the browser to
+`api.github.com`, which does.
+
+It holds **no client secret**: the device flow does not use one. A client id is
+public, and on its own it can do nothing without a person approving a code.
+
+To turn it on for a deployment:
+
+1. Create an OAuth app at
+   [github.com/settings/applications/new](https://github.com/settings/applications/new)
+   and tick **Enable Device Flow**. It is off by default, and the sign-in 404s
+   without it.
+2. Set `GITHUB_CLIENT_ID` in the Vercel project's environment variables.
+3. For the command rather than the site, people set
+   `CRUSTPACK_GITHUB_CLIENT_ID` to the same value — or a build of `crust` sets
+   `DEFAULT_CLIENT_ID` in
+   [`crates/crust_cli/src/github.rs`](../crates/crust_cli/src/github.rs).
+
+Without `GITHUB_CLIENT_ID` the function answers 501 and the site says to
+publish with `crust pkg publish --submit` or by hand instead, so a deployment
+that skips this still works — it just has no sign-in button that does anything.
+
+```sh
+node crustpack.store/tools/test_api.mjs   # the function's own tests
+```
 
 ## Checking the index
 
