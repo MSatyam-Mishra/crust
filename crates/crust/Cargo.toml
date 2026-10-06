@@ -13,7 +13,7 @@ default = []
 gpu = ["dep:vello", "dep:pollster", "dep:wgpu"]
 
 [dependencies]
-crust_macros = { path = "../crust_macros", version = "0.1.0" }
+crust_macros = { path = "../crust_macros", version = "0.2.0" }
 winit = "0.30"
 softbuffer = "0.4"
 tiny-skia = "0.11"
