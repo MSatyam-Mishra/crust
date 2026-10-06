@@ -14,9 +14,9 @@
 //! page, navy surfaces, Xcode's syntax colours, one warm accent. The palette
 //! numbers came off its stylesheet — see [`theme`].
 
-pub mod code;
-pub mod sections;
-pub mod theme;
+mod code;
+mod sections;
+mod theme;
 
 use crust::widgets::*;
 use theme::{Palette, Type, NARROW};

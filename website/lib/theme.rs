@@ -169,3 +169,38 @@ pub fn load_fonts() {
         .add_font(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").to_vec())
         .load();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn channels(colour: Color) -> [u8; 3] {
+        [((colour.0 >> 16) & 0xFF) as u8, ((colour.0 >> 8) & 0xFF) as u8, (colour.0 & 0xFF) as u8]
+    }
+
+    #[test]
+    fn both_themes_keep_text_apart_from_the_page() {
+        // A palette whose text matches its background is a blank page. Cheap
+        // to check, and exactly what a late colour tweak causes.
+        for palette in [Palette::light(), Palette::dark()] {
+            let name = if palette.dark { "dark" } else { "light" };
+            for (what, colour) in
+                [("text", palette.text), ("muted", palette.muted), ("accent", palette.accent)]
+            {
+                let difference: i32 = channels(colour)
+                    .iter()
+                    .zip(channels(palette.background))
+                    .map(|(a, b)| (*a as i32 - b as i32).abs())
+                    .sum();
+                assert!(difference > 90, "{what} is too close to the background in {name} mode");
+            }
+        }
+    }
+
+    #[test]
+    fn the_page_is_wide_enough_to_have_been_the_point() {
+        // The number itself: the complaint that started it was a column of
+        // text floating in the middle of a full-width header.
+        assert!(PAGE_WIDTH >= 1000.0, "{PAGE_WIDTH} is the bug, not the fix");
+    }
+}

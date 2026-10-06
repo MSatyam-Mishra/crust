@@ -528,3 +528,71 @@ pub fn footer(palette: &Palette) -> Widget {
         .main_axis_size(MainAxisSize::Min)
         .into_widget()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::theme::load_fonts;
+    use crust::geometry::Size;
+    use crust::testing::WidgetTester;
+
+    /// One section on its own, at a given width.
+    fn section(child: Widget, width: f32) -> WidgetTester {
+        load_fonts();
+        let mut tester = WidgetTester::with_size(
+            ColoredBox::new(Palette::dark().background, SingleChildScrollView::new(child)),
+            Size::new(width, 1400.0),
+        );
+        tester.pump();
+        tester
+    }
+
+    #[test]
+    fn every_platform_the_framework_claims_is_listed() {
+        let palette = Palette::dark();
+        let tester = section(platforms(&palette, 1280.0), 1280.0);
+        for platform in ["Windows", "macOS", "Linux", "Android", "iOS", "Web"] {
+            assert!(tester.has_text(platform), "{platform} is missing: {:?}", tester.texts());
+        }
+    }
+
+    #[test]
+    fn the_install_steps_are_the_ones_that_work() {
+        // These are what someone will paste. They have to match what the SDK
+        // actually asks for, which is a clone and a PATH — there is no
+        // installer to point at.
+        let palette = Palette::dark();
+        let tester = section(get_started(&palette, 1280.0), 1280.0);
+        let said = tester.texts().join(" ");
+        assert!(said.contains("git clone https://github.com/MSatyam-Mishra/crust.git"), "{said}");
+        assert!(said.contains("crust doctor"), "{said}");
+    }
+
+    #[test]
+    fn a_narrow_window_folds_to_one_column() {
+        // A phone gets the cards stacked, not three squeezed side by side.
+        let palette = Palette::dark();
+        let wide = section(pillars(&palette, 1280.0), 1280.0);
+        let narrow = section(pillars(&palette, 420.0), 420.0);
+
+        let first = wide.find_text("Desktop apps").expect("the first card");
+        let second = wide.find_text("Mobile apps").expect("the second card");
+        assert!(second.left > first.left + 100.0, "side by side on a desktop");
+
+        let first = narrow.find_text("Desktop apps").expect("the first card");
+        let second = narrow.find_text("Mobile apps").expect("the second card");
+        assert!((second.left - first.left).abs() < 2.0, "stacked on a phone");
+        assert!(second.top > first.top, "and in order");
+    }
+
+    #[test]
+    fn the_wash_starts_and_ends_where_it_says() {
+        let top = Color(0xFF000000);
+        let bottom = Color(0xFFFFFFFF);
+        assert_eq!(mix(top, bottom, 0.0), top);
+        assert_eq!(mix(top, bottom, 1.0), bottom);
+        // And the middle is the middle, not one end.
+        let middle = mix(top, bottom, 0.5);
+        assert!((((middle.0 >> 16) & 0xFF) as i32 - 128).abs() <= 1, "{middle:?}");
+    }
+}

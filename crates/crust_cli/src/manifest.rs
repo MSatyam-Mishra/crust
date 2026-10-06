@@ -67,6 +67,24 @@ pub struct CrustSection {
     pub android: Option<AndroidSection>,
     #[serde(default)]
     pub ios: Option<IosSection>,
+    #[serde(default)]
+    pub web: Option<WebSection>,
+}
+
+/// `crust: web:` settings in crust.yaml.
+#[derive(Debug, Default, Deserialize)]
+pub struct WebSection {
+    /// What the page is painted before the app has drawn anything.
+    ///
+    /// A browser shows white until WebAssembly loads, so a dark app flashes.
+    /// Setting this to the app's own background makes the load invisible
+    /// rather than a white rectangle followed by a dark one.
+    pub background: Option<String>,
+    /// The same, for a browser in dark mode. Without it `background` is used
+    /// for both.
+    pub background_dark: Option<String>,
+    /// The browser tab's title. Defaults to the app's `description`.
+    pub title: Option<String>,
 }
 
 /// `crust: ios:` settings in crust.yaml.
@@ -481,6 +499,14 @@ pub fn generate_manifest_from(spec: &Manifest, target: Target, source: SdkSource
     out.push_str("\n# Built for reloading: line numbers in backtraces, without the rest of\n");
     out.push_str("# the debug information, which is most of what a debug build writes.\n");
     out.push_str("[profile.dev]\ndebug = \"line-tables-only\"\n");
+    // A release build is what ships, and on the web it is what somebody waits
+    // for. `strip` is the one that matters: debug information is most of an
+    // untuned WebAssembly module and none of it runs. Optimisation stays at 3
+    // rather than dropping to `z` — this is a renderer, and a smaller download
+    // that draws more slowly is a bad trade on every frame after the first.
+    out.push_str("\n# What ships. `strip` matters most on the web, where the download is\n");
+    out.push_str("# something a person waits through.\n");
+    out.push_str("[profile.release]\nopt-level = 3\nlto = true\ncodegen-units = 1\nstrip = true\n");
     out.push_str("\n# Each Crust app is its own workspace root.\n[workspace]\n");
     Ok(out)
 }

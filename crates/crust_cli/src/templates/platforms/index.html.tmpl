@@ -6,21 +6,57 @@
     <meta name="description" content="{{description}}" />
     <title>{{name}}</title>
     <style>
-      html, body { margin: 0; height: 100%; background: #fff; }
-      canvas { display: block; touch-action: none; }
-      /* Shown until the app has loaded and drawn its first frame. */
+      /* What a visitor sees before any of your code has run.
+         Three rules shape it:
+
+         No flash. A browser paints this page before the app exists, so a dark
+         app that starts as a white rectangle looks broken. Set these two
+         colours to your app's own background.
+
+         Nothing to read. A page that says "Loading…" is a page apologising
+         for itself. There is a mark, and it only appears if the wait is long
+         enough to notice — a quick load shows nothing at all.
+
+         It leaves properly. The mark fades, so the app arriving is one
+         movement rather than a cut. */
+      :root { color-scheme: light dark; }
+      html, body { margin: 0; height: 100%; background: #ffffff; overflow: hidden; }
+      @media (prefers-color-scheme: dark) {
+        html, body { background: #0b0f14; }
+      }
+      canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+
       #loading {
         position: fixed; inset: 0; display: grid; place-items: center;
-        font: 16px system-ui, sans-serif; color: #555;
+        opacity: 0; pointer-events: none;
+        animation: crust-in .4s ease .5s forwards;
+      }
+      #loading span {
+        width: 26px; height: 26px; border-radius: 50%;
+        border: 2px solid currentColor; border-right-color: transparent;
+        color: #80868f; animation: crust-spin .8s linear infinite;
+      }
+      #loading.ready { animation: none; opacity: 0; transition: opacity .3s ease; }
+      @keyframes crust-in { to { opacity: 1; } }
+      @keyframes crust-spin { to { transform: rotate(1turn); } }
+      @media (prefers-reduced-motion: reduce) {
+        #loading span { animation: none; border-right-color: currentColor; opacity: .35; }
       }
     </style>
   </head>
   <body>
-    <div id="loading">Loading {{name}}…</div>
+    <div id="loading"><span></span></div>
     <!-- `crust build web` puts app.js and app_bg.wasm next to this file. -->
     <script type="module">
       import init from './app.js';
-      init().then(() => document.getElementById('loading')?.remove());
+      init().then(() => {
+        const mark = document.getElementById('loading');
+        if (!mark) return;
+        mark.classList.add('ready');
+        mark.addEventListener('transitionend', () => mark.remove(), { once: true });
+        // The transition never fires if the mark was still invisible.
+        setTimeout(() => mark.remove(), 400);
+      });
     </script>
   </body>
 </html>

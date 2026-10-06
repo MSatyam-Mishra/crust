@@ -235,3 +235,92 @@ pub fn command(text: &str, palette: &Palette) -> Widget {
         .child(Column::new(lines).cross_axis_alignment(CrossAxisAlignment::Start).main_axis_size(MainAxisSize::Min))
         .into_widget()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::theme::Palette;
+    use crust::geometry::Size;
+    use crust::testing::WidgetTester;
+
+    #[test]
+    fn highlighting_never_loses_a_character() {
+        // The samples are what people copy. A highlighter that drops a brace
+        // hands them code that does not compile.
+        let lines = [
+            "fn main() {",
+            "    let x = \"a string with } and // in it\";",
+            "#[crust::main]",
+            "    Text::new(self.count.to_string()),",
+            "        .on_pressed(context.set_state(|s| s.count += 1)),",
+            "// a comment with \"quotes\" and a { brace",
+            "",
+            "let r = 1..3;",
+        ];
+        for line in lines {
+            let rebuilt: String = tokenize(line).into_iter().map(|(text, _)| text).collect();
+            assert_eq!(rebuilt, line, "the tokens must put the line back together exactly");
+        }
+    }
+
+    #[test]
+    fn the_pieces_of_a_line_are_coloured_as_what_they_are() {
+        let tokens = tokenize("    let count: i32 = 1; // start");
+        let kind_of = |needle: &str| tokens.iter().find(|(t, _)| t == needle).map(|(_, k)| *k);
+        assert_eq!(kind_of("let"), Some(Kind::Keyword));
+        assert_eq!(kind_of("count"), Some(Kind::Plain));
+        assert_eq!(kind_of("1"), Some(Kind::Number));
+        assert_eq!(kind_of("// start"), Some(Kind::Comment));
+    }
+
+    #[test]
+    fn a_macro_keeps_its_bang_and_a_type_is_told_from_a_name() {
+        let tokens = tokenize("Column::new(children![Text::new(\"hi\")])");
+        let seen: Vec<(&str, Kind)> = tokens.iter().map(|(t, k)| (t.as_str(), *k)).collect();
+        assert!(seen.contains(&("Column", Kind::Type)), "{seen:?}");
+        assert!(seen.contains(&("children!", Kind::Macro)), "the bang belongs to it: {seen:?}");
+        assert!(seen.contains(&("new", Kind::Plain)), "{seen:?}");
+        assert!(seen.iter().any(|(t, k)| *k == Kind::Str && t.contains("hi")), "{seen:?}");
+    }
+
+    #[test]
+    fn a_comment_swallows_what_looks_like_code_after_it() {
+        let tokens = tokenize("let a = 1; // let b = \"2\";");
+        let comments: Vec<_> = tokens.iter().filter(|(_, k)| *k == Kind::Comment).collect();
+        assert_eq!(comments.len(), 1, "one comment, not a comment and some code: {tokens:?}");
+        assert_eq!(comments[0].0, "// let b = \"2\";");
+    }
+
+    #[test]
+    fn an_unterminated_string_does_not_run_off_the_end() {
+        // A line can be cut off mid-sample. It must still come back whole.
+        let line = "let s = \"never closed";
+        let rebuilt: String = tokenize(line).into_iter().map(|(t, _)| t).collect();
+        assert_eq!(rebuilt, line);
+    }
+
+    #[test]
+    fn a_space_between_two_tokens_survives_being_drawn() {
+        // A line is one widget per token, and the gaps between tokens are
+        // tokens too. The engine used to trim the whitespace off every line it
+        // laid out, so a widget holding a single space drew nothing and the
+        // samples read `fnmain()`. Fixed in `push_line` in crust/src/text.rs;
+        // this is the check from the side that noticed.
+        super::super::theme::load_fonts();
+        let palette = Palette::dark();
+        let mut tester = WidgetTester::with_size(
+            ColoredBox::new(palette.background, block("fn main() {", &palette)),
+            Size::new(600.0, 200.0),
+        );
+        tester.pump();
+
+        let keyword = tester.find_text("fn").expect("the keyword");
+        let name = tester.find_text("main").expect("the function name");
+        assert!(
+            name.left > keyword.left + keyword.width,
+            "`fn` ends at {} and `main` starts at {} — they are touching",
+            keyword.left + keyword.width,
+            name.left
+        );
+    }
+}

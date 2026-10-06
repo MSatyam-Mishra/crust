@@ -15,6 +15,15 @@ dependencies:
 dev_dependencies:
 
 crust:
+  web:
+    # What the page is painted before any of this code has run. The site opens
+    # dark, so the page does too and the hand-off is invisible — a browser
+    # paints white otherwise, and a dark app arriving after a white rectangle
+    # looks like something went wrong.
+    background: "#051416"
+    background_dark: "#051416"
+    title: "Crust — a fast, portable UI framework for Rust"
+
   # A browser lends a page no fonts, and this app draws its own text, so it
   # brings its own. Inter for the prose, JetBrains Mono for the code — both
   # OFL, with their licences beside them.

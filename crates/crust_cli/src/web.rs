@@ -95,36 +95,91 @@ fn stage_page_and_extras(root: &Path, out_dir: &Path, spec: &Manifest) -> Result
 }
 
 /// The page that loads the app.
+///
+/// What happens before WebAssembly arrives is the first thing anybody sees, so
+/// this page is built around three rules.
+///
+/// **No white flash.** A browser paints the page before the app exists, and a
+/// dark app that starts as a white rectangle looks broken. The backdrop
+/// follows the browser's colour scheme, and `crust: web: background:` in
+/// crust.yaml sets it exactly.
+///
+/// **Nothing to read.** A page that says "Loading…" is a page apologising for
+/// itself. There is a mark, and it only appears if the wait is long enough to
+/// notice — a load that finishes in half a second shows nothing at all, which
+/// is the point.
+///
+/// **It leaves properly.** The mark fades rather than vanishing, so the app
+/// appearing reads as one movement.
 fn page(spec: &Manifest) -> String {
-    let title = spec.description.clone().unwrap_or_else(|| spec.name.clone());
+    let web = spec.crust.as_ref().and_then(|c| c.web.as_ref());
+    let title = web
+        .and_then(|w| w.title.clone())
+        .or_else(|| spec.description.clone())
+        .unwrap_or_else(|| spec.name.clone());
+    // Neutral enough to sit under anything, and close enough to a typical dark
+    // app that the hand-off is not a jolt.
+    let light = web.and_then(|w| w.background.clone()).unwrap_or_else(|| "#ffffff".into());
+    let dark = web
+        .and_then(|w| w.background_dark.clone())
+        .or_else(|| web.and_then(|w| w.background.clone()))
+        .unwrap_or_else(|| "#0b0f14".into());
+
     format!(
         r#"<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="{light}" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="{dark}" media="(prefers-color-scheme: dark)" />
     <title>{title}</title>
     <style>
-      html, body {{ margin: 0; height: 100%; background: #fff; }}
+      :root {{ color-scheme: light dark; }}
+      html, body {{ margin: 0; height: 100%; background: {light}; overflow: hidden; }}
+      @media (prefers-color-scheme: dark) {{
+        html, body {{ background: {dark}; }}
+      }}
       canvas {{ display: block; width: 100vw; height: 100vh; touch-action: none; }}
-      /* Shown until the app has loaded and drawn its first frame. */
+
+      /* Held back, so a quick load never shows it. */
       #loading {{
         position: fixed; inset: 0; display: grid; place-items: center;
-        font: 16px system-ui, sans-serif; color: #555;
+        opacity: 0; pointer-events: none;
+        animation: crust-in .4s ease .5s forwards;
+      }}
+      #loading span {{
+        width: 26px; height: 26px; border-radius: 50%;
+        border: 2px solid currentColor; border-right-color: transparent;
+        color: #80868f; animation: crust-spin .8s linear infinite;
+      }}
+      #loading.ready {{ animation: none; opacity: 0; transition: opacity .3s ease; }}
+      @keyframes crust-in {{ to {{ opacity: 1; }} }}
+      @keyframes crust-spin {{ to {{ transform: rotate(1turn); }} }}
+      @media (prefers-reduced-motion: reduce) {{
+        #loading span {{ animation: none; border-right-color: currentColor; opacity: .35; }}
       }}
     </style>
   </head>
   <body>
-    <div id="loading">Loading {name}…</div>
+    <div id="loading"><span></span></div>
     <script type="module">
       import init from './app.js';
-      init().then(() => document.getElementById('loading')?.remove());
+      init().then(() => {{
+        const mark = document.getElementById('loading');
+        if (!mark) return;
+        mark.classList.add('ready');
+        mark.addEventListener('transitionend', () => mark.remove(), {{ once: true }});
+        // The transition never fires if the mark was still invisible.
+        setTimeout(() => mark.remove(), 400);
+      }});
     </script>
   </body>
 </html>
 "#,
         title = html_escape(&title),
-        name = html_escape(&spec.name),
+        light = html_escape(&light),
+        dark = html_escape(&dark),
     )
 }
 
