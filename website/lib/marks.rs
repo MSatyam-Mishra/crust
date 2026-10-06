@@ -5,21 +5,13 @@
 //! they scale to any size, take the colour they are given, cost nothing to
 //! download, and cannot go missing from a deploy.
 //!
-//! They are *marks*, not logos. A simplified window, a rounded phone, a globe:
-//! enough to tell six platforms apart at a glance, and deliberately not any
-//! company's trademark — those belong to their owners and have no place being
-//! redrawn approximately.
+//! These are *marks*, not logos: a window, a phone, a globe, a box. Real
+//! company logos live in [`super::logos`], taken from Simple Icons — a
+//! trademark redrawn approximately looks approximate, which is exactly how the
+//! hand-drawn penguin and apple that used to be here looked.
 
 use crust::widgets::*;
 
-/// Four panes, the way Windows has drawn itself since 2012. A square split in
-/// four is geometry, not a trademark.
-pub const WINDOWS: IconData = IconData::custom(|c, g, col| {
-    g.fill_polygon(c, &[(3.0, 5.2), (10.8, 4.1), (10.8, 11.3), (3.0, 11.3)], col);
-    g.fill_polygon(c, &[(12.2, 3.9), (21.0, 2.7), (21.0, 11.3), (12.2, 11.3)], col);
-    g.fill_polygon(c, &[(3.0, 12.7), (10.8, 12.7), (10.8, 19.9), (3.0, 18.8)], col);
-    g.fill_polygon(c, &[(12.2, 12.7), (21.0, 12.7), (21.0, 21.3), (12.2, 20.1)], col);
-});
 
 /// A desktop window: a frame with a title bar.
 pub const DESKTOP: IconData = IconData::custom(|c, g, col| {
@@ -62,56 +54,8 @@ pub const WEB: IconData = IconData::custom(|c, g, col| {
     }
 });
 
-/// A penguin-ish mark for Linux: a body and two feet, no trademark.
-pub const LINUX: IconData = IconData::custom(|c, g, col| {
-    let pts: Vec<(f32, f32)> = (0..=36)
-        .map(|i| {
-            let t = i as f32 / 36.0 * std::f32::consts::TAU;
-            (12.0 + 5.5 * t.cos(), 11.0 + 7.5 * t.sin())
-        })
-        .collect();
-    g.polyline(c, &pts, col);
-    g.line(c, 9.0, 19.5, 7.0, 21.5, col);
-    g.line(c, 15.0, 19.5, 17.0, 21.5, col);
-    g.line(c, 10.5, 8.0, 10.5, 9.5, col);
-    g.line(c, 13.5, 8.0, 13.5, 9.5, col);
-});
 
-/// A rounded body with a bite and a leaf — the shape, filled, which is what
-/// reads at this size. A shape, not a logo.
-pub const APPLE: IconData = IconData::custom(|c, g, col| {
-    let body: Vec<(f32, f32)> = (0..=48)
-        .map(|i| {
-            let t = i as f32 / 48.0 * std::f32::consts::TAU;
-            // Slightly pinched at the top, which is what makes it an apple
-            // rather than a circle.
-            let pinch = 1.0 - 0.18 * (t.sin().max(0.0));
-            (12.0 + 7.2 * t.cos() * pinch, 14.0 + 7.6 * t.sin())
-        })
-        .collect();
-    g.fill_polygon(c, &body, col);
-    g.fill_polygon(c, &[(12.3, 6.6), (16.2, 2.6), (15.6, 6.4), (12.6, 7.4)], col);
-});
 
-/// A filled dome with two antennae and two eyes.
-pub const ANDROID: IconData = IconData::custom(|c, g, col| {
-    let mut dome: Vec<(f32, f32)> = (0..=28)
-        .map(|i| {
-            let t = std::f32::consts::PI + i as f32 / 28.0 * std::f32::consts::PI;
-            (12.0 + 8.2 * t.cos(), 16.0 + 8.2 * t.sin())
-        })
-        .collect();
-    dome.push((20.2, 16.0));
-    dome.push((3.8, 16.0));
-    g.fill_polygon(c, &dome, col);
-    g.line(c, 6.6, 6.2, 8.8, 9.6, col);
-    g.line(c, 17.4, 6.2, 15.2, 9.6, col);
-    // The eyes are knocked out by drawing the background colour back over, and
-    // the painter has only one colour — so they are left as a gap in the dome
-    // instead, which reads the same at this size.
-    g.fill_polygon(c, &[(9.2, 11.6), (10.2, 11.6), (10.2, 12.6), (9.2, 12.6)], col);
-    g.fill_polygon(c, &[(13.8, 11.6), (14.8, 11.6), (14.8, 12.6), (13.8, 12.6)], col);
-});
 
 /// Stacked layers, for anything about the engine or the widget tree.
 pub const LAYERS: IconData = IconData::custom(|c, g, col| {
@@ -140,14 +84,10 @@ pub const BRUSH: IconData = IconData::custom(|c, g, col| {
 
 /// Every mark, for the gallery in the docs.
 pub const ALL: &[(&str, IconData)] = &[
-    ("WINDOWS", WINDOWS),
     ("DESKTOP", DESKTOP),
     ("PHONE", PHONE),
     ("TABLET", TABLET),
     ("WEB", WEB),
-    ("LINUX", LINUX),
-    ("APPLE", APPLE),
-    ("ANDROID", ANDROID),
     ("LAYERS", LAYERS),
     ("BOLT", BOLT),
     ("PACKAGE", PACKAGE),
@@ -159,6 +99,31 @@ mod tests {
     use super::*;
     use crust::geometry::Size;
     use crust::testing::WidgetTester;
+
+    #[test]
+    fn every_logo_draws_something() {
+        // A logo is path data read at runtime: a typo in it is a blank square,
+        // and nothing in the code would say so.
+        for (name, data) in crate::logos::ALL {
+            let mut tester = WidgetTester::with_size(
+                ColoredBox::new(
+                    Color(0xFF00_0000),
+                    Center::new(Icon::new(*data).size(48.0).color(Color(0xFFFF_FFFF))),
+                ),
+                Size::new(80.0, 80.0),
+            );
+            tester.pump();
+            let mut lit = 0;
+            for y in 0..80 {
+                for x in 0..80 {
+                    if tester.pixel(Offset::new(x as f32, y as f32)).0 != 0xFF00_0000 {
+                        lit += 1;
+                    }
+                }
+            }
+            assert!(lit > 150, "{name} drew only {lit} pixels — its path data did not parse");
+        }
+    }
 
     #[test]
     fn every_mark_draws_something() {

@@ -11,13 +11,48 @@ use crate::render::{HitTestResult, RenderObject};
 /// Describes an icon. Built-in icons live in [`Icons`].
 #[derive(Clone, Copy)]
 pub struct IconData {
-    painter: fn(&mut Canvas, &Grid, Color),
+    shape: Shape,
+}
+
+/// How an icon is drawn: by running code, or by reading SVG path data.
+#[derive(Clone, Copy)]
+enum Shape {
+    Painted(fn(&mut Canvas, &Grid, Color)),
+    /// The `d` attribute of an SVG `<path>`, on the same 24×24 grid.
+    Svg(&'static str),
 }
 
 impl IconData {
     /// A custom icon painted on a 24×24 design grid.
     pub const fn custom(painter: fn(&mut Canvas, &Grid, Color)) -> Self {
-        IconData { painter }
+        IconData { shape: Shape::Painted(painter) }
+    }
+
+    /// An icon from SVG path data — the `d` attribute of a `<path>`, on the
+    /// same 24×24 grid.
+    ///
+    /// This is how to use a published icon set: Simple Icons, Lucide, Material
+    /// Symbols all ship their shapes this way, and a logo drawn from its real
+    /// outline looks like the logo. One approximated by hand does not.
+    ///
+    /// ```no_run
+    /// use crust::widgets::*;
+    ///
+    /// const WINDOWS: IconData =
+    ///     IconData::svg("M0 0h11.377v11.372H0Zm12.623 0H24v11.372H12.623Z");
+    /// ```
+    pub const fn svg(data: &'static str) -> Self {
+        IconData { shape: Shape::Svg(data) }
+    }
+
+    fn paint(&self, canvas: &mut Canvas, grid: &Grid, color: Color) {
+        match self.shape {
+            Shape::Painted(painter) => painter(canvas, grid, color),
+            Shape::Svg(data) => {
+                let path = crate::svg_path::parse(data);
+                canvas.fill_path(&grid.path(&path), color);
+            }
+        }
     }
 }
 
@@ -357,7 +392,7 @@ impl RenderObject for RenderIcon {
         let rect = Rect::from_offset_size(offset, self.size);
         let d = self.icon_size.min(rect.width).min(rect.height);
         let origin = Offset::new(rect.left + (rect.width - d) / 2.0, rect.top + (rect.height - d) / 2.0);
-        (self.icon.painter)(canvas, &Grid { origin, unit: d / 24.0 }, self.color);
+        self.icon.paint(canvas, &Grid { origin, unit: d / 24.0 }, self.color);
     }
     fn hit_test(&self, position: Offset, _result: &mut HitTestResult) -> bool {
         self.size.contains(position)

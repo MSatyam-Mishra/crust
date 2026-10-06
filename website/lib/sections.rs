@@ -13,6 +13,7 @@ use crust::widgets::*;
 
 use super::code;
 use super::backdrop;
+use super::logos;
 use super::marks;
 use super::motion::{self, Hoverable};
 use super::theme::{Palette, Type, GUTTER, NARROW, PAGE_WIDTH};
@@ -173,7 +174,7 @@ const PILLARS: &[Pillar] = &[
     },
     Pillar {
         title: "The browser",
-        mark: marks::WEB,
+        mark: logos::CHROME,
         body: "WebAssembly drawing into a canvas. The same engine as everywhere else, so the page \
                is the app rather than a port of it.",
         detail: "crust build web",
@@ -352,13 +353,15 @@ pub fn features(palette: &Palette, width: f32) -> Vec<Widget> {
 // Platforms
 // ---------------------------------------------------------------------------
 
+/// The real marks, from Simple Icons — see [`logos`]. A logo drawn by hand to
+/// resemble the real one looks drawn by hand.
 const PLATFORMS: &[(&str, &str, IconData)] = &[
-    ("Windows", "x86-64 and ARM", marks::WINDOWS),
-    ("macOS", "Apple silicon and Intel", marks::APPLE),
-    ("Linux", "X11 and Wayland", marks::LINUX),
-    ("Android", "API 21 and up", marks::ANDROID),
-    ("iOS", "13 and up", marks::PHONE),
-    ("Web", "WebAssembly", marks::WEB),
+    ("Windows", "x86-64 and ARM", logos::WINDOWS),
+    ("macOS", "Apple silicon and Intel", logos::APPLE),
+    ("Linux", "X11 and Wayland", logos::LINUX),
+    ("Android", "API 21 and up", logos::ANDROID),
+    ("iOS", "13 and up", logos::APPLE),
+    ("Web", "WebAssembly", logos::CHROME),
 ];
 
 pub fn platforms(palette: &Palette, width: f32) -> Widget {

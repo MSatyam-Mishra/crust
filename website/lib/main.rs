@@ -17,6 +17,7 @@
 mod backdrop;
 mod code;
 mod docs;
+mod logos;
 mod marks;
 mod preview;
 mod motion;

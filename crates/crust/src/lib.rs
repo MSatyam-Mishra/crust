@@ -121,6 +121,7 @@ pub use runtime::{block_on, compute, delayed, spawn, AsyncSnapshot, ConnectionSt
 mod consts;
 mod copy_with;
 mod pipeline;
+pub mod svg_path;
 
 thread_local! {
     static MAX_PIXEL_RATIO: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::INFINITY) };

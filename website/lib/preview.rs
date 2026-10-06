@@ -141,7 +141,7 @@ pub fn widgets() -> Vec<Preview> {
         },
         Preview {
             title: "Container",
-            blurb: "A box: padding, a colour, a border, a corner radius. The one that turns a                     widget into a card.",
+            blurb: "A box: padding, a colour, a border, a corner radius. The one that turns a widget into a card.",
             group: Group::Widgets,
             source: r#"Container::new()
     .padding(EdgeInsets::all(16.0))
@@ -167,7 +167,7 @@ pub fn widgets() -> Vec<Preview> {
         },
         Preview {
             title: "TextField",
-            blurb: "The framework's own text input, before any design system. Click it and type                     — selection, the caret and the clipboard all work.",
+            blurb: "The framework's own text input, before any design system. Click it and type — selection, the caret and the clipboard all work.",
             group: Group::Widgets,
             source: r#"TextField::new()
     .decoration(InputDecoration::new().label_text("Name"))"#,
@@ -180,7 +180,7 @@ pub fn widgets() -> Vec<Preview> {
         },
         Preview {
             title: "SelectableText",
-            blurb: "Text a reader can drag across and copy. A canvas has nothing for the browser                     to select, so selection is the framework's job.",
+            blurb: "Text a reader can drag across and copy. A canvas has nothing for the browser to select, so selection is the framework's job.",
             group: Group::Widgets,
             source: r#"SelectableText::new("Drag across me, then press Ctrl+C.")"#,
             build: |p| {
@@ -283,16 +283,20 @@ pub fn widgets() -> Vec<Preview> {
         },
         Preview {
             title: "Icon",
-            blurb: "Icons are vectors drawn on a 24x24 grid, not a font — so they scale and take whatever colour you give them.",
+            blurb: "Vectors on a 24x24 grid, not a font — so they scale and take the colour they are given. `IconData::svg` reads the path data a published icon set ships, so the logos below are the real outlines rather than drawings of them.",
             group: Group::Widgets,
             source: r#"Icon::new(Icons::SEARCH).size(28.0).color(theme.accent)"#,
             build: |p| {
-                let marks: Vec<Widget> = crate::marks::ALL
+                let mut shown: Vec<Widget> = crate::logos::ALL
                     .iter()
-                    .take(7)
                     .map(|(_, data)| Icon::new(*data).size(26.0).color(p.accent).into_widget())
                     .collect();
-                Wrap::new(marks).spacing(14.0).run_spacing(12.0).into_widget()
+                shown.extend(
+                    crate::marks::ALL
+                        .iter()
+                        .map(|(_, data)| Icon::new(*data).size(26.0).color(p.muted).into_widget()),
+                );
+                Wrap::new(shown).spacing(14.0).run_spacing(12.0).into_widget()
             },
         },
         Preview {
