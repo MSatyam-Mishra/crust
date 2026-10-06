@@ -30,6 +30,33 @@ def shadcn_path() -> str:
     return str(ROOT / "packages" / "ui" / "shadcn").replace("\\", "/")
 
 
+def ensure_shadcn_manifest() -> None:
+    """Generates `packages/ui/shadcn/Cargo.toml`, which the shadcn example needs.
+
+    That file is produced from `crust.yaml` and git-ignored, because it holds
+    an absolute path to the SDK on whatever machine wrote it. So it exists on a
+    machine that has built the package and *not* on a fresh checkout — which is
+    every CI runner. Cargo cannot resolve a path dependency without it, and the
+    error it gives ("failed to read ...Cargo.toml") says nothing about why.
+    """
+    package = ROOT / "packages" / "ui" / "shadcn"
+    if not (package / "crust.yaml").is_file() or (package / "Cargo.toml").is_file():
+        return
+
+    print("Generating the shadcn_ui manifest, which the example depends on...")
+    crust = ROOT / "target" / "release" / "crust"
+    for candidate in [crust, crust.with_suffix(".exe"), ROOT / "target" / "debug" / "crust",
+                      (ROOT / "target" / "debug" / "crust").with_suffix(".exe")]:
+        if candidate.is_file():
+            subprocess.run([str(candidate), "pkg", "get"], cwd=package, check=True)
+            return
+    # No `crust` built yet, so build the one thing that can write the manifest.
+    subprocess.run(["cargo", "build", "--quiet", "-p", "crust_cli"], cwd=ROOT, check=True)
+    built = ROOT / "target" / "debug" / "crust"
+    built = built if built.is_file() else built.with_suffix(".exe")
+    subprocess.run([str(built), "pkg", "get"], cwd=package, check=True)
+
+
 def prepare() -> list[pathlib.Path]:
     """Writes a crate whose binaries are the example files."""
     examples = sorted(EXAMPLES.glob("*.rs"))
@@ -61,6 +88,7 @@ def main() -> int:
     parser.add_argument("--keep", action="store_true", help="leave the generated crate in place")
     args = parser.parse_args()
 
+    ensure_shadcn_manifest()
     examples = prepare()
     print(f"Checking {len(examples)} examples: {', '.join(p.stem for p in examples)}")
     result = subprocess.run(

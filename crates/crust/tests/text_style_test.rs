@@ -222,7 +222,11 @@ fn repeated_layouts_are_reused_but_never_confused() {
 /// `fnmain()`.
 #[test]
 fn a_text_of_only_spaces_takes_up_room() {
-    let style = TextStyle::new().font_size(16.0);
+    // Against the font this repository carries, not whatever the machine
+    // happens to have. A CI runner may have no fonts at all, and every width
+    // then measures zero — which passes nothing and proves nothing.
+    load_pacifico();
+    let style = TextStyle::new().font_size(16.0).font_family("Pacifico");
     let none = crust::text::measure_text("", &style);
     let one = crust::text::measure_text(" ", &style);
     let three = crust::text::measure_text("   ", &style);
@@ -233,7 +237,8 @@ fn a_text_of_only_spaces_takes_up_room() {
 
 #[test]
 fn trailing_spaces_survive_a_line_that_did_not_wrap() {
-    let style = TextStyle::new().font_size(16.0);
+    load_pacifico();
+    let style = TextStyle::new().font_size(16.0).font_family("Pacifico");
     let bare = crust::text::measure_text("fn", &style);
     let trailing = crust::text::measure_text("fn ", &style);
     assert!(trailing > bare, "`fn ` is wider than `fn`: {trailing} vs {bare}");
@@ -243,9 +248,13 @@ fn trailing_spaces_survive_a_line_that_did_not_wrap() {
 /// at is still dropped, or the text would sit away from the edge it broke at.
 #[test]
 fn a_line_broken_at_a_space_does_not_keep_it() {
-    let style = TextStyle::new().font_size(16.0);
-    // Narrow enough that this has to break at the space.
-    let layout = crust::text::TextLayout::new("aaaa bbbb", &style, 60.0, None);
+    load_pacifico();
+    let style = TextStyle::new().font_size(16.0).font_family("Pacifico");
+    // Narrow enough that this has to break at the space. Measured rather than
+    // assumed, because how wide "aaaa bbbb" is depends on the font.
+    let full = crust::text::measure_text("aaaa bbbb", &style);
+    assert!(full > 0.0, "the font did not load, so nothing below means anything");
+    let layout = crust::text::TextLayout::new("aaaa bbbb", &style, full * 0.6, None);
     assert!(layout.lines.len() >= 2, "it should have wrapped: {:?}", layout.lines.len());
     assert!(
         !layout.lines[0].text.ends_with(' '),
