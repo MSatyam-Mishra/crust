@@ -24,6 +24,11 @@ use theme::{Palette, Type, NARROW};
 
 #[crust::main]
 fn main() {
+    // What shows wherever the app has not painted, which includes the
+    // outermost pixel when the window is not a whole number of device pixels
+    // across. Against the default white that reads as a one-pixel border drawn
+    // around the page.
+    crust::set_surface_color(theme::Palette::dark().background);
     run_app(Site);
 }
 
@@ -312,5 +317,45 @@ mod tests {
         let mut tester = WidgetTester::with_size(subject, Size::new(300.0, 100.0));
         tester.pump();
         assert!(tester.has_text("here"), "it should be there from the first frame");
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    //! Not a test — a measurement, so "it feels slow" can be a number.
+    //!
+    //!     cargo test --release -- --ignored --nocapture frame_cost
+    use super::*;
+    use crust::geometry::Size;
+    use crust::testing::WidgetTester;
+    use std::time::Instant;
+
+    fn time_frames(size: Size, label: &str) {
+        theme::load_fonts();
+        motion::set_enabled(false);
+        let mut tester = WidgetTester::with_size(Site, size);
+        tester.pump();
+
+        // Scrolling is the case that matters: every frame relays out and
+        // repaints whatever is on screen.
+        let frames = 60;
+        let started = Instant::now();
+        for i in 0..frames {
+            tester.scroll_at(Offset::new(size.width / 2.0, size.height / 2.0), -40.0);
+            tester.pump();
+            let _ = i;
+        }
+        let each = started.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+        println!("{label:28} {each:6.2} ms/frame  ({:.0} fps)", 1000.0 / each);
+    }
+
+    #[test]
+    #[ignore = "a measurement, not a test"]
+    fn frame_cost() {
+        println!();
+        time_frames(Size::new(390.0, 844.0), "phone (390x844 @1x)");
+        time_frames(Size::new(780.0, 1688.0), "phone (390x844 @2x)");
+        time_frames(Size::new(1170.0, 2532.0), "phone (390x844 @3x)");
+        time_frames(Size::new(1280.0, 900.0), "desktop (1280x900 @1x)");
     }
 }

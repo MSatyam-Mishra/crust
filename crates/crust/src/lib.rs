@@ -121,3 +121,6 @@ pub use runtime::{block_on, compute, delayed, spawn, AsyncSnapshot, ConnectionSt
 mod consts;
 mod copy_with;
 mod pipeline;
+/// What the surface is cleared to before each frame. See
+/// [`set_surface_color`](pipeline::set_surface_color).
+pub use pipeline::{set_surface_color, surface_color};

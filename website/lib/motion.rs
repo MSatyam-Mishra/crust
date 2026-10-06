@@ -223,3 +223,39 @@ impl State for RevealState {
         enter(widget.rise, widget.delay, widget.child.clone())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crust::geometry::Size;
+    use crust::testing::WidgetTester;
+
+    #[test]
+    fn a_card_answers_the_pointer() {
+        // Hover is the whole point of Hoverable, and it is the one thing a
+        // widget test can check that a screenshot cannot: the pointer has to
+        // reach it through the real hit-test path.
+        crate::theme::load_fonts();
+        set_enabled(false);
+        let palette = Palette::dark();
+        let card = Hoverable::new(&palette, Padding::new(EdgeInsets::all(20.0), Text::new("hover me")));
+        let mut tester = WidgetTester::with_size(card, Size::new(300.0, 120.0));
+        tester.pump();
+
+        let rect = tester.find_text("hover me").expect("the card");
+        // The card's own edge: the text sits one padding in from it, and the
+        // border is what changes colour under the pointer.
+        let edge = Offset::new(rect.left - 20.0, rect.center().dy);
+        let resting = tester.pixel(edge);
+
+        tester.hover(Offset::new(rect.left + 5.0, rect.center().dy));
+        // The border crossfades, so give the transition its 160 ms.
+        tester.pump_for(Duration::from_millis(260));
+        let hovered = tester.pixel(edge);
+
+        assert_ne!(
+            resting, hovered,
+            "the card's edge is identical hovered and not — the pointer never reached it"
+        );
+    }
+}

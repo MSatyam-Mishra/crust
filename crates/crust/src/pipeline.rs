@@ -16,6 +16,31 @@ use crate::geometry::{Axis, BoxConstraints, EdgeInsets, Offset, Size};
 use crate::input::{KeyEvent, LogicalKey, MouseCursor};
 use crate::render::{HitTarget, HitTestResult, MouseHandlers, RenderObject, TapHandlers, TextSelectionHandlers};
 
+thread_local! {
+    static SURFACE: std::cell::Cell<Color> = const { std::cell::Cell::new(Color(0xFFFF_FFFF)) };
+}
+
+/// What the surface is cleared to before a frame is drawn. White by default.
+///
+/// It is what shows wherever the app has not painted — including the outermost
+/// pixel, which an app does not always cover: a window whose size is not a
+/// whole number of device pixels leaves a sliver at the edge, and against
+/// white that reads as a one-pixel border drawn around the whole app. A dark
+/// app should set this to its own background, and then there is nothing to
+/// see whether it covers that pixel or not.
+///
+/// ```no_run
+/// # use crust::widgets::*;
+/// crust::set_surface_color(Color(0xFF05_1416));
+/// ```
+pub fn set_surface_color(color: Color) {
+    SURFACE.with(|s| s.set(color));
+}
+
+pub fn surface_color() -> Color {
+    SURFACE.with(|s| s.get())
+}
+
 /// The color the display list clears to, used as the GPU backend's base color.
 #[cfg(feature = "gpu")]
 pub(crate) fn background_color(commands: &[crate::canvas::Command]) -> Color {
@@ -25,7 +50,7 @@ pub(crate) fn background_color(commands: &[crate::canvas::Command]) -> Color {
             crate::canvas::Command::Clear(color) => Some(*color),
             _ => None,
         })
-        .unwrap_or(Color(0xFFFF_FFFF))
+        .unwrap_or_else(surface_color)
 }
 
 /// Each app (each window) gets its own root identity, so element ids from one
@@ -206,7 +231,7 @@ impl Pipeline {
         // Describing the frame rides along with painting it: the same walk
         // already knows what is where.
         crate::semantics::begin_frame();
-        canvas.clear(Color(0xFFFF_FFFF));
+        canvas.clear(surface_color());
         if let Some(tree) = &self.tree {
             tree.paint(canvas, Offset::ZERO);
         }
