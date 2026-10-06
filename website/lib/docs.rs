@@ -9,7 +9,6 @@ use std::time::Duration;
 use crust::widgets::*;
 
 use super::code;
-use super::motion;
 use super::preview;
 use super::sections::{primary_button, shell};
 use super::theme::{Palette, Type, NARROW};
@@ -53,7 +52,7 @@ pub fn page(
     go: impl Fn(Section) + Clone + 'static,
 ) -> Widget {
     let narrow = width < NARROW;
-    let body = motion::enter(16.0, Duration::ZERO, content(current, palette, width));
+    let body = content(current, palette, width);
 
     let inner: Widget = if narrow {
         Column::new(children![
@@ -511,11 +510,8 @@ fn components(palette: &Palette, width: f32) -> Widget {
     ];
     let _ = width;
     for (i, item) in preview::components().iter().enumerate() {
-        children.push(motion::enter(
-            14.0,
-            Duration::from_millis(40 * i as u64),
-            preview::show(item, palette),
-        ));
+        let _ = i;
+        children.push(preview::show(item, palette));
     }
     column(children)
 }
@@ -594,7 +590,6 @@ mod tests {
 
     fn docs(section: Section, width: f32) -> WidgetTester {
         crate::theme::load_fonts();
-        motion::set_enabled(false);
         let palette = Palette::dark();
         let built = page(section, &palette, width, |_| ());
         let mut tester = WidgetTester::with_size(

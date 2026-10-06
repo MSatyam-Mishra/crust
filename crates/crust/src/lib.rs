@@ -121,6 +121,37 @@ pub use runtime::{block_on, compute, delayed, spawn, AsyncSnapshot, ConnectionSt
 mod consts;
 mod copy_with;
 mod pipeline;
+
+thread_local! {
+    static MAX_PIXEL_RATIO: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::INFINITY) };
+}
+
+/// Caps how many real pixels a frame is rasterised into, per logical pixel.
+///
+/// A phone reports a device pixel ratio of 3, which is nine times as many
+/// pixels as a ratio of 1 — and the default renderer rasterises all of them on
+/// the CPU, for the whole surface, every frame. A full-screen page at 3 is
+/// roughly three million pixels a frame, which a phone cannot do sixty times a
+/// second.
+///
+/// Capping at 2 cuts that by more than half. What is drawn is then scaled back
+/// up by the window or the browser, and at a phone's pixel density the
+/// difference is very hard to see — far harder than the difference between
+/// thirty frames a second and sixty.
+///
+/// ```no_run
+/// crust::set_max_pixel_ratio(2.0);
+/// ```
+///
+/// Uncapped by default, because sharpness is the right default for a desktop
+/// app and the cost there is small.
+pub fn set_max_pixel_ratio(ratio: f32) {
+    MAX_PIXEL_RATIO.with(|r| r.set(ratio));
+}
+
+pub fn max_pixel_ratio() -> f32 {
+    MAX_PIXEL_RATIO.with(|r| r.get())
+}
 /// What the surface is cleared to before each frame. See
 /// [`set_surface_color`](pipeline::set_surface_color).
 pub use pipeline::{set_surface_color, surface_color};

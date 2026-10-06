@@ -9,12 +9,10 @@
 //! which CI compiles on every push. A homepage sample that does not build is
 //! the fastest way to lose someone in their first five minutes.
 
-use std::time::Duration;
-
 use crust::widgets::*;
 
 use super::code;
-use super::motion::{self, Hoverable};
+use super::motion::Hoverable;
 use super::theme::{Palette, Type, GUTTER, NARROW, PAGE_WIDTH};
 
 /// Centres a section's content in a column no wider than [`PAGE_WIDTH`].
@@ -86,20 +84,12 @@ pub fn hero(palette: &Palette, width: f32, on_install: impl Fn() + 'static) -> W
         Wrap::new(buttons).spacing(0.0).run_spacing(12.0).into_widget(),
     );
 
-    // Each line of the hero arrives just after the one above it, so the
-    // opening reads top to bottom rather than appearing all at once.
-    let staggered: Vec<Widget> = column
-        .into_iter()
-        .enumerate()
-        .map(|(i, child)| motion::enter(16.0, Duration::from_millis(60 * i as u64), child))
-        .collect();
-
     let content = Container::new()
         .padding(EdgeInsets::only()
             .top(if narrow { 56.0 } else { 88.0 })
             .bottom(if narrow { 48.0 } else { 64.0 }))
         .child(shell(
-            Column::new(staggered).cross_axis_alignment(CrossAxisAlignment::Start).main_axis_size(MainAxisSize::Min),
+            Column::new(column).cross_axis_alignment(CrossAxisAlignment::Start).main_axis_size(MainAxisSize::Min),
         ));
 
     // swift.org washes the top of its hero and fades into the page. Crust has
@@ -254,7 +244,8 @@ pub fn pillars(palette: &Palette, width: f32) -> Widget {
                         ),
                     ),
                 );
-            motion::enter(20.0, Duration::from_millis(320 + 90 * i as u64), card)
+            let _ = i;
+            card.into_widget()
         })
         .collect();
 
@@ -302,7 +293,7 @@ fn feature(
         .into_widget()
     };
 
-    band(background, if narrow { 48.0 } else { 80.0 }, motion::enter(24.0, Duration::ZERO, content))
+    band(background, if narrow { 48.0 } else { 80.0 }, content)
 }
 
 const COUNTER: &str = r#"#[crust::main]
@@ -424,7 +415,8 @@ pub fn platforms(palette: &Palette, width: f32) -> Widget {
                     .main_axis_size(MainAxisSize::Min),
                 ),
             ));
-            motion::enter(16.0, Duration::from_millis(60 * i as u64), card)
+            let _ = i;
+            card.into_widget()
         })
         .collect();
 
@@ -486,7 +478,8 @@ pub fn numbers(palette: &Palette, width: f32) -> Widget {
                 .cross_axis_alignment(CrossAxisAlignment::Start)
                 .main_axis_size(MainAxisSize::Min),
             );
-            motion::enter(18.0, Duration::from_millis(70 * i as u64), cell)
+            let _ = i;
+            cell.into_widget()
         })
         .collect();
 
@@ -540,7 +533,8 @@ pub fn honest(palette: &Palette, width: f32) -> Widget {
                 .cross_axis_alignment(CrossAxisAlignment::Start)
                 .main_axis_size(MainAxisSize::Min),
             );
-            motion::enter(16.0, Duration::from_millis(60 * i as u64), row)
+            let _ = i;
+            row.into_widget()
         })
         .collect();
 
@@ -659,7 +653,6 @@ mod tests {
     /// instead of after it.
     fn section(build: impl FnOnce() -> Widget, width: f32) -> WidgetTester {
         load_fonts();
-        motion::set_enabled(false);
         let child = build();
         let mut tester = WidgetTester::with_size(
             ColoredBox::new(Palette::dark().background, SingleChildScrollView::new(child)),

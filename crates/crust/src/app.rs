@@ -393,11 +393,28 @@ impl WindowState {
         self.follow_page_size();
         let safe_area = self.safe_area();
         let Some(window) = self.window.clone() else { return };
-        let physical = window.inner_size();
+        let reported = window.inner_size();
+        // How many real pixels a frame is rasterised into. A phone reports 3,
+        // which is nine times the work of 1 — and this renderer does that work
+        // on the CPU, for the whole surface, every frame. Capping it is the
+        // difference between a page that scrolls and one that does not; the
+        // browser scales the result back up, and at these sizes almost nobody
+        // can tell. See [`crate::set_max_pixel_ratio`].
+        let reported_scale = window.scale_factor() as f32;
+        let scale = reported_scale.min(crate::max_pixel_ratio()).max(0.1);
+        let physical = if scale < reported_scale {
+            let factor = scale / reported_scale;
+            winit::dpi::PhysicalSize::new(
+                ((reported.width as f32 * factor).round() as u32).max(1),
+                ((reported.height as f32 * factor).round() as u32).max(1),
+            )
+        } else {
+            reported
+        };
         let (Some(w), Some(h)) = (NonZeroU32::new(physical.width), NonZeroU32::new(physical.height)) else {
             return;
         };
-        self.scale = window.scale_factor() as f32;
+        self.scale = scale;
         let now = Instant::now();
         self.last_frame = Some(now);
         // Frames are due on a fixed grid: one that took a moment longer than
@@ -780,6 +797,14 @@ impl Runner {
         {
             state.gpu_unavailable = false;
         }
+        // Not on the web. The software surface takes the page's canvas and
+        // transfers its control to an offscreen context, after which nothing
+        // can ask that canvas for a 2D context again — including
+        // `web::present`, which writes a frame straight into it and is the
+        // faster path by a distance. Claimed here, that path could never run;
+        // the draw loop creates this surface lazily if the fast one fails, so
+        // nothing is lost by waiting.
+        #[cfg(not(target_family = "wasm"))]
         if !wants_gpu() {
             state.create_cpu_surface();
         }

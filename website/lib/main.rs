@@ -31,6 +31,11 @@ fn main() {
     // across. Against the default white that reads as a one-pixel border drawn
     // around the page.
     crust::set_surface_color(theme::Palette::dark().background);
+    // A phone reports a pixel ratio of 3, which is nine times the rasterising
+    // work of 1 — and this renderer does it on the CPU for the whole surface
+    // every frame. At 2 the page scrolls; at 3 it does not, and nobody can see
+    // the difference at a phone's density.
+    crust::set_max_pixel_ratio(2.0);
     run_app(Site);
 }
 
@@ -274,7 +279,6 @@ mod tests {
         // The entrance animation means the first frame is an empty one, and
         // settling it re-shapes every glyph on a thousand frames. What these
         // check is the content and the layout, neither of which it changes.
-        motion::set_enabled(false);
         let mut tester = WidgetTester::with_size(Site, Size::new(1280.0, 900.0));
         tester.pump();
         tester
@@ -317,7 +321,6 @@ mod tests {
         // difference matters, because the app works out its own width and
         // there is no MaterialApp here to tell it.
         theme::load_fonts();
-        motion::set_enabled(false);
         let mut tester = WidgetTester::with_size(Site, Size::new(420.0, 900.0));
         tester.pump();
 
@@ -334,53 +337,8 @@ mod tests {
         assert!(over.is_empty(), "these run past the right edge of a 420-wide screen: {over:?}");
     }
 
-    #[test]
-    fn an_entrance_starts_hidden_and_ends_in_place() {
-        // The one test that lets the movement run. It uses a single widget
-        // rather than the page: an animation re-lays-out and re-shapes its
-        // subtree on every frame, and doing that to a whole column of prose
-        // for a second of virtual time takes minutes in a debug build.
-        theme::load_fonts();
-        motion::set_enabled(true);
-        let subject = motion::enter(20.0, std::time::Duration::ZERO, Text::new("arriving"));
-        let mut tester = WidgetTester::with_size(subject, Size::new(300.0, 100.0));
 
-        tester.pump();
-        tester.pump_for(motion::ENTER + std::time::Duration::from_millis(80));
-        assert!(tester.has_text("arriving"), "it never arrived: {:?}", tester.texts());
-        motion::set_enabled(false);
-    }
 
-    #[test]
-    fn the_first_frame_of_an_entrance_already_shows_its_content() {
-        // Content must never be invisible because an animation has not run.
-        // A throttled tab, a loaded device or a tool that takes one frame and
-        // photographs it would otherwise see a blank page — headless Chrome
-        // does exactly that, which is how this was found.
-        theme::load_fonts();
-        motion::set_enabled(true);
-        let subject = motion::enter(20.0, std::time::Duration::ZERO, Text::new("visible"));
-        let mut tester = WidgetTester::with_size(subject, Size::new(300.0, 100.0));
-        tester.pump();
-        assert!(
-            tester.has_text("visible"),
-            "the first frame of an entrance drew nothing: {:?}",
-            tester.texts()
-        );
-        motion::set_enabled(false);
-    }
-
-    #[test]
-    fn turning_motion_off_puts_everything_on_screen_at_once() {
-        // What somebody who has asked their system not to animate gets, and
-        // what every other test here relies on.
-        theme::load_fonts();
-        motion::set_enabled(false);
-        let subject = motion::enter(20.0, std::time::Duration::from_millis(500), Text::new("here"));
-        let mut tester = WidgetTester::with_size(subject, Size::new(300.0, 100.0));
-        tester.pump();
-        assert!(tester.has_text("here"), "it should be there from the first frame");
-    }
 }
 
 #[cfg(test)]
@@ -395,7 +353,6 @@ mod bench {
 
     fn time_frames(size: Size, label: &str) {
         theme::load_fonts();
-        motion::set_enabled(false);
         let mut tester = WidgetTester::with_size(Site, size);
         tester.pump();
 
@@ -420,5 +377,27 @@ mod bench {
         time_frames(Size::new(780.0, 1688.0), "phone (390x844 @2x)");
         time_frames(Size::new(1170.0, 2532.0), "phone (390x844 @3x)");
         time_frames(Size::new(1280.0, 900.0), "desktop (1280x900 @1x)");
+    }
+}
+
+#[cfg(test)]
+mod liveness {
+    //! Does the page ever go quiet?
+    //!
+    //! An animation that never finishes means the engine schedules a frame
+    //! forever: full layout, full repaint, sixty times a second, for as long
+    //! as the tab is open. That is a pegged CPU, not a slow page.
+    use super::*;
+    use crust::geometry::Size;
+    use crust::testing::WidgetTester;
+
+    #[test]
+    fn the_page_stops_animating_once_it_has_arrived() {
+        theme::load_fonts();
+        let mut tester = WidgetTester::with_size(Site, Size::new(1280.0, 900.0));
+
+        // Panics if anything is still animating after ten seconds of virtual
+        // time, which is exactly the failure being looked for.
+        tester.pump_and_settle();
     }
 }

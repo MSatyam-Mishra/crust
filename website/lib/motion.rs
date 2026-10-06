@@ -1,104 +1,28 @@
 //! The movement on the page.
 //!
-//! Three kinds, and no more than three — a marketing page that animates
-//! everything is harder to read than one that animates nothing.
+//! There used to be entrance animations here — sections fading up as you
+//! reached them, cards arriving one after another. They are gone, and the
+//! reason is worth writing down because it applies to any Crust app.
 //!
-//! **Arriving.** Things fade up as they come in. On the hero this runs on
-//! load; further down it runs when the section first scrolls into view, so
-//! the page reveals itself rather than being fully drawn before you reach it.
+//! **Animating a whole section costs a full relayout of it, every frame.**
+//! Crust rebuilds a widget's subtree when an animated value above it changes,
+//! and a page section is hundreds of widgets and a few thousand glyphs. Run
+//! several staggered at once and the page has no cheap frame for the whole
+//! entrance. On a software renderer at a phone's pixel ratio that is not a
+//! slow animation — it is a page that will not scroll and a hot fan.
 //!
-//! **Answering.** A card lifts and a button brightens under the pointer, so
-//! anything you can click says so before you click it.
+//! What is left animates a *small* subtree, and only while you are pointing at
+//! it: a card under the pointer, a nav item, a sidebar row. A handful of
+//! widgets each.
 //!
-//! **Nothing else.** No parallax, no counters spinning up, no text typing
-//! itself out.
+//! If entrances come back they need either an opacity that repaints without
+//! rebuilding, or the GPU backend. Not a longer stagger.
 
 use std::time::Duration;
 
 use crust::widgets::*;
 
 use super::theme::Palette;
-
-thread_local! {
-    static ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-}
-
-/// Turns the page's movement off.
-///
-/// Two callers. A test, because an entrance animation means the first frame
-/// of a section is an empty one, and settling it re-lays-out and re-shapes
-/// every glyph on roughly a thousand frames — fine on a screen at sixty a
-/// second, slow enough in a debug build to look like a hang.
-///
-/// It is `#[cfg(test)]` for now because nothing else calls it: the framework
-/// cannot yet report whether the system has asked for reduced motion. When it
-/// can, this is where that hooks in, and the attribute comes off.
-///
-/// And anybody who has asked their system not to animate things. The page
-/// should be read the same either way; movement here is decoration, and
-/// decoration is the first thing to drop when somebody says it makes them
-/// unwell.
-#[cfg(test)]
-pub fn set_enabled(on: bool) {
-    ENABLED.with(|e| e.set(on));
-}
-
-pub fn enabled() -> bool {
-    ENABLED.with(|e| e.get())
-}
-
-/// How long an entrance takes. Long enough to be a movement, short enough that
-/// a reader scrolling quickly is never waiting for the page to catch up.
-pub const ENTER: Duration = Duration::from_millis(520);
-
-/// What an entrance starts at, rather than nothing.
-///
-/// Content must never be invisible because an animation has not run. The page
-/// is drawn frame by frame and the engine clamps a frame to 50 ms, so a tab
-/// that is throttled, a device under load, or a tool that takes one frame and
-/// screenshots it all see an entrance barely started — and at zero opacity
-/// that is a blank page.
-///
-/// Headless Chrome does exactly this: asked for five seconds of virtual time
-/// it delivered five frames, and the first build of this page photographed as
-/// an empty rectangle. Anything that reads pages mechanically — a crawler, a
-/// link preview, a screenshot in a bug report — behaves the same way.
-///
-/// So the fade runs from here to 1 rather than from 0. The worst case is a
-/// page that looks slightly dim for a moment instead of one that looks broken.
-const FLOOR: f32 = 0.4;
-
-/// Fades `child` in while lifting it `rise` pixels into place.
-///
-/// `delay` staggers a row of cards so they arrive one after another rather
-/// than all at once, which reads as one movement instead of a flash.
-pub fn enter<M: 'static>(rise: f32, delay: Duration, child: impl IntoWidget<M>) -> Widget {
-    let child = child.into_widget();
-    if !enabled() {
-        return child;
-    }
-    // The tween runs 0 → 1 over the whole of `delay + ENTER`, and the first
-    // slice of it is spent held at the start. One animation rather than a
-    // timer and a second widget.
-    let total = delay + ENTER;
-    let hold = delay.as_secs_f32() / total.as_secs_f32();
-    TweenAnimationBuilder::new(Tween::new(0.0f32, 1.0), total, move |_cx, t| {
-        let progress = if hold >= 1.0 { 0.0 } else { ((t - hold) / (1.0 - hold)).clamp(0.0, 1.0) };
-        // Eased here rather than through `.curve()`, because the curve would
-        // apply across the hold as well and the stagger would drift.
-        let eased = ease_out_cubic(progress);
-        let opacity = FLOOR + (1.0 - FLOOR) * eased;
-        Transform::translate(Offset::new(0.0, rise * (1.0 - eased)), Opacity::new(opacity, child.clone()))
-    })
-    .into_widget()
-}
-
-/// Decelerating, which is what an arrival should feel like: quick to start,
-/// settling at the end.
-pub fn ease_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
-}
 
 /// A card that lifts under the pointer.
 ///
@@ -145,10 +69,7 @@ impl State for HoverableState {
                     // The shadow is what reads as a lift; the border change
                     // alone is too quiet on a dark page.
                     .box_shadow(if hovered {
-                        vec![BoxShadow::new(
-                            Colors::BLACK.with_opacity(if palette.dark { 0.45 } else { 0.12 }),
-                            8.0,
-                        )]
+                        vec![BoxShadow::new(Colors::BLACK.with_opacity(if palette.dark { 0.45 } else { 0.12 }), 8.0)]
                     } else {
                         vec![]
                     }),
@@ -162,7 +83,6 @@ impl State for HoverableState {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,11 +91,9 @@ mod tests {
 
     #[test]
     fn a_card_answers_the_pointer() {
-        // Hover is the whole point of Hoverable, and it is the one thing a
-        // widget test can check that a screenshot cannot: the pointer has to
-        // reach it through the real hit-test path.
+        // Hover is the one thing a widget test can check that a screenshot
+        // cannot: the pointer has to reach it through the real hit-test path.
         crate::theme::load_fonts();
-        set_enabled(false);
         let palette = Palette::dark();
         let card = Hoverable::new(&palette, Padding::new(EdgeInsets::all(20.0), Text::new("hover me")));
         let mut tester = WidgetTester::with_size(card, Size::new(300.0, 120.0));
@@ -188,13 +106,24 @@ mod tests {
         let resting = tester.pixel(edge);
 
         tester.hover(Offset::new(rect.left + 5.0, rect.center().dy));
-        // The border crossfades, so give the transition its 160 ms.
         tester.pump_for(Duration::from_millis(260));
         let hovered = tester.pixel(edge);
 
-        assert_ne!(
-            resting, hovered,
-            "the card's edge is identical hovered and not — the pointer never reached it"
-        );
+        assert_ne!(resting, hovered, "the card's edge is identical hovered and not");
+    }
+
+    #[test]
+    fn a_card_settles_after_it_is_hovered() {
+        // An animation that never finishes keeps the engine scheduling frames
+        // forever. `pump_and_settle` panics if anything is still running after
+        // ten seconds of virtual time, which is the failure this guards
+        // against — and the one that made this page unusable.
+        crate::theme::load_fonts();
+        let palette = Palette::dark();
+        let card = Hoverable::new(&palette, Padding::new(EdgeInsets::all(20.0), Text::new("x")));
+        let mut tester = WidgetTester::with_size(card, Size::new(200.0, 80.0));
+        tester.pump();
+        tester.hover(Offset::new(100.0, 40.0));
+        tester.pump_and_settle();
     }
 }
