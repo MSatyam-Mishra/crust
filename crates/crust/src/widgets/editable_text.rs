@@ -15,7 +15,9 @@ use std::rc::Rc;
 
 use crate::canvas::Canvas;
 use crate::color::Color;
-use crate::framework::{mark_needs_build, BuildContext, ElementId, RenderObjectWidget, ValueChanged};
+use crate::framework::{
+    mark_needs_build, BuildContext, ElementId, IntoWidget, RenderObjectWidget, StatelessWidget, ValueChanged, Widget,
+};
 use crate::geometry::{BoxConstraints, Offset, Rect, Size};
 use crate::input::{KeyEvent, LogicalKey};
 use crate::render::{HitTarget, HitTestResult, RenderObject, TextSelectionHandlers};
@@ -422,7 +424,22 @@ impl TextEditingController {
         v.selection = TextSelection::new(start, end);
     }
 
-    fn apply(&self, event: &KeyEvent) -> KeyOutcome {
+    /// The same, but `read_only` refuses anything that would change the text.
+    ///
+    /// Selecting, moving through it, selecting all of it and copying all still
+    /// work — that is the whole point of read-only text you can select. What
+    /// is turned off is typing, deleting, cutting and pasting.
+    fn apply_with(&self, event: &KeyEvent, read_only: bool) -> KeyOutcome {
+        let outcome = self.apply_inner(event, read_only);
+        // Belt and braces: whatever the branches above decided, read-only text
+        // never reports a change, because nothing can have changed.
+        if read_only && matches!(outcome, KeyOutcome::Changed | KeyOutcome::Submitted) {
+            return KeyOutcome::Ignored;
+        }
+        outcome
+    }
+
+    fn apply_inner(&self, event: &KeyEvent, read_only: bool) -> KeyOutcome {
         // Ctrl on Windows and Linux, Cmd on macOS.
         if event.ctrl || event.meta {
             let key = match &event.key {
@@ -438,20 +455,21 @@ impl TextEditingController {
                     self.copy();
                     KeyOutcome::Moved
                 }
-                "x" => {
+                "x" if !read_only => {
                     if self.cut() {
                         KeyOutcome::Changed
                     } else {
                         KeyOutcome::Ignored
                     }
                 }
-                "v" => {
+                "v" if !read_only => {
                     if self.paste() {
                         KeyOutcome::Changed
                     } else {
                         KeyOutcome::Ignored
                     }
                 }
+                "x" | "v" => KeyOutcome::Ignored,
                 _ => {
                     // Ctrl/Cmd with Home or End goes to the ends of the whole
                     // text, whatever line the caret is on.
@@ -479,6 +497,22 @@ impl TextEditingController {
         v.selection = v.selection.clamped(len);
         let selection = v.selection;
         let shift = event.shift;
+        // Read-only text still moves and selects; it just cannot be edited.
+        // Everything below this line that would change `v.text` is gated here
+        // rather than in each arm, so a key added later is refused by default.
+        if read_only
+            && matches!(
+                event.key,
+                LogicalKey::Backspace | LogicalKey::Delete | LogicalKey::Enter | LogicalKey::Tab
+            )
+        {
+            return KeyOutcome::Ignored;
+        }
+        if read_only {
+            if let LogicalKey::Character(_) = event.key {
+                return KeyOutcome::Ignored;
+            }
+        }
         match &event.key {
             LogicalKey::Backspace => {
                 if v.delete_selection() {
@@ -626,6 +660,11 @@ pub struct EditableText {
     /// wraps at its own width, Enter puts in a newline, and the up and down
     /// arrows move between lines. `None` grows with the text for as long as
     /// the text goes on; `Some(n)` stops at `n` lines and scrolls inside.
+    /// Selectable but not editable: a caret is not drawn, no soft keyboard is
+    /// asked for, and typing, deleting, cutting and pasting do nothing.
+    /// Dragging, Ctrl/Cmd + A and Ctrl/Cmd + C still work, which is what makes
+    /// text on a page something a reader can copy.
+    pub read_only: bool,
     pub max_lines: Option<usize>,
     /// How tall the field is before anything is typed, in lines.
     pub min_lines: usize,
@@ -654,6 +693,7 @@ impl Default for EditableText {
             on_submitted: None,
             focus_id: None,
             selection_color: EditableText::DEFAULT_SELECTION_COLOR,
+            read_only: false,
             max_lines: Some(1),
             min_lines: 1,
         }
@@ -669,8 +709,9 @@ impl RenderObjectWidget for EditableText {
         let controller = self.controller.clone();
         let on_changed = self.on_changed.clone();
         let on_submitted = self.on_submitted.clone();
+        let read_only = self.read_only;
         let key_handler: crate::framework::KeyHandler =
-            Rc::new(move |event: &KeyEvent| match controller.apply(event) {
+            Rc::new(move |event: &KeyEvent| match controller.apply_with(event, read_only) {
                 KeyOutcome::Ignored => {}
                 KeyOutcome::Moved => mark_needs_build(),
                 KeyOutcome::Changed => {
@@ -762,6 +803,7 @@ impl RenderObjectWidget for EditableText {
             style: self.style,
             cursor_color: self.cursor_color,
             selection_color: self.selection_color,
+            read_only: self.read_only,
             hint: self.hint_text.clone(),
             hint_style: self.hint_style,
             handlers,
@@ -777,6 +819,8 @@ impl RenderObjectWidget for EditableText {
 }
 
 struct RenderEditable {
+    /// Selectable but not editable. See [`EditableText::read_only`].
+    read_only: bool,
     /// Keeps the keyboard handler alive: the engine holds it weakly, so it
     /// stops receiving keys as soon as this render object is gone.
     #[allow(dead_code)]
@@ -966,8 +1010,10 @@ impl RenderObject for RenderEditable {
             }
         }
 
-        // A caret is only drawn for a collapsed selection, as elsewhere.
-        if self.focused && selection.is_collapsed() {
+        // A caret is only drawn for a collapsed selection, as elsewhere — and
+        // never on read-only text, where it would promise an edit that cannot
+        // happen.
+        if self.focused && selection.is_collapsed() && !self.read_only {
             let caret = self.position_of(selection.extent);
             canvas.draw_rect(
                 Rect::from_ltwh(
@@ -989,6 +1035,87 @@ impl RenderObject for RenderEditable {
         result.add(self.focus_id, HitTarget::Text(self.index_at(position), self.handlers.clone()));
         result.add(self.focus_id, HitTarget::Focus);
         true
+    }
+}
+
+/// Text a reader can select and copy, but not change.
+///
+/// An app that draws its own pixels has no text for the browser or the system
+/// to select — there is nothing in a canvas to drag across. So selection is
+/// the framework's job, and this is it: drag to select, double-click for a
+/// word, Ctrl/Cmd + A for all of it, Ctrl/Cmd + C to copy.
+///
+/// ```no_run
+/// use crust::widgets::*;
+///
+/// # fn demo() -> Widget {
+/// SelectableText::new("A line somebody might want to copy.").into_widget()
+/// # }
+/// ```
+///
+/// Use it for anything a reader might reasonably want out of the app: a code
+/// sample, an error message, an id, a licence key. Plain [`Text`] stays the
+/// right choice for a label or a button, which nobody copies and which should
+/// not take focus.
+pub struct SelectableText {
+    editable: EditableText,
+}
+
+impl SelectableText {
+    pub fn new(text: impl Into<String>) -> SelectableText {
+        SelectableText {
+            editable: EditableText {
+                controller: TextEditingController::with_text(text),
+                read_only: true,
+                // Wraps like the text it replaces rather than scrolling as one
+                // line, which is what a field does.
+                max_lines: None,
+                ..Default::default()
+            },
+        }
+    }
+
+    pub fn style(mut self, style: TextStyle) -> SelectableText {
+        self.editable.style = style;
+        self
+    }
+
+    /// The colour the selection is painted in.
+    pub fn selection_color(mut self, color: Color) -> SelectableText {
+        self.editable.selection_color = color;
+        self
+    }
+
+    /// Caps the height, as `Text::max_lines` does.
+    pub fn max_lines(mut self, lines: usize) -> SelectableText {
+        self.editable.max_lines = Some(lines);
+        self
+    }
+
+    /// The controller, for selecting or copying from code —
+    /// `controller.select_all()` then `controller.copy()` is a copy button.
+    pub fn controller(mut self, controller: TextEditingController) -> SelectableText {
+        let text = self.editable.controller.text();
+        if controller.text().is_empty() && !text.is_empty() {
+            controller.set_text(text);
+        }
+        self.editable.controller = controller;
+        self
+    }
+}
+
+impl StatelessWidget for SelectableText {
+    fn build(&self, _context: &mut BuildContext) -> Widget {
+        EditableText {
+            controller: self.editable.controller.clone(),
+            style: self.editable.style,
+            read_only: true,
+            selection_color: self.editable.selection_color,
+            max_lines: self.editable.max_lines,
+            min_lines: self.editable.min_lines,
+            ..Default::default()
+        }
+        .into_widget()
     }
 }
 

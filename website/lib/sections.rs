@@ -9,9 +9,12 @@
 //! which CI compiles on every push. A homepage sample that does not build is
 //! the fastest way to lose someone in their first five minutes.
 
+use std::time::Duration;
+
 use crust::widgets::*;
 
 use super::code;
+use super::motion::{self, Hoverable};
 use super::theme::{Palette, Type, GUTTER, NARROW, PAGE_WIDTH};
 
 /// Centres a section's content in a column no wider than [`PAGE_WIDTH`].
@@ -83,12 +86,20 @@ pub fn hero(palette: &Palette, width: f32, on_install: impl Fn() + 'static) -> W
         Wrap::new(buttons).spacing(0.0).run_spacing(12.0).into_widget(),
     );
 
+    // Each line of the hero arrives just after the one above it, so the
+    // opening reads top to bottom rather than appearing all at once.
+    let staggered: Vec<Widget> = column
+        .into_iter()
+        .enumerate()
+        .map(|(i, child)| motion::enter(16.0, Duration::from_millis(60 * i as u64), child))
+        .collect();
+
     let content = Container::new()
         .padding(EdgeInsets::only()
             .top(if narrow { 56.0 } else { 88.0 })
             .bottom(if narrow { 48.0 } else { 64.0 }))
         .child(shell(
-            Column::new(column).cross_axis_alignment(CrossAxisAlignment::Start).main_axis_size(MainAxisSize::Min),
+            Column::new(staggered).cross_axis_alignment(CrossAxisAlignment::Start).main_axis_size(MainAxisSize::Min),
         ));
 
     // swift.org washes the top of its hero and fades into the page. Crust has
@@ -221,19 +232,15 @@ pub fn pillars(palette: &Palette, width: f32) -> Widget {
 
     let cards: Vec<Widget> = PILLARS
         .iter()
-        .map(|pillar| {
-            SizedBox::new()
+        .enumerate()
+        .map(|(i, pillar)| {
+            let card = SizedBox::new()
                 .width(card_width)
                 .child(
-                    Container::new()
-                        .padding(EdgeInsets::all(24.0))
-                        .decoration(
-                            BoxDecoration::new()
-                                .color(palette.card)
-                                .border(Border::all(palette.border, 1.0))
-                                .border_radius(BorderRadius::circular(14.0)),
-                        )
-                        .child(
+                    Hoverable::new(
+                        palette,
+                        Padding::new(
+                            EdgeInsets::all(24.0),
                             Column::new(children![
                                 heading(pillar.title, Type::HEADING, palette),
                                 gap(10.0),
@@ -245,8 +252,9 @@ pub fn pillars(palette: &Palette, width: f32) -> Widget {
                             .cross_axis_alignment(CrossAxisAlignment::Start)
                             .main_axis_size(MainAxisSize::Min),
                         ),
-                )
-                .into_widget()
+                    ),
+                );
+            motion::enter(20.0, Duration::from_millis(320 + 90 * i as u64), card)
         })
         .collect();
 
@@ -294,7 +302,7 @@ fn feature(
         .into_widget()
     };
 
-    band(background, if narrow { 48.0 } else { 80.0 }, content)
+    band(background, if narrow { 48.0 } else { 80.0 }, motion::enter(24.0, Duration::ZERO, content))
 }
 
 const COUNTER: &str = r#"#[crust::main]
@@ -401,30 +409,22 @@ pub fn platforms(palette: &Palette, width: f32) -> Widget {
 
     let cards: Vec<Widget> = PLATFORMS
         .iter()
-        .map(|(name, detail)| {
-            SizedBox::new()
-                .width(card_width)
-                .child(
-                    Container::new()
-                        .padding(EdgeInsets::symmetric(18.0, 20.0))
-                        .decoration(
-                            BoxDecoration::new()
-                                .color(palette.card)
-                                .border(Border::all(palette.border, 1.0))
-                                .border_radius(BorderRadius::circular(12.0)),
-                        )
-                        .child(
-                            Column::new(children![
-                                Text::new(name.to_string())
-                                    .style(palette.body().font_weight(FontWeight::W600).height(1.3)),
-                                Text::new(detail.to_string())
-                                    .style(palette.muted_text().font_size(Type::SMALL)),
-                            ])
-                            .cross_axis_alignment(CrossAxisAlignment::Start)
-                            .main_axis_size(MainAxisSize::Min),
-                        ),
-                )
-                .into_widget()
+        .enumerate()
+        .map(|(i, (name, detail))| {
+            let card = SizedBox::new().width(card_width).child(Hoverable::new(
+                palette,
+                Padding::new(
+                    EdgeInsets::symmetric(18.0, 20.0),
+                    Column::new(children![
+                        Text::new(name.to_string())
+                            .style(palette.body().font_weight(FontWeight::W600).height(1.3)),
+                        Text::new(detail.to_string()).style(palette.muted_text().font_size(Type::SMALL)),
+                    ])
+                    .cross_axis_alignment(CrossAxisAlignment::Start)
+                    .main_axis_size(MainAxisSize::Min),
+                ),
+            ));
+            motion::enter(16.0, Duration::from_millis(60 * i as u64), card)
         })
         .collect();
 
@@ -445,6 +445,120 @@ pub fn platforms(palette: &Palette, width: f32) -> Widget {
         ])
         .cross_axis_alignment(CrossAxisAlignment::Start)
         .main_axis_size(MainAxisSize::Min),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The numbers
+// ---------------------------------------------------------------------------
+
+/// Four figures, each one measured rather than claimed.
+///
+/// Every number here can be checked from the repository, which is the only
+/// reason to print numbers at all. A marketing page that rounds them up is a
+/// page nobody believes the rest of.
+const NUMBERS: &[(&str, &str, &str)] = &[
+    ("6", "platforms", "from one codebase"),
+    ("117", "widgets", "in the box"),
+    ("0.9 MB", "on the web", "this page, compressed"),
+    ("20 ms", "to start", "once it has downloaded"),
+];
+
+pub fn numbers(palette: &Palette, width: f32) -> Widget {
+    let columns = if width < NARROW { 2 } else { 4 };
+    let available = width.min(PAGE_WIDTH + GUTTER * 2.0) - GUTTER * 2.0;
+    let cell = (available - 20.0 * (columns - 1) as f32) / columns as f32;
+
+    let cells: Vec<Widget> = NUMBERS
+        .iter()
+        .enumerate()
+        .map(|(i, (figure, label, detail))| {
+            let cell = SizedBox::new().width(cell).child(
+                Column::new(children![
+                    Text::new(figure.to_string()).style(
+                        palette.heading(Type::SECTION).color(palette.accent).height(1.1),
+                    ),
+                    gap(6.0),
+                    Text::new(label.to_string())
+                        .style(palette.body().font_weight(FontWeight::W600).height(1.3)),
+                    Text::new(detail.to_string()).style(palette.muted_text().font_size(Type::SMALL)),
+                ])
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .main_axis_size(MainAxisSize::Min),
+            );
+            motion::enter(18.0, Duration::from_millis(70 * i as u64), cell)
+        })
+        .collect();
+
+    band(
+        palette.surface,
+        if width < NARROW { 44.0 } else { 64.0 },
+        Wrap::new(cells).spacing(20.0).run_spacing(28.0),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// What it does not do
+// ---------------------------------------------------------------------------
+
+const HONEST: &[(&str, &str)] = &[
+    (
+        "It draws everything itself",
+        "There is no webview, no DOM and no native control set underneath. That is why a button          looks the same on six platforms — and why anything the engine has not drawn yet simply          is not there.",
+    ),
+    (
+        "It is young",
+        "Hot reload is missing. So is rich text, and a popover that hangs off the thing that          opened it. iOS has no HTTP or pickers yet. These are written down rather than glossed          over, because finding them yourself at midnight is worse.",
+    ),
+    (
+        "It is one person's work",
+        "There is one package on crustpack.store so far. If you need an ecosystem today, this is          not that. If you want to read the whole framework in an afternoon, it is 48,000 lines          and you can.",
+    ),
+];
+
+/// The section that says what is missing.
+///
+/// Every framework's site has a page of reasons to adopt it and none of
+/// reasons not to, which is why nobody believes any of them. This is here
+/// because somebody deciding in five minutes deserves the real shape of the
+/// thing, and because the gaps are not secret — they are in the repository's
+/// own handoff notes.
+pub fn honest(palette: &Palette, width: f32) -> Widget {
+    let narrow = width < NARROW;
+    let rows: Vec<Widget> = HONEST
+        .iter()
+        .enumerate()
+        .map(|(i, (title, text))| {
+            let row = Padding::new(
+                EdgeInsets::only().bottom(22.0),
+                Column::new(children![
+                    Text::new(title.to_string())
+                        .style(palette.body().font_weight(FontWeight::W600).height(1.4)),
+                    gap(4.0),
+                    body(text, palette),
+                ])
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .main_axis_size(MainAxisSize::Min),
+            );
+            motion::enter(16.0, Duration::from_millis(60 * i as u64), row)
+        })
+        .collect();
+
+    let mut column = vec![
+        heading("What it is not", Type::SECTION, palette),
+        gap(14.0),
+        body(
+            "The parts a page like this usually leaves out. None of it is a secret — it is all in              the repository's own notes — and you should know it before you spend an afternoon.",
+            palette,
+        ),
+        gap(30.0),
+    ];
+    column.extend(rows);
+
+    band(
+        palette.background,
+        if narrow { 48.0 } else { 80.0 },
+        Column::new(column).cross_axis_alignment(CrossAxisAlignment::Start).main_axis_size(MainAxisSize::Min),
     )
 }
 
@@ -536,9 +650,17 @@ mod tests {
     use crust::geometry::Size;
     use crust::testing::WidgetTester;
 
-    /// One section on its own, at a given width.
-    fn section(child: Widget, width: f32) -> WidgetTester {
+    /// One section on its own, at a given width, with the entrance turned off.
+    ///
+    /// `build` takes the section rather than the section itself, because a
+    /// `motion::enter` decides whether to animate *while the tree is being
+    /// built* — and an argument is evaluated before the function it is passed
+    /// to. Handing over a closure is what puts the switch before the build
+    /// instead of after it.
+    fn section(build: impl FnOnce() -> Widget, width: f32) -> WidgetTester {
         load_fonts();
+        motion::set_enabled(false);
+        let child = build();
         let mut tester = WidgetTester::with_size(
             ColoredBox::new(Palette::dark().background, SingleChildScrollView::new(child)),
             Size::new(width, 1400.0),
@@ -550,7 +672,7 @@ mod tests {
     #[test]
     fn every_platform_the_framework_claims_is_listed() {
         let palette = Palette::dark();
-        let tester = section(platforms(&palette, 1280.0), 1280.0);
+        let tester = section(|| platforms(&palette, 1280.0), 1280.0);
         for platform in ["Windows", "macOS", "Linux", "Android", "iOS", "Web"] {
             assert!(tester.has_text(platform), "{platform} is missing: {:?}", tester.texts());
         }
@@ -562,7 +684,7 @@ mod tests {
         // actually asks for, which is a clone and a PATH — there is no
         // installer to point at.
         let palette = Palette::dark();
-        let tester = section(get_started(&palette, 1280.0), 1280.0);
+        let tester = section(|| get_started(&palette, 1280.0), 1280.0);
         let said = tester.texts().join(" ");
         assert!(said.contains("git clone https://github.com/MSatyam-Mishra/crust.git"), "{said}");
         assert!(said.contains("crust doctor"), "{said}");
@@ -572,10 +694,12 @@ mod tests {
     fn a_narrow_window_folds_to_one_column() {
         // A phone gets the cards stacked, not three squeezed side by side.
         let palette = Palette::dark();
-        let wide = section(pillars(&palette, 1280.0), 1280.0);
-        let narrow = section(pillars(&palette, 420.0), 420.0);
+        let wide = section(|| pillars(&palette, 1280.0), 1280.0);
+        let narrow = section(|| pillars(&palette, 420.0), 420.0);
 
-        let first = wide.find_text("Desktop apps").expect("the first card");
+        let first = wide
+            .find_text("Desktop apps")
+            .unwrap_or_else(|| panic!("the first card is missing; on screen: {:?}", wide.texts()));
         let second = wide.find_text("Mobile apps").expect("the second card");
         assert!(second.left > first.left + 100.0, "side by side on a desktop");
 

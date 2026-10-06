@@ -205,3 +205,101 @@ fn selection_api_clamps_to_the_text() {
     controller.set_text("z");
     assert_eq!(controller.selection(), TextSelection::collapsed(1));
 }
+
+// --- Read-only text -------------------------------------------------------
+//
+// An app that draws its own pixels has nothing in the page for a browser or a
+// window manager to select, so selection has to be the framework's job. These
+// cover the half of it a reader uses: drag, select all, copy — and nothing
+// that would change the text.
+
+struct ReadingApp {
+    controller: TextEditingController,
+}
+
+impl StatelessWidget for ReadingApp {
+    fn build(&self, _context: &mut BuildContext) -> Widget {
+        MaterialApp::new()
+            .home(Scaffold::new().body(Padding::new(
+                EdgeInsets::all(20.0),
+                SelectableText::new("copy me please").controller(self.controller.clone()),
+            )))
+            .into_widget()
+    }
+}
+
+fn reading() -> (WidgetTester, TextEditingController, Rect) {
+    let controller = TextEditingController::with_text("copy me please");
+    let mut tester = WidgetTester::new(ReadingApp { controller: controller.clone() });
+    tester.pump();
+    let rect = tester.find_text("copy me please").expect("the text is on screen");
+    (tester, controller, rect)
+}
+
+#[test]
+fn dragging_across_read_only_text_selects_it() {
+    let (mut tester, controller, rect) = reading();
+    tester.press_at(across(rect, 0.05));
+    tester.drag_to(across(rect, 0.95));
+    tester.release_at(across(rect, 0.95));
+
+    let selected = controller.selected_text();
+    assert!(!selected.is_empty(), "dragging selected nothing");
+    assert!(
+        "copy me please".contains(&selected),
+        "{selected:?} is not part of what is on screen"
+    );
+}
+
+#[test]
+fn read_only_text_can_be_selected_and_copied() {
+    let (mut tester, controller, rect) = reading();
+    tester.tap_at(across(rect, 0.5));
+    tester.send_shortcut("a");
+    assert_eq!(controller.selected_text(), "copy me please");
+
+    tester.send_shortcut("c");
+    assert_eq!(Clipboard::get_data().as_deref(), Some("copy me please"));
+}
+
+#[test]
+fn read_only_text_refuses_every_way_of_changing_it() {
+    let (mut tester, controller, rect) = reading();
+    tester.tap_at(across(rect, 0.5));
+    tester.send_shortcut("a");
+
+    // Typing over a selection, which in a field would replace it.
+    tester.enter_text("x");
+    assert_eq!(controller.text(), "copy me please", "typing changed it");
+
+    // Deleting it.
+    tester.send_key(LogicalKey::Backspace);
+    tester.send_key(LogicalKey::Delete);
+    assert_eq!(controller.text(), "copy me please", "a delete key changed it");
+
+    // Cutting it, which must also leave the clipboard alone.
+    Clipboard::set_data("untouched");
+    tester.send_shortcut("x");
+    assert_eq!(controller.text(), "copy me please", "cut changed it");
+    assert_eq!(Clipboard::get_data().as_deref(), Some("untouched"), "cut wrote to the clipboard");
+
+    // Pasting into it.
+    Clipboard::set_data("nope");
+    tester.send_shortcut("v");
+    assert_eq!(controller.text(), "copy me please", "paste changed it");
+}
+
+#[test]
+fn read_only_text_still_moves_with_the_arrow_keys() {
+    // Shift + arrow is how a keyboard user selects, so it has to keep working
+    // even though the caret itself is never drawn.
+    let (mut tester, controller, rect) = reading();
+    tester.tap_at(across(rect, 0.0));
+    controller.set_selection(TextSelection::collapsed(0));
+
+    tester.send_key_with_shift(LogicalKey::ArrowRight);
+    tester.send_key_with_shift(LogicalKey::ArrowRight);
+    tester.send_key_with_shift(LogicalKey::ArrowRight);
+    tester.send_key_with_shift(LogicalKey::ArrowRight);
+    assert_eq!(controller.selected_text(), "copy");
+}

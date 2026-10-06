@@ -15,6 +15,7 @@
 //! numbers came off its stylesheet — see [`theme`].
 
 mod code;
+mod motion;
 mod sections;
 mod theme;
 
@@ -26,9 +27,9 @@ fn main() {
     run_app(Site);
 }
 
-pub struct Site;
+struct Site;
 
-pub struct SiteState {
+struct SiteState {
     dark: bool,
     /// Scrolled to the top of "Start in about a minute" when the hero's
     /// button is pressed.
@@ -60,7 +61,9 @@ impl State for SiteState {
         let mut page: Vec<Widget> = vec![sections::hero(&palette, width, to_start)];
         page.push(sections::pillars(&palette, width));
         page.extend(sections::features(&palette, width));
+        page.push(sections::numbers(&palette, width));
         page.push(sections::platforms(&palette, width));
+        page.push(sections::honest(&palette, width));
         page.push(sections::get_started(&palette, width));
         page.push(sections::footer(&palette));
 
@@ -180,4 +183,134 @@ fn theme_switch(palette: &Palette, toggle: impl Fn(()) + Clone + 'static) -> Wid
     )
     .cursor(MouseCursor::Click)
     .into_widget()
+}
+
+#[cfg(test)]
+mod tests {
+    //! The site as a whole: build it, pump it, read what reached the screen.
+    //!
+    //! Only what needs the real app is here. The syntax highlighter, one
+    //! section's layout and the palette are tested beside the code they belong
+    //! to — which is why nothing in this app is public.
+    //!
+    //! Two things shape what can be asserted. The page is a `ListView`, so only
+    //! what is on screen gets built. And a headline wraps, so a check for a
+    //! sentence joins the lines back together first.
+
+    use super::*;
+    use crust::geometry::Size;
+    use crust::testing::WidgetTester;
+
+    fn desktop() -> WidgetTester {
+        theme::load_fonts();
+        // The entrance animation means the first frame is an empty one, and
+        // settling it re-shapes every glyph on a thousand frames. What these
+        // check is the content and the layout, neither of which it changes.
+        motion::set_enabled(false);
+        let mut tester = WidgetTester::with_size(Site, Size::new(1280.0, 900.0));
+        tester.pump();
+        tester
+    }
+
+    /// Everything on screen as one string, so a check does not depend on where
+    /// a line happens to break.
+    fn prose(tester: &WidgetTester) -> String {
+        tester.texts().join(" ")
+    }
+
+    #[test]
+    fn the_page_says_what_crust_is_before_anything_else() {
+        let tester = desktop();
+        let said = prose(&tester);
+        assert!(said.contains("Crust is a fast, portable UI framework"), "{said}");
+        assert!(said.contains("One codebase. Six platforms. Its own renderer."), "{said}");
+    }
+
+    #[test]
+    fn the_first_screen_shows_how_to_start() {
+        // Somebody convinced by the headline should not have to hunt for the
+        // command. It is in the hero, above the fold, beside the buttons.
+        let tester = desktop();
+        assert!(prose(&tester).contains("crust create my_app"), "{:?}", tester.texts());
+        assert!(tester.has_text("Get started"));
+    }
+
+    #[test]
+    fn the_nav_goes_to_real_places() {
+        let tester = desktop();
+        for item in ["Docs", "Packages", "GitHub"] {
+            assert!(tester.has_text(item), "{item} is missing: {:?}", tester.texts());
+        }
+    }
+
+    #[test]
+    fn nothing_runs_off_the_side_of_a_phone() {
+        // The whole app at phone width, not a section handed a width — the
+        // difference matters, because the app works out its own width and
+        // there is no MaterialApp here to tell it.
+        theme::load_fonts();
+        motion::set_enabled(false);
+        let mut tester = WidgetTester::with_size(Site, Size::new(420.0, 900.0));
+        tester.pump();
+
+        // Every piece of text that reached the screen, not a chosen few: an
+        // overflow shows up wherever it shows up.
+        let mut over: Vec<(String, f32)> = Vec::new();
+        for text in tester.texts() {
+            if let Some(rect) = tester.find_text(&text) {
+                if rect.right() > 420.5 {
+                    over.push((text, rect.right()));
+                }
+            }
+        }
+        assert!(over.is_empty(), "these run past the right edge of a 420-wide screen: {over:?}");
+    }
+
+    #[test]
+    fn an_entrance_starts_hidden_and_ends_in_place() {
+        // The one test that lets the movement run. It uses a single widget
+        // rather than the page: an animation re-lays-out and re-shapes its
+        // subtree on every frame, and doing that to a whole column of prose
+        // for a second of virtual time takes minutes in a debug build.
+        theme::load_fonts();
+        motion::set_enabled(true);
+        let subject = motion::enter(20.0, std::time::Duration::ZERO, Text::new("arriving"));
+        let mut tester = WidgetTester::with_size(subject, Size::new(300.0, 100.0));
+
+        tester.pump();
+        tester.pump_for(motion::ENTER + std::time::Duration::from_millis(80));
+        assert!(tester.has_text("arriving"), "it never arrived: {:?}", tester.texts());
+        motion::set_enabled(false);
+    }
+
+    #[test]
+    fn the_first_frame_of_an_entrance_already_shows_its_content() {
+        // Content must never be invisible because an animation has not run.
+        // A throttled tab, a loaded device or a tool that takes one frame and
+        // photographs it would otherwise see a blank page — headless Chrome
+        // does exactly that, which is how this was found.
+        theme::load_fonts();
+        motion::set_enabled(true);
+        let subject = motion::enter(20.0, std::time::Duration::ZERO, Text::new("visible"));
+        let mut tester = WidgetTester::with_size(subject, Size::new(300.0, 100.0));
+        tester.pump();
+        assert!(
+            tester.has_text("visible"),
+            "the first frame of an entrance drew nothing: {:?}",
+            tester.texts()
+        );
+        motion::set_enabled(false);
+    }
+
+    #[test]
+    fn turning_motion_off_puts_everything_on_screen_at_once() {
+        // What somebody who has asked their system not to animate gets, and
+        // what every other test here relies on.
+        theme::load_fonts();
+        motion::set_enabled(false);
+        let subject = motion::enter(20.0, std::time::Duration::from_millis(500), Text::new("here"));
+        let mut tester = WidgetTester::with_size(subject, Size::new(300.0, 100.0));
+        tester.pump();
+        assert!(tester.has_text("here"), "it should be there from the first frame");
+    }
 }

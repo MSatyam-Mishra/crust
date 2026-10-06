@@ -173,6 +173,7 @@ impl State for InputState {
 
         let base = theme.body();
         let editable = EditableText {
+            read_only: false,
             controller: controller.clone(),
             style: widget.style.map(|s| base.merge(&s)).unwrap_or(base),
             cursor_color: c.foreground,

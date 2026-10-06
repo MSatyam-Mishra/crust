@@ -186,11 +186,24 @@ fn line(source: &str, palette: &Palette) -> Widget {
     Row::new(spans).main_axis_size(MainAxisSize::Min).cross_axis_alignment(CrossAxisAlignment::Start).into_widget()
 }
 
-/// A block of Rust, in a bordered card like the ones on swift.org.
+/// A block of Rust, in a bordered card like the ones on swift.org, with a
+/// button that copies it.
+///
+/// The button exists because the text underneath cannot be selected.
+/// `SelectableText` draws one string in one style, and a highlighted line is
+/// one widget per token — so the two cannot be combined until the framework
+/// has rich text with a selection that spans it. A copy button is what the
+/// reader actually wanted anyway: nobody drags across a code sample for fun.
 pub fn block(source: &str, palette: &Palette) -> Widget {
     let lines: Vec<Widget> = source.lines().map(|l| line(l, palette)).collect();
+    let code = SingleChildScrollView::new(
+        Column::new(lines).cross_axis_alignment(CrossAxisAlignment::Start).main_axis_size(MainAxisSize::Min),
+    )
+    // A sample wider than the column scrolls sideways rather than wrapping:
+    // wrapped code is unreadable and uncopyable.
+    .scroll_direction(Axis::Horizontal);
+
     Container::new()
-        .padding(EdgeInsets::symmetric(18.0, 20.0))
         .decoration(
             BoxDecoration::new()
                 .color(palette.code_background)
@@ -198,19 +211,81 @@ pub fn block(source: &str, palette: &Palette) -> Widget {
                 .border_radius(BorderRadius::circular(12.0)),
         )
         .child(
-            SingleChildScrollView::new(
-                Column::new(lines).cross_axis_alignment(CrossAxisAlignment::Start).main_axis_size(MainAxisSize::Min),
-            )
-            // A sample that is wider than the column scrolls sideways rather
-            // than wrapping: wrapped code is unreadable and uncopyable.
-            .scroll_direction(Axis::Horizontal),
+            Stack::new(children![
+                Padding::new(EdgeInsets::symmetric(18.0, 20.0), code),
+                Positioned::new(copy_button(source, palette)).top(8.0).right(8.0),
+            ])
+            .fit(StackFit::Loose),
         )
         .into_widget()
 }
 
-/// A shell command, set apart the way a terminal sets it. Not highlighted —
-/// there is nothing to highlight, and a prompt coloured like Rust would be a
-/// lie about what it is.
+/// Copies `text`, and says so for a moment afterwards.
+pub struct CopyButton {
+    text: String,
+    palette: Palette,
+}
+
+pub struct CopyButtonState {
+    /// Set when the text has just been copied, so the label can say so.
+    copied: bool,
+}
+
+impl StatefulWidget for CopyButton {
+    type State = CopyButtonState;
+    fn create_state(&self) -> CopyButtonState {
+        CopyButtonState { copied: false }
+    }
+}
+
+impl State for CopyButtonState {
+    type Widget = CopyButton;
+
+    fn build(&self, context: &mut StateContext<'_, Self>) -> Widget {
+        let widget = context.widget();
+        let palette = widget.palette;
+        let copied = self.copied;
+        let text = widget.text.clone();
+
+        let press = context.set_state_with(move |s, _: ()| {
+            Clipboard::set_data(text.clone());
+            s.copied = true;
+        });
+
+        MouseRegion::new(
+            GestureDetector::new(
+                AnimatedContainer::new()
+                    .duration(std::time::Duration::from_millis(140))
+                    .padding(EdgeInsets::symmetric(5.0, 10.0))
+                    .decoration(
+                        BoxDecoration::new()
+                            .color(if copied { palette.accent } else { palette.border })
+                            .border_radius(BorderRadius::circular(7.0)),
+                    )
+                    .child(Text::new(if copied { "Copied" } else { "Copy" }).style(
+                        TextStyle::new()
+                            .font_family("Inter")
+                            .font_size(12.0)
+                            .color(if copied { palette.on_accent } else { palette.muted })
+                            .height(1.2),
+                    )),
+            )
+            .on_tap(move || press(())),
+        )
+        .cursor(MouseCursor::Click)
+        .into_widget()
+    }
+}
+
+fn copy_button(text: &str, palette: &Palette) -> Widget {
+    CopyButton { text: text.to_string(), palette: *palette }.into_widget()
+}
+
+/// A shell command, set apart the way a terminal sets it.
+///
+/// This one *is* selectable: there is nothing to highlight, so it is one
+/// string in one style, which is exactly what `SelectableText` handles. Drag
+/// across it, or press the button.
 pub fn command(text: &str, palette: &Palette) -> Widget {
     let lines: Vec<Widget> = text
         .lines()
@@ -218,21 +293,38 @@ pub fn command(text: &str, palette: &Palette) -> Widget {
             Row::new(children![
                 Text::new("$").style(palette.mono(Type::CODE).color(palette.muted)),
                 SizedBox::new().width(9.0),
-                Text::new(l.to_string()).style(palette.mono(Type::CODE)),
+                SelectableText::new(l.to_string())
+                    .style(palette.mono(Type::CODE))
+                    .selection_color(palette.accent.with_opacity(0.3))
+                    .into_widget(),
             ])
             .main_axis_size(MainAxisSize::Min)
             .into_widget()
         })
         .collect();
+
     Container::new()
-        .padding(EdgeInsets::symmetric(14.0, 18.0))
         .decoration(
             BoxDecoration::new()
                 .color(palette.code_background)
                 .border(Border::all(palette.border, 1.0))
                 .border_radius(BorderRadius::circular(10.0)),
         )
-        .child(Column::new(lines).cross_axis_alignment(CrossAxisAlignment::Start).main_axis_size(MainAxisSize::Min))
+        .child(
+            Stack::new(children![
+                Padding::new(
+                    // Room on the right for the button, which floats over the
+                    // top corner: a command block hugs its text, so without
+                    // this the two sit on top of each other.
+                    EdgeInsets::only().top(14.0).bottom(14.0).left(18.0).right(74.0),
+                    Column::new(lines)
+                        .cross_axis_alignment(CrossAxisAlignment::Start)
+                        .main_axis_size(MainAxisSize::Min),
+                ),
+                Positioned::new(copy_button(text, palette)).top(7.0).right(7.0),
+            ])
+            .fit(StackFit::Loose),
+        )
         .into_widget()
 }
 

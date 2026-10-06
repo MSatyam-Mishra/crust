@@ -956,6 +956,7 @@ impl State for TextFieldState {
         let binding = widget.text.clone();
         let base = DefaultTextStyle::of(context);
         let editable = EditableText {
+            read_only: false,
             controller: self.controller.clone(),
             style: base,
             cursor_color: accent,

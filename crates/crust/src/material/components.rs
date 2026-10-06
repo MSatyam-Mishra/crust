@@ -588,6 +588,7 @@ impl State for TextFieldState {
 
         let base_style = theme.text_theme.body_large.color(cs.on_surface);
         let editable = EditableText {
+            read_only: false,
             controller,
             style: widget.style.map(|s| base_style.merge(&s)).unwrap_or(base_style),
             cursor_color: cs.primary,

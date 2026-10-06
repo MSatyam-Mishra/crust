@@ -125,6 +125,27 @@ Each of these is finished and tested unless it says otherwise.
 
 ---
 
+## Since v0.2.0 was tagged
+
+**`SelectableText`, and `EditableText::read_only`.** An app that draws its own
+pixels has nothing in the page for a browser or a window manager to select, so
+selection is the framework's job. Drag, double-click for a word, Ctrl/Cmd + A,
+Ctrl/Cmd + C — and every edit refused. Four tests in
+[`selection_test.rs`](crates/crust/tests/selection_test.rs).
+
+**This is a breaking change.** `EditableText` has public fields, so a struct
+literal that does not name `read_only` no longer compiles — shadcn's
+`input.rs` was one. Anything constructing it needs the field or
+`..Default::default()`.
+
+**Movement on the website**, in [`website/lib/motion.rs`](website/lib/motion.rs),
+with one rule worth carrying elsewhere: **an entrance never starts at zero
+opacity.** The engine clamps a frame to 50 ms, so a throttled tab or a tool
+that takes one frame and photographs it sees an animation barely begun. At
+zero that is a blank page — headless Chrome produced exactly that, and
+anything that reads pages mechanically behaves the same way. The fade runs
+from 0.4 instead, so the worst case is dim rather than broken.
+
 ## Uncommitted right now
 
 ```
@@ -221,6 +242,15 @@ backend about it, which is why it has not been done yet.
 420, which looks exactly like a layout overflowing. Check `window.innerWidth`
 on a plain page before believing a narrow screenshot; a `WidgetTester` at the
 real width is the honest test.
+
+**Headless Chrome gives an animation about five frames.** Asked for five
+seconds of virtual time with `--virtual-time-budget` it delivered five
+`requestAnimationFrame` callbacks, not three hundred — so an animated page
+screenshots mid-entrance, and a page whose content starts invisible
+screenshots blank. It also will not make a window narrower than 500px: ask for
+420 and you get a 500px viewport cropped to 420, which looks exactly like a
+layout overflowing. Check `window.innerWidth` on a plain page before believing
+either.
 
 **A web app cannot read its own URL.** This is why signing in from the site
 uses the device flow rather than a "Sign in with GitHub" redirect: a redirect

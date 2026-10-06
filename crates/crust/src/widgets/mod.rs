@@ -31,7 +31,7 @@ pub use self::image::{
     AssetImage, BoxFit, FileImage, Image, ImageCache, ImageChunkEvent, ImageProvider, ImageStatus, MemoryImage,
     NetworkImage, RawImage,
 };
-pub use self::editable_text::{EditableText, TextEditingController, TextRange, TextSelection};
+pub use self::editable_text::{EditableText, SelectableText, TextEditingController, TextRange, TextSelection};
 pub use self::gesture::{GestureDetector, HitTestBehavior, MouseRegion};
 pub use self::icon::{Grid, Icon, IconData, IconTheme, IconThemeData, Icons};
 pub use self::layout::{
