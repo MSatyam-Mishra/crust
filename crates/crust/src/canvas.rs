@@ -476,6 +476,13 @@ impl Canvas {
         }
     }
 
+    /// Takes the pixels this canvas has drawn, as an image that can be drawn
+    /// into another one. Used by [`CachedPaint`](crate::widgets::CachedPaint)
+    /// to paint an expensive, unchanging subtree once.
+    pub(crate) fn into_image(self) -> ImageData {
+        ImageData { pixmap: self.pixmap }
+    }
+
     /// A canvas that records what would be painted, for the GPU backend.
     pub(crate) fn recording(width: u32, height: u32, scale: f32) -> Canvas {
         let mut canvas = Canvas::new(1, 1, scale);

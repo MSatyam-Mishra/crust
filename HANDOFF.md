@@ -286,6 +286,21 @@ platform marks are in [`website/lib/marks.rs`](website/lib/marks.rs) and a test
 renders each one and counts lit pixels, because an icon that draws nothing is
 an empty square that nothing in the code complains about.
 
+**A full-screen painted effect is not affordable on the CPU renderer.**
+Measured at 1280x900, per frame: a vertical wash 0.22 ms (one flat rectangle a
+row — free), a dot grid 2.6 ms, a radial pool of light 4.5 ms. In the real page
+those became 22 ms a frame against 2 ms for everything else on it. The wash is
+fine anywhere; dots are fine confined to a panel; a radial glow is concentric
+filled circles and writes millions of pixels however small its box, so it is
+for the GPU backend only. `backdrop::glow` is kept, documented and unused.
+
+**`CachedPaint` does not help inside a `ListView`.** It paints a subtree once
+into a bitmap and blits it afterwards — but a `ListView` rebuilds its children
+as they scroll, so a fresh render object is created each frame and the cache
+never survives. Measured: a cached wash in the page cost 26.8 ms a frame where
+the uncached one cost 4.4. Use it for something static that is *not* inside a
+virtualising list.
+
 **A web app cannot read its own URL.** This is why signing in from the site
 uses the device flow rather than a "Sign in with GitHub" redirect: a redirect
 comes back with `?code=` in the URL, and there would be nothing to read it out

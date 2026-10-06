@@ -12,6 +12,7 @@
 use crust::widgets::*;
 
 use super::code;
+use super::backdrop;
 use super::marks;
 use super::motion::{self, Hoverable};
 use super::theme::{Palette, Type, GUTTER, NARROW, PAGE_WIDTH};
@@ -97,57 +98,13 @@ pub fn hero(palette: &Palette, width: f32, on_install: impl Fn() + 'static) -> W
     // no gradients, so the wash is painted as bands behind the content —
     // enough of them that the steps are below what an eye resolves.
     Stack::new(children![
-        Positioned::fill(wash(palette.hero_top, palette.hero_bottom)),
+        Positioned::fill(backdrop::hero(palette)),
         // The first screen arrives; everything below it is already in place.
         motion::enter(18.0, content),
     ])
     .into_widget()
 }
 
-/// How many strips the wash is painted in. Enough that the step between two
-/// of them is below a unit per channel for the colours used here.
-const WASH_STRIPS: usize = 64;
-
-/// A vertical fade from `top` to `bottom`.
-///
-/// Crust has no gradients, so this paints one: horizontal strips, each a
-/// little further along the fade. It is a [`CustomPaint`] rather than a column
-/// of boxes because a column divides the height into fractions, and a strip
-/// that starts at y = 10.4 is drawn with a soft edge — sixty-four soft edges
-/// is visible banding. Painting directly means each strip can be rounded to
-/// whole pixels and overlap the next by one, so there are no seams at all.
-pub fn wash(top: Color, bottom: Color) -> Widget {
-    CustomPaint::new(move |canvas, rect| {
-        for i in 0..WASH_STRIPS {
-            let t = i as f32 / (WASH_STRIPS - 1) as f32;
-            let y = rect.top + rect.height * (i as f32 / WASH_STRIPS as f32);
-            let next = rect.top + rect.height * ((i + 1) as f32 / WASH_STRIPS as f32);
-            let y = y.floor();
-            // One pixel of overlap, so rounding can never leave a gap showing
-            // whatever is behind the wash.
-            let height = (next.ceil() - y) + 1.0;
-            canvas.draw_rect(Rect::from_ltwh(rect.left, y, rect.width, height), mix(top, bottom, t));
-        }
-    })
-    .into_widget()
-}
-
-/// `a` at `t = 0`, `b` at `t = 1`, straight down each channel.
-///
-/// Mixing in sRGB rather than a linear space makes a fade between two similar
-/// colours very slightly dark in the middle. Between two *dissimilar* ones it
-/// would be visible; both washes here are a tint of their own background, so
-/// it is not — and doing it properly would mean a colour-space conversion for
-/// a difference nobody can see.
-pub fn mix(a: Color, b: Color, t: f32) -> Color {
-    let t = t.clamp(0.0, 1.0);
-    let channel = |shift: u32| {
-        let from = ((a.0 >> shift) & 0xFF) as f32;
-        let to = ((b.0 >> shift) & 0xFF) as f32;
-        ((from + (to - from) * t).round() as u32) << shift
-    };
-    Color(0xFF000000 | channel(16) | channel(8) | channel(0))
-}
 
 pub fn primary_button(label: &str, palette: &Palette, on_pressed: impl Fn() + 'static) -> Widget {
     MouseRegion::new(
@@ -396,7 +353,7 @@ pub fn features(palette: &Palette, width: f32) -> Vec<Widget> {
 // ---------------------------------------------------------------------------
 
 const PLATFORMS: &[(&str, &str, IconData)] = &[
-    ("Windows", "x86-64 and ARM", marks::DESKTOP),
+    ("Windows", "x86-64 and ARM", marks::WINDOWS),
     ("macOS", "Apple silicon and Intel", marks::APPLE),
     ("Linux", "X11 and Wayland", marks::LINUX),
     ("Android", "API 21 and up", marks::ANDROID),
@@ -439,8 +396,8 @@ pub fn platforms(palette: &Palette, width: f32) -> Widget {
         })
         .collect();
 
-    band(
-        palette.background,
+    let body = band(
+        Color(0x0000_0000),
         if width < NARROW { 48.0 } else { 80.0 },
         Column::new(children![
             heading("Six platforms, one build command", Type::SECTION, palette),
@@ -456,7 +413,14 @@ pub fn platforms(palette: &Palette, width: f32) -> Widget {
         ])
         .cross_axis_alignment(CrossAxisAlignment::Start)
         .main_axis_size(MainAxisSize::Min),
-    )
+    );
+
+    // No pool of light behind this one. The page is a ListView, which rebuilds
+    // a section as it scrolls into view — and that throws away the cache, so a
+    // backdrop down the page is repainted while you are scrolling, which is
+    // exactly when there is no budget for it. The hero can afford one because
+    // it is painted before any scrolling has happened.
+    body
 }
 
 // ---------------------------------------------------------------------------
@@ -502,11 +466,18 @@ pub fn numbers(palette: &Palette, width: f32) -> Widget {
         })
         .collect();
 
-    band(
-        palette.surface,
-        if width < NARROW { 44.0 } else { 64.0 },
-        Wrap::new(cells).spacing(20.0).run_spacing(28.0),
-    )
+    // The figures are already the pattern, so this is a few faint diagonals
+    // rather than the dot grid. Measured at no cost worth reporting.
+    Stack::new(children![
+        Positioned::fill(ColoredBox::new(palette.surface, SizedBox::expand())),
+        Positioned::fill(backdrop::rules(backdrop::mix(palette.border, palette.surface, 0.55))),
+        band(
+            Color(0x0000_0000),
+            if width < NARROW { 44.0 } else { 64.0 },
+            Wrap::new(cells).spacing(20.0).run_spacing(28.0),
+        ),
+    ])
+    .into_widget()
 }
 
 // ---------------------------------------------------------------------------
@@ -721,14 +692,4 @@ mod tests {
         assert!(second.top > first.top, "and in order");
     }
 
-    #[test]
-    fn the_wash_starts_and_ends_where_it_says() {
-        let top = Color(0xFF000000);
-        let bottom = Color(0xFFFFFFFF);
-        assert_eq!(mix(top, bottom, 0.0), top);
-        assert_eq!(mix(top, bottom, 1.0), bottom);
-        // And the middle is the middle, not one end.
-        let middle = mix(top, bottom, 0.5);
-        assert!((((middle.0 >> 16) & 0xFF) as i32 - 128).abs() <= 1, "{middle:?}");
-    }
 }

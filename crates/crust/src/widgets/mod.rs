@@ -4,6 +4,7 @@
 
 mod animated;
 mod async_builder;
+mod cached;
 mod basic;
 mod editable_text;
 mod image;
@@ -31,6 +32,7 @@ pub use self::image::{
     AssetImage, BoxFit, FileImage, Image, ImageCache, ImageChunkEvent, ImageProvider, ImageStatus, MemoryImage,
     NetworkImage, RawImage,
 };
+pub use self::cached::CachedPaint;
 pub use self::editable_text::{EditableText, SelectableText, TextEditingController, TextRange, TextSelection};
 pub use self::gesture::{GestureDetector, HitTestBehavior, MouseRegion};
 pub use self::icon::{Grid, Icon, IconData, IconTheme, IconThemeData, Icons};

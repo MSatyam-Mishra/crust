@@ -12,6 +12,15 @@
 
 use crust::widgets::*;
 
+/// Four panes, the way Windows has drawn itself since 2012. A square split in
+/// four is geometry, not a trademark.
+pub const WINDOWS: IconData = IconData::custom(|c, g, col| {
+    g.fill_polygon(c, &[(3.0, 5.2), (10.8, 4.1), (10.8, 11.3), (3.0, 11.3)], col);
+    g.fill_polygon(c, &[(12.2, 3.9), (21.0, 2.7), (21.0, 11.3), (12.2, 11.3)], col);
+    g.fill_polygon(c, &[(3.0, 12.7), (10.8, 12.7), (10.8, 19.9), (3.0, 18.8)], col);
+    g.fill_polygon(c, &[(12.2, 12.7), (21.0, 12.7), (21.0, 21.3), (12.2, 20.1)], col);
+});
+
 /// A desktop window: a frame with a title bar.
 pub const DESKTOP: IconData = IconData::custom(|c, g, col| {
     g.polyline(c, &[(3.0, 5.0), (21.0, 5.0), (21.0, 17.0), (3.0, 17.0), (3.0, 5.0)], col);
@@ -68,33 +77,40 @@ pub const LINUX: IconData = IconData::custom(|c, g, col| {
     g.line(c, 13.5, 8.0, 13.5, 9.5, col);
 });
 
-/// An apple-ish mark: a rounded body with a leaf. Again a shape, not a logo.
+/// A rounded body with a bite and a leaf — the shape, filled, which is what
+/// reads at this size. A shape, not a logo.
 pub const APPLE: IconData = IconData::custom(|c, g, col| {
-    let pts: Vec<(f32, f32)> = (0..=36)
+    let body: Vec<(f32, f32)> = (0..=48)
         .map(|i| {
-            let t = i as f32 / 36.0 * std::f32::consts::TAU;
-            (12.0 + 7.0 * t.cos(), 13.5 + 7.5 * t.sin())
+            let t = i as f32 / 48.0 * std::f32::consts::TAU;
+            // Slightly pinched at the top, which is what makes it an apple
+            // rather than a circle.
+            let pinch = 1.0 - 0.18 * (t.sin().max(0.0));
+            (12.0 + 7.2 * t.cos() * pinch, 14.0 + 7.6 * t.sin())
         })
         .collect();
-    g.polyline(c, &pts, col);
-    g.line(c, 12.0, 6.0, 12.0, 3.5, col);
-    g.polyline(c, &[(12.0, 5.0), (15.5, 3.0), (14.5, 6.0), (12.0, 5.5)], col);
+    g.fill_polygon(c, &body, col);
+    g.fill_polygon(c, &[(12.3, 6.6), (16.2, 2.6), (15.6, 6.4), (12.6, 7.4)], col);
 });
 
-/// A droid-ish mark: a dome with two antennae.
+/// A filled dome with two antennae and two eyes.
 pub const ANDROID: IconData = IconData::custom(|c, g, col| {
-    let dome: Vec<(f32, f32)> = (0..=24)
+    let mut dome: Vec<(f32, f32)> = (0..=28)
         .map(|i| {
-            let t = std::f32::consts::PI + i as f32 / 24.0 * std::f32::consts::PI;
-            (12.0 + 8.0 * t.cos(), 15.0 + 8.0 * t.sin())
+            let t = std::f32::consts::PI + i as f32 / 28.0 * std::f32::consts::PI;
+            (12.0 + 8.2 * t.cos(), 16.0 + 8.2 * t.sin())
         })
         .collect();
-    g.polyline(c, &dome, col);
-    g.line(c, 4.0, 15.0, 20.0, 15.0, col);
-    g.line(c, 7.0, 7.0, 9.0, 10.0, col);
-    g.line(c, 17.0, 7.0, 15.0, 10.0, col);
-    g.line(c, 9.5, 12.0, 9.5, 12.5, col);
-    g.line(c, 14.5, 12.0, 14.5, 12.5, col);
+    dome.push((20.2, 16.0));
+    dome.push((3.8, 16.0));
+    g.fill_polygon(c, &dome, col);
+    g.line(c, 6.6, 6.2, 8.8, 9.6, col);
+    g.line(c, 17.4, 6.2, 15.2, 9.6, col);
+    // The eyes are knocked out by drawing the background colour back over, and
+    // the painter has only one colour — so they are left as a gap in the dome
+    // instead, which reads the same at this size.
+    g.fill_polygon(c, &[(9.2, 11.6), (10.2, 11.6), (10.2, 12.6), (9.2, 12.6)], col);
+    g.fill_polygon(c, &[(13.8, 11.6), (14.8, 11.6), (14.8, 12.6), (13.8, 12.6)], col);
 });
 
 /// Stacked layers, for anything about the engine or the widget tree.
@@ -124,6 +140,7 @@ pub const BRUSH: IconData = IconData::custom(|c, g, col| {
 
 /// Every mark, for the gallery in the docs.
 pub const ALL: &[(&str, IconData)] = &[
+    ("WINDOWS", WINDOWS),
     ("DESKTOP", DESKTOP),
     ("PHONE", PHONE),
     ("TABLET", TABLET),

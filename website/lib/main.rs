@@ -14,6 +14,7 @@
 //! page, navy surfaces, Xcode's syntax colours, one warm accent. The palette
 //! numbers came off its stylesheet — see [`theme`].
 
+mod backdrop;
 mod code;
 mod docs;
 mod marks;
