@@ -1,7 +1,7 @@
 //! The documentation: a sidebar, a page, and live components.
 //!
 //! Structured as data rather than as a function per page, so a new section is
-//! a row in [`SECTIONS`] and the sidebar, the routing and the content all
+//! a row in [`GUIDES`] and the sidebar, the routing and the content all
 //! follow from it. There is no way to add a page and forget to link it.
 
 use std::time::Duration;
@@ -20,24 +20,37 @@ pub enum Section {
     FirstApp,
     Model,
     Layout,
-    Widgets,
-    Components,
     Networking,
     Platforms,
     Packages,
+    /// One documented widget or component, by its place in
+    /// [`preview::all`]. Each gets its own page and its own sidebar entry,
+    /// under the heading its group names.
+    Item(usize),
 }
 
-pub const SECTIONS: &[(Section, &str, &str)] = &[
+/// The written pages. Everything else in the sidebar is a widget, and comes
+/// from [`preview::all`] so a documented widget cannot be missing from it.
+pub const GUIDES: &[(Section, &str, &str)] = &[
     (Section::Install, "Installation", "Getting started"),
     (Section::FirstApp, "Your first app", "Getting started"),
     (Section::Model, "Widgets and state", "Core"),
     (Section::Layout, "Layout", "Core"),
     (Section::Networking, "Networking", "Core"),
-    (Section::Widgets, "Widgets", "Building"),
-    (Section::Components, "Components", "Building"),
     (Section::Platforms, "Platforms", "Building"),
     (Section::Packages, "Packages", "Building"),
 ];
+
+/// Every page in the order the sidebar lists them, which is also the order
+/// the previous and next links walk.
+pub fn order() -> Vec<(Section, String, String)> {
+    let mut all: Vec<(Section, String, String)> =
+        GUIDES.iter().map(|(s, l, g)| (*s, (*l).to_string(), (*g).to_string())).collect();
+    for (i, item) in preview::all().iter().enumerate() {
+        all.push((Section::Item(i), item.title.to_string(), item.group.label().to_string()));
+    }
+    all
+}
 
 // ---------------------------------------------------------------------------
 // The shell: sidebar beside content
@@ -90,16 +103,17 @@ pub fn page(
 
 /// The previous and next page, at the foot of the one you are on.
 fn neighbours(current: Section, palette: &Palette, go: impl Fn(Section) + Clone + 'static) -> Widget {
-    let at = SECTIONS.iter().position(|(s, _, _)| *s == current).unwrap_or(0);
+    let pages = order();
+    let at = pages.iter().position(|(s, _, _)| *s == current).unwrap_or(0);
     let mut row: Vec<Widget> = Vec::new();
     if at > 0 {
-        let (section, label, _) = SECTIONS[at - 1];
-        row.push(neighbour("Previous", label, section, palette, go.clone()));
+        let (section, label, _) = &pages[at - 1];
+        row.push(neighbour("Previous", label, *section, palette, go.clone()));
     }
     row.push(Spacer::new().into_widget());
-    if at + 1 < SECTIONS.len() {
-        let (section, label, _) = SECTIONS[at + 1];
-        row.push(neighbour("Next", label, section, palette, go));
+    if at + 1 < pages.len() {
+        let (section, label, _) = &pages[at + 1];
+        row.push(neighbour("Next", label, *section, palette, go));
     }
     Padding::new(
         EdgeInsets::only().top(40.0),
@@ -146,17 +160,17 @@ fn neighbour(
 /// The sidebar, grouped by the heading each section declares.
 fn sidebar(current: Section, palette: &Palette, go: impl Fn(Section) + Clone + 'static) -> Widget {
     let mut column: Vec<Widget> = Vec::new();
-    let mut group = "";
-    for (section, label, heading) in SECTIONS {
-        if *heading != group {
-            group = heading;
+    let mut group = String::new();
+    for (section, label, heading) in order() {
+        if heading != group {
+            group = heading.clone();
             if !column.is_empty() {
                 column.push(SizedBox::new().height(18.0).into_widget());
             }
             column.push(
                 Padding::new(
                     EdgeInsets::only().bottom(8.0).left(12.0),
-                    Text::new(heading.to_string()).style(
+                    Text::new(heading.clone()).style(
                         palette
                             .muted_text()
                             .font_size(Type::CAPTION)
@@ -167,7 +181,7 @@ fn sidebar(current: Section, palette: &Palette, go: impl Fn(Section) + Clone + '
                 .into_widget(),
             );
         }
-        column.push(sidebar_link(*section, label, current == *section, palette, go.clone()));
+        column.push(sidebar_link(section, &label, current == section, palette, go.clone()));
     }
     Column::new(column).cross_axis_alignment(CrossAxisAlignment::Stretch).main_axis_size(MainAxisSize::Min).into_widget()
 }
@@ -209,15 +223,15 @@ fn sidebar_link(
 
 /// The narrow-screen sidebar: a wrapping row of chips.
 fn chips(current: Section, palette: &Palette, go: impl Fn(Section) + Clone + 'static) -> Widget {
-    let items: Vec<Widget> = SECTIONS
-        .iter()
+    let items: Vec<Widget> = order()
+        .into_iter()
         .map(|(section, label, _)| {
-            let section = *section;
             let active = section == current;
             let go = go.clone();
             MouseRegion::new(
                 GestureDetector::new(
                     Container::new()
+                        .margin(EdgeInsets::only().right(8.0))
                         .padding(EdgeInsets::symmetric(7.0, 13.0))
                         .decoration(
                             BoxDecoration::new()
@@ -228,7 +242,7 @@ fn chips(current: Section, palette: &Palette, go: impl Fn(Section) + Clone + 'st
                                 ))
                                 .border_radius(BorderRadius::circular(999.0)),
                         )
-                        .child(Text::new(label.to_string()).style(
+                        .child(Text::new(label.clone()).style(
                             palette.body().font_size(Type::CAPTION).color(if active {
                                 palette.accent
                             } else {
@@ -242,7 +256,12 @@ fn chips(current: Section, palette: &Palette, go: impl Fn(Section) + Clone + 'st
             .into_widget()
         })
         .collect();
-    Wrap::new(items).spacing(8.0).run_spacing(8.0).into_widget()
+    // One scrolling row, not a wrapping block. There are twenty-odd pages now,
+    // and wrapped chips would be half a phone screen of navigation before any
+    // of the page it is navigating.
+    SingleChildScrollView::new(Row::new(items).main_axis_size(MainAxisSize::Min))
+        .scroll_direction(Axis::Horizontal)
+        .into_widget()
 }
 
 // ---------------------------------------------------------------------------
@@ -324,15 +343,14 @@ fn column(children: Vec<Widget>) -> Widget {
 // The pages
 // ---------------------------------------------------------------------------
 
-fn content(section: Section, palette: &Palette, width: f32) -> Widget {
+fn content(section: Section, palette: &Palette, _width: f32) -> Widget {
     match section {
         Section::Install => install(palette),
         Section::FirstApp => first_app(palette),
         Section::Model => model(palette),
         Section::Layout => layout(palette),
         Section::Networking => networking(palette),
-        Section::Widgets => widgets(palette),
-        Section::Components => components(palette, width),
+        Section::Item(i) => item(i, palette),
         Section::Platforms => platforms(palette),
         Section::Packages => packages(palette),
     }
@@ -558,40 +576,34 @@ fn networking(palette: &Palette) -> Widget {
     ])
 }
 
-fn widgets(palette: &Palette) -> Widget {
-    let mut children = vec![
-        h1("Widgets", palette),
-        p(
-            "What the framework gives you before any design system — the layout, text and input widgets every Crust app is built from. Each one below is running; they are not pictures.",
-            palette,
-        ),
-        SizedBox::new().height(10.0).into_widget(),
-    ];
-    for item in preview::widgets().iter() {
-        children.push(preview::show(item, palette));
-    }
-    column(children)
-}
+/// One widget's page: what it is, how to get it, and the example.
+fn item(index: usize, palette: &Palette) -> Widget {
+    let all = preview::all();
+    let Some(entry) = all.get(index) else {
+        return column(vec![h1("Not documented", palette)]);
+    };
 
-fn components(palette: &Palette, width: f32) -> Widget {
     let mut children = vec![
-        h1("Components", palette),
-        p(
-            "shadcn/ui, rebuilt on Crust's renderer and shipped with the SDK. Every component below \
-             is live — hover the buttons, type in the fields. They are the same widgets you get, \
-             not pictures of them.",
-            palette,
-        ),
-        command("crust pkg add shadcn_ui", palette),
-        p("Then wrap your app once, and the components find their theme:", palette),
-        sample("Shadcn::dark(MyApp)", palette),
-        SizedBox::new().height(14.0).into_widget(),
+        // The group it belongs to, so a page opened from a link still says
+        // whether this is the framework or the design system.
+        Text::new(entry.group.label().to_string())
+            .style(palette.muted_text().font_size(Type::CAPTION).color(palette.accent))
+            .into_widget(),
+        SizedBox::new().height(6.0).into_widget(),
+        h1(entry.title, palette),
+        p(entry.blurb, palette),
     ];
-    let _ = width;
-    for (i, item) in preview::components().iter().enumerate() {
-        let _ = i;
-        children.push(preview::show(item, palette));
+
+    if entry.group == preview::Group::Components {
+        children.push(h2("Installation", palette));
+        children.push(p("shadcn/ui ships with the SDK, so this is one line:", palette));
+        children.push(command("crust pkg add shadcn_ui", palette));
+        children.push(p("Then wrap your app once and every component finds its theme:", palette));
+        children.push(sample("Shadcn::dark(MyApp)", palette));
     }
+
+    children.push(h2("Example", palette));
+    children.push(preview::bare(entry, palette));
     column(children)
 }
 
@@ -683,10 +695,10 @@ mod tests {
     fn every_section_in_the_sidebar_renders_a_page() {
         // A sidebar entry that leads nowhere is worse than one that is absent,
         // and the two come from the same list — so this walks it.
-        for (section, label, _) in SECTIONS {
-            let tester = docs(*section, 1280.0);
+        for (section, label, _) in order() {
+            let tester = docs(section, 1280.0);
             assert!(
-                tester.has_text(label),
+                tester.has_text(&label),
                 "{label} is in the sidebar but its page is empty: {:?}",
                 tester.texts()
             );
@@ -704,13 +716,35 @@ mod tests {
     }
 
     #[test]
-    fn the_components_page_renders_live_components() {
-        // The point of the page: these are real widgets, so their own text
-        // reaches the screen through the real build.
-        let tester = docs(Section::Components, 1280.0);
-        for text in ["Primary", "Destructive", "you@example.com", "Accept"] {
+    fn a_component_page_renders_the_live_component() {
+        // The point of the page: it is a real widget, so its own text reaches
+        // the screen through the real build.
+        let at = |title: &str| {
+            preview::all().iter().position(|p| p.title == title).unwrap_or_else(|| panic!("no {title} page"))
+        };
+        let tester = docs(Section::Item(at("Button")), 1280.0);
+        for text in ["Primary", "Destructive"] {
             assert!(tester.has_text(text), "{text} is missing: {:?}", tester.texts());
         }
+        // And it is behind a tab, with the code behind the other one.
+        assert!(tester.has_text("Preview"), "the preview tab is missing: {:?}", tester.texts());
+        assert!(tester.has_text("Code"), "the code tab is missing: {:?}", tester.texts());
+    }
+
+    #[test]
+    fn every_documented_widget_has_its_own_sidebar_entry() {
+        // The sidebar and the pages come from one list, so a widget cannot be
+        // documented and unreachable.
+        let pages = order();
+        for item in preview::all() {
+            assert!(
+                pages.iter().any(|(_, label, _)| label == item.title),
+                "{} has a page but no way to reach it",
+                item.title
+            );
+        }
+        assert!(pages.iter().any(|(_, _, g)| g == "Widgets"), "no Widgets heading");
+        assert!(pages.iter().any(|(_, _, g)| g == "Components"), "no Components heading");
     }
 
     #[test]
@@ -735,7 +769,8 @@ mod tests {
         // Not the page title: "Installation" is also a chip, and `find_text`
         // would match that one. "Clone the SDK" appears only in the body.
         let heading = narrow.find_text("Clone the SDK").expect("the first step");
-        let chip = narrow.find_text("Components").expect("a navigation chip");
+        // A real chip, not a group heading: "Components" is a heading now.
+        let chip = narrow.find_text("Installation").expect("a navigation chip");
         assert!(
             chip.top < heading.top,
             "the navigation should sit above the content on a phone: chip at {}, heading at {}",

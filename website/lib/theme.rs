@@ -82,6 +82,51 @@ impl Palette {
         }
     }
 
+    /// shadcn's own tokens, for the documentation.
+    ///
+    /// The docs show live shadcn components, and a shadcn component on a page
+    /// painted in some other palette looks pasted in — which is exactly how it
+    /// looked. Its surfaces are `#0A0A0A` and `#171717`; the marketing page's
+    /// are `#051416` and `#111727`, close enough to read as a mistake rather
+    /// than a choice. So the docs take shadcn's colours and the previews stop
+    /// being visitors.
+    ///
+    /// The accent stays Crust's orange: shadcn's "primary" is a near-white,
+    /// which says nothing about whose documentation this is.
+    pub fn docs(dark: bool) -> Palette {
+        if dark {
+            Palette {
+                background: Color(0xFF0A0A0A),
+                surface: Color(0xFF111111),
+                card: Color(0xFF171717),
+                border: Color(0xFF262626),
+                text: Color(0xFFFAFAFA),
+                muted: Color(0xFFA1A1A1),
+                accent: ACCENT_DARK,
+                on_accent: Color(0xFF1A0A02),
+                code_background: Color(0xFF111111),
+                hero_top: Color(0xFF171717),
+                hero_bottom: Color(0xFF0A0A0A),
+                dark: true,
+            }
+        } else {
+            Palette {
+                background: Color(0xFFFFFFFF),
+                surface: Color(0xFFFAFAFA),
+                card: Color(0xFFFFFFFF),
+                border: Color(0xFFE5E5E5),
+                text: Color(0xFF0A0A0A),
+                muted: Color(0xFF737373),
+                accent: ACCENT,
+                on_accent: Color(0xFFFFFFFF),
+                code_background: Color(0xFFF5F5F5),
+                hero_top: Color(0xFFFAFAFA),
+                hero_bottom: Color(0xFFFFFFFF),
+                dark: false,
+            }
+        }
+    }
+
     pub fn of(dark: bool) -> Palette {
         if dark {
             Palette::dark()

@@ -73,7 +73,13 @@ impl State for SiteState {
     type Widget = Site;
 
     fn build(&self, context: &mut StateContext<'_, Self>) -> Widget {
-        let palette = Palette::of(self.dark);
+        // The documentation takes shadcn's own colours, because it is full of
+        // live shadcn components and they looked pasted on to a page painted
+        // in anything else.
+        let palette = match self.route {
+            Route::Home => Palette::of(self.dark),
+            Route::Docs(_) => Palette::docs(self.dark),
+        };
         let width = MediaQuery::of(context).size.width;
 
         let toggle = context.set_state_with(|s, _: ()| s.dark = !s.dark);
@@ -394,7 +400,7 @@ mod bench {
         println!("  whole page, still                      {:6.2} ms/frame", started.elapsed().as_secs_f64() * 1000.0 / 60.0);
 
         let palette = theme::Palette::dark();
-        let docs = docs::page(docs::Section::Components, &palette, 1280.0, |_| ());
+        let docs = docs::page(docs::Section::Item(0), &palette, 1280.0, |_| ());
         let animated = TweenAnimationBuilder::new(
             Tween::new(0.4f32, 1.0),
             std::time::Duration::from_secs(30),
