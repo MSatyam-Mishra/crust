@@ -252,6 +252,27 @@ screenshots blank. It also will not make a window narrower than 500px: ask for
 layout overflowing. Check `window.innerWidth` on a plain page before believing
 either.
 
+**`color-scheme: light dark` draws a border around a canvas app.** There is
+always a one-pixel sliver at the edge of the canvas that the app has not
+painted. Without a `color-scheme` the browser leaves it near-black and nobody
+sees it; declare one and it is painted in the light default, which reads as a
+glaring white frame around the whole page. A canvas app has no form controls
+or scrollbars to theme, so it should not declare one. This was a regression
+introduced and then found by pixel-sampling the edge of a screenshot and
+bisecting the page CSS.
+
+**Animating while scrolling is what makes a page unusable**, not animating.
+Measured on the website in release: 2.1 ms a frame idle, 9.6 ms while an
+entrance runs, 20.8 ms scrolling *while* sections animate. An entrance on
+every section triggered by scroll puts the last two together continuously —
+which is where "two frames a second" came from. One entrance on the first
+screen is half a second of heavier frames and then nothing. See
+[`website/lib/motion.rs`](website/lib/motion.rs), which carries the numbers.
+
+**`crust::set_max_pixel_ratio(2.0)`** is the cheapest win on a phone. A device
+pixel ratio of 3 is nine times the rasterising of 1, all of it on the CPU, for
+the whole surface, every frame.
+
 **A web app cannot read its own URL.** This is why signing in from the site
 uses the device flow rather than a "Sign in with GitHub" redirect: a redirect
 comes back with `?code=` in the URL, and there would be nothing to read it out

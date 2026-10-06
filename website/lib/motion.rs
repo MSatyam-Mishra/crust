@@ -1,28 +1,72 @@
-//! The movement on the page.
+//! The movement on the page, and what it costs.
 //!
-//! There used to be entrance animations here — sections fading up as you
-//! reached them, cards arriving one after another. They are gone, and the
-//! reason is worth writing down because it applies to any Crust app.
+//! The first version of this file animated every section as you reached it.
+//! That made the page unusable — a couple of frames a second, and a hot
+//! machine. The second version removed animation altogether and said it was
+//! too expensive. Both were wrong, and the numbers say why.
 //!
-//! **Animating a whole section costs a full relayout of it, every frame.**
-//! Crust rebuilds a widget's subtree when an animated value above it changes,
-//! and a page section is hundreds of widgets and a few thousand glyphs. Run
-//! several staggered at once and the page has no cheap frame for the whole
-//! entrance. On a software renderer at a phone's pixel ratio that is not a
-//! slow animation — it is a page that will not scroll and a hot fan.
+//! Measured on the real page, in release
+//! (`cargo test --release -- --ignored --nocapture during_and_after`):
 //!
-//! What is left animates a *small* subtree, and only while you are pointing at
-//! it: a card under the pointer, a nav item, a sidebar row. A handful of
-//! widgets each.
+//! | | ms/frame |
+//! |---|---|
+//! | idle | 2.1 |
+//! | while the hero's entrance runs | 9.6 |
+//! | scrolling *while* sections animate | 20.8 |
 //!
-//! If entrances come back they need either an opacity that repaints without
-//! rebuilding, or the GPU backend. Not a longer stagger.
+//! So an animation costs roughly five idle frames while it runs. Half a second
+//! of that is fine. What is not fine is the first version: an entrance on
+//! every section, triggered by scrolling, so the expensive case and the
+//! expensive case happen together, continuously, for the whole page. That is
+//! where two frames a second came from.
+//!
+//! The guidance, then — and it is not "do not animate":
+//!
+//! - Animate on arrival, not on scroll. One entrance on the first screen costs
+//!   half a second of heavier frames and then nothing.
+//! - Never animate while the reader is scrolling. Scrolling already repaints
+//!   everything; adding a rebuild on top is what breaks it.
+//! - Fading costs nothing over sliding — `Opacity` was measured and is not the
+//!   expensive part.
+//! - Cap the pixel ratio on the web: `crust::set_max_pixel_ratio(2.0)` more
+//!   than halves the rasterising on a phone, and nobody can see it at that
+//!   density.
+//! - For anything continuous over a large area, use the GPU backend
+//!   (`crust: renderer: gpu`).
 
 use std::time::Duration;
 
 use crust::widgets::*;
 
 use super::theme::Palette;
+
+/// How long an entrance takes.
+pub const ENTER: Duration = Duration::from_millis(520);
+
+/// What an entrance starts at, rather than nothing.
+///
+/// Content must never be invisible because an animation has not run. The
+/// engine clamps a frame to 50 ms, so a throttled tab or a tool that takes one
+/// frame and photographs it sees an entrance barely started — and at zero
+/// opacity that is a blank page. Headless Chrome does exactly this.
+const FLOOR: f32 = 0.4;
+
+/// Fades `child` in while lifting it `rise` pixels into place.
+///
+/// Used on the first screen only. Everything below it is still when it
+/// arrives, which is both cheaper and calmer — a page where every section
+/// moves as you reach it is tiring to read.
+pub fn enter<M: 'static>(rise: f32, child: impl IntoWidget<M>) -> Widget {
+    let child = child.into_widget();
+    TweenAnimationBuilder::new(Tween::new(0.0f32, 1.0), ENTER, move |_cx, t| {
+        let eased = 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3);
+        Transform::translate(
+            Offset::new(0.0, rise * (1.0 - eased)),
+            Opacity::new(FLOOR + (1.0 - FLOOR) * eased, child.clone()),
+        )
+    })
+    .into_widget()
+}
 
 /// A card that lifts under the pointer.
 ///

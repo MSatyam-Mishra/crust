@@ -135,12 +135,19 @@ fn page(spec: &Manifest) -> String {
     <meta name="theme-color" content="{dark}" media="(prefers-color-scheme: dark)" />
     <title>{title}</title>
     <style>
-      :root {{ color-scheme: light dark; }}
+      /* No `color-scheme` here. A canvas app has no form controls or scrollbars
+         to theme, and declaring one makes the browser paint the sliver at the
+         edge of the canvas in its light default — a glaring one-pixel border
+         around the whole page. */
       html, body {{ margin: 0; height: 100%; background: {light}; overflow: hidden; }}
       @media (prefers-color-scheme: dark) {{
         html, body {{ background: {dark}; }}
       }}
-      canvas {{ display: block; width: 100vw; height: 100vh; touch-action: none; }}
+      /* No width or height here. winit sizes the canvas itself, in CSS pixels,
+         to match the backing store it renders into. Forcing 100vw/100vh on top
+         of that stretches the canvas a fraction off its own pixels, and the
+         interpolation shows as a one-pixel fringe around the whole page. */
+      canvas {{ display: block; touch-action: none; }}
 
       /* Held back, so a quick load never shows it. */
       #loading {{

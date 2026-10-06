@@ -19,12 +19,19 @@
 
          It leaves properly. The mark fades, so the app arriving is one
          movement rather than a cut. */
-      :root { color-scheme: light dark; }
+      /* No `color-scheme` here. A canvas app has no form controls or scrollbars
+         to theme, and declaring one makes the browser paint the sliver at the
+         edge of the canvas in its light default — a glaring one-pixel border
+         around the whole page. */
       html, body { margin: 0; height: 100%; background: #ffffff; overflow: hidden; }
       @media (prefers-color-scheme: dark) {
         html, body { background: #0b0f14; }
       }
-      canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+      /* No width or height here. winit sizes the canvas itself, in CSS pixels,
+         to match the backing store it renders into. Forcing 100vw/100vh on top
+         of that stretches the canvas a fraction off its own pixels, and the
+         interpolation shows as a one-pixel fringe around the whole page. */
+      canvas { display: block; touch-action: none; }
 
       #loading {
         position: fixed; inset: 0; display: grid; place-items: center;

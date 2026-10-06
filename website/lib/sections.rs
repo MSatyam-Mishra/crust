@@ -12,7 +12,7 @@
 use crust::widgets::*;
 
 use super::code;
-use super::motion::Hoverable;
+use super::motion::{self, Hoverable};
 use super::theme::{Palette, Type, GUTTER, NARROW, PAGE_WIDTH};
 
 /// Centres a section's content in a column no wider than [`PAGE_WIDTH`].
@@ -95,8 +95,12 @@ pub fn hero(palette: &Palette, width: f32, on_install: impl Fn() + 'static) -> W
     // swift.org washes the top of its hero and fades into the page. Crust has
     // no gradients, so the wash is painted as bands behind the content —
     // enough of them that the steps are below what an eye resolves.
-    Stack::new(children![Positioned::fill(wash(palette.hero_top, palette.hero_bottom)), content])
-        .into_widget()
+    Stack::new(children![
+        Positioned::fill(wash(palette.hero_top, palette.hero_bottom)),
+        // The first screen arrives; everything below it is already in place.
+        motion::enter(18.0, content),
+    ])
+    .into_widget()
 }
 
 /// How many strips the wash is painted in. Enough that the step between two

@@ -369,6 +369,77 @@ mod bench {
         println!("{label:28} {each:6.2} ms/frame  ({:.0} fps)", 1000.0 / each);
     }
 
+    /// The full page, with one section fading, against the same page still.
+    ///
+    /// This is the measurement that was missing: the earlier one scrolled a
+    /// static page, and the framework-level one animated a section far smaller
+    /// than this one. A code block here is one widget per token — several
+    /// hundred of them — and that is what makes the difference.
+    #[test]
+    #[ignore = "a measurement, not a test"]
+    fn animation_cost_on_the_real_page() {
+        use crust::widgets::{Opacity, Tween, TweenAnimationBuilder};
+        theme::load_fonts();
+        let size = Size::new(1280.0, 900.0);
+        println!();
+
+        let mut still = WidgetTester::with_size(Site, size);
+        still.pump();
+        let started = Instant::now();
+        for _ in 0..60 {
+            still.pump_for(std::time::Duration::from_secs_f32(1.0 / 60.0));
+        }
+        println!("  whole page, still                      {:6.2} ms/frame", started.elapsed().as_secs_f64() * 1000.0 / 60.0);
+
+        let palette = theme::Palette::dark();
+        let docs = docs::page(docs::Section::Components, &palette, 1280.0, |_| ());
+        let animated = TweenAnimationBuilder::new(
+            Tween::new(0.4f32, 1.0),
+            std::time::Duration::from_secs(30),
+            move |_cx, v| Opacity::new(v, docs.clone()),
+        );
+        let mut moving = WidgetTester::with_size(animated, size);
+        moving.pump();
+        let started = Instant::now();
+        for _ in 0..60 {
+            moving.pump_for(std::time::Duration::from_secs_f32(1.0 / 60.0));
+        }
+        println!("  components page, fading                {:6.2} ms/frame", started.elapsed().as_secs_f64() * 1000.0 / 60.0);
+    }
+
+    /// During the hero's entrance, and after it. The scrolling benchmark
+    /// averages the two and tells you neither.
+    #[test]
+    #[ignore = "a measurement, not a test"]
+    fn during_and_after_the_entrance() {
+        theme::load_fonts();
+        println!();
+        for (label, size) in [
+            ("desktop 1280x900 @1x", Size::new(1280.0, 900.0)),
+            ("phone 390x844 @2x", Size::new(780.0, 1688.0)),
+        ] {
+            let mut tester = WidgetTester::with_size(Site, size);
+            tester.pump();
+
+            let frame = std::time::Duration::from_secs_f32(1.0 / 60.0);
+            let started = Instant::now();
+            for _ in 0..30 {
+                tester.pump_for(frame);
+            }
+            let during = started.elapsed().as_secs_f64() * 1000.0 / 30.0;
+
+            // Past the end of the entrance.
+            tester.pump_for(std::time::Duration::from_millis(900));
+            let started = Instant::now();
+            for _ in 0..30 {
+                tester.pump_for(frame);
+            }
+            let after = started.elapsed().as_secs_f64() * 1000.0 / 30.0;
+
+            println!("  {label:22} during {during:6.2} ms   after {after:6.2} ms");
+        }
+    }
+
     #[test]
     #[ignore = "a measurement, not a test"]
     fn frame_cost() {
@@ -398,6 +469,55 @@ mod liveness {
 
         // Panics if anything is still animating after ten seconds of virtual
         // time, which is exactly the failure being looked for.
+        tester.pump_and_settle();
+    }
+}
+
+#[cfg(test)]
+mod why_it_hung {
+    //! Animating a whole section measures as free in the framework
+    //! (0.33 ms/frame against 0.32 still), yet this page would not settle.
+    //! So the cost was not the animation — it was something about how it was
+    //! used here. This narrows it down.
+    use super::*;
+    use crust::geometry::Size;
+    use crust::testing::WidgetTester;
+    use std::time::Duration;
+
+    fn animate<M: 'static>(child: impl IntoWidget<M>) -> Widget {
+        let child = child.into_widget();
+        TweenAnimationBuilder::new(Tween::new(0.4f32, 1.0), Duration::from_millis(520), move |_cx, v| {
+            Opacity::new(v, child.clone())
+        })
+        .into_widget()
+    }
+
+    #[test]
+    fn one_animated_section_settles() {
+        theme::load_fonts();
+        let palette = theme::Palette::dark();
+        let mut tester = WidgetTester::with_size(
+            ColoredBox::new(palette.background, animate(sections::pillars(&palette, 1000.0))),
+            Size::new(1000.0, 900.0),
+        );
+        tester.pump_and_settle();
+    }
+
+    #[test]
+    fn an_animated_section_inside_a_list_view_settles() {
+        // The page is a ListView. A ListView builds its children as they come
+        // into view — and if that rebuild recreates the animation, the
+        // animation starts again, forever.
+        theme::load_fonts();
+        let palette = theme::Palette::dark();
+        let list = ListView::new(vec![
+            animate(sections::pillars(&palette, 1000.0)),
+            animate(sections::platforms(&palette, 1000.0)),
+        ]);
+        let mut tester = WidgetTester::with_size(
+            ColoredBox::new(palette.background, list),
+            Size::new(1000.0, 900.0),
+        );
         tester.pump_and_settle();
     }
 }
