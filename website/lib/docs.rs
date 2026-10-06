@@ -10,7 +10,7 @@ use crust::widgets::*;
 
 use super::code;
 use super::preview;
-use super::sections::{primary_button, shell};
+use super::sections::{primary_button, rule, shell};
 use super::theme::{Palette, Type, NARROW};
 
 /// Which page of the docs is open. Also what the sidebar highlights.
@@ -20,6 +20,7 @@ pub enum Section {
     FirstApp,
     Model,
     Layout,
+    Widgets,
     Components,
     Networking,
     Platforms,
@@ -32,6 +33,7 @@ pub const SECTIONS: &[(Section, &str, &str)] = &[
     (Section::Model, "Widgets and state", "Core"),
     (Section::Layout, "Layout", "Core"),
     (Section::Networking, "Networking", "Core"),
+    (Section::Widgets, "Widgets", "Building"),
     (Section::Components, "Components", "Building"),
     (Section::Platforms, "Platforms", "Building"),
     (Section::Packages, "Packages", "Building"),
@@ -52,7 +54,13 @@ pub fn page(
     go: impl Fn(Section) + Clone + 'static,
 ) -> Widget {
     let narrow = width < NARROW;
-    let body = content(current, palette, width);
+    let body = Column::new(children![
+        content(current, palette, width),
+        neighbours(current, palette, go.clone()),
+    ])
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+    .main_axis_size(MainAxisSize::Min)
+    .into_widget();
 
     let inner: Widget = if narrow {
         Column::new(children![
@@ -78,6 +86,61 @@ pub fn page(
         .padding(EdgeInsets::only().top(if narrow { 28.0 } else { 44.0 }).bottom(80.0))
         .child(shell(inner))
         .into_widget()
+}
+
+/// The previous and next page, at the foot of the one you are on.
+fn neighbours(current: Section, palette: &Palette, go: impl Fn(Section) + Clone + 'static) -> Widget {
+    let at = SECTIONS.iter().position(|(s, _, _)| *s == current).unwrap_or(0);
+    let mut row: Vec<Widget> = Vec::new();
+    if at > 0 {
+        let (section, label, _) = SECTIONS[at - 1];
+        row.push(neighbour("Previous", label, section, palette, go.clone()));
+    }
+    row.push(Spacer::new().into_widget());
+    if at + 1 < SECTIONS.len() {
+        let (section, label, _) = SECTIONS[at + 1];
+        row.push(neighbour("Next", label, section, palette, go));
+    }
+    Padding::new(
+        EdgeInsets::only().top(40.0),
+        Column::new(children![rule(palette), SizedBox::new().height(18.0), Row::new(row)])
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .main_axis_size(MainAxisSize::Min),
+    )
+    .into_widget()
+}
+
+fn neighbour(
+    which: &str,
+    label: &str,
+    section: Section,
+    palette: &Palette,
+    go: impl Fn(Section) + 'static,
+) -> Widget {
+    MouseRegion::new(
+        GestureDetector::new(
+            Container::new()
+                .padding(EdgeInsets::symmetric(10.0, 16.0))
+                .decoration(
+                    BoxDecoration::new()
+                        .border(Border::all(palette.border, 1.0))
+                        .border_radius(BorderRadius::circular(10.0)),
+                )
+                .child(
+                    Column::new(children![
+                        Text::new(which.to_string())
+                            .style(palette.muted_text().font_size(Type::CAPTION)),
+                        Text::new(label.to_string())
+                            .style(palette.body().font_size(Type::SMALL).color(palette.accent).height(1.4)),
+                    ])
+                    .cross_axis_alignment(CrossAxisAlignment::Start)
+                    .main_axis_size(MainAxisSize::Min),
+                ),
+        )
+        .on_tap(move || go(section)),
+    )
+    .cursor(MouseCursor::Click)
+    .into_widget()
 }
 
 /// The sidebar, grouped by the heading each section declares.
@@ -268,6 +331,7 @@ fn content(section: Section, palette: &Palette, width: f32) -> Widget {
         Section::Model => model(palette),
         Section::Layout => layout(palette),
         Section::Networking => networking(palette),
+        Section::Widgets => widgets(palette),
         Section::Components => components(palette, width),
         Section::Platforms => platforms(palette),
         Section::Packages => packages(palette),
@@ -494,6 +558,21 @@ fn networking(palette: &Palette) -> Widget {
     ])
 }
 
+fn widgets(palette: &Palette) -> Widget {
+    let mut children = vec![
+        h1("Widgets", palette),
+        p(
+            "What the framework gives you before any design system — the layout, text and input widgets every Crust app is built from. Each one below is running; they are not pictures.",
+            palette,
+        ),
+        SizedBox::new().height(10.0).into_widget(),
+    ];
+    for item in preview::widgets().iter() {
+        children.push(preview::show(item, palette));
+    }
+    column(children)
+}
+
 fn components(palette: &Palette, width: f32) -> Widget {
     let mut children = vec![
         h1("Components", palette),
@@ -525,7 +604,7 @@ fn platforms(palette: &Palette) -> Widget {
             palette,
         ),
         command(
-            "crust run                 # this desktop\ncrust run -d chrome       # a browser\ncrust run -d android      # a device or emulator\ncrust build web           # build/web/, ready to deploy",
+            "crust run # this desktop\ncrust run -d chrome # a browser\ncrust run -d android # a device or emulator\ncrust build web # build/web/, ready to deploy",
             palette,
         ),
         h2("Shipping other files with a web build", palette),

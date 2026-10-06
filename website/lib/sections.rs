@@ -12,6 +12,7 @@
 use crust::widgets::*;
 
 use super::code;
+use super::marks;
 use super::motion::{self, Hoverable};
 use super::theme::{Palette, Type, GUTTER, NARROW, PAGE_WIDTH};
 
@@ -195,23 +196,27 @@ struct Pillar {
     title: &'static str,
     body: &'static str,
     detail: &'static str,
+    mark: IconData,
 }
 
 const PILLARS: &[Pillar] = &[
     Pillar {
         title: "Desktop apps",
+        mark: marks::DESKTOP,
         body: "Windows, macOS and Linux from one build, drawing every pixel itself rather than \
                asking the system for a widget set that differs on each.",
         detail: "crust run -d windows",
     },
     Pillar {
         title: "Mobile apps",
+        mark: marks::PHONE,
         body: "Android and iOS from the same code, presenting straight to the native surface — \
                no webview between your app and the screen.",
         detail: "crust run -d android",
     },
     Pillar {
         title: "The browser",
+        mark: marks::WEB,
         body: "WebAssembly drawing into a canvas. The same engine as everywhere else, so the page \
                is the app rather than a port of it.",
         detail: "crust build web",
@@ -236,6 +241,8 @@ pub fn pillars(palette: &Palette, width: f32) -> Widget {
                         Padding::new(
                             EdgeInsets::all(24.0),
                             Column::new(children![
+                                Icon::new(pillar.mark).size(28.0).color(palette.accent),
+                                gap(14.0),
                                 heading(pillar.title, Type::HEADING, palette),
                                 gap(10.0),
                                 body(pillar.body, palette),
@@ -388,13 +395,13 @@ pub fn features(palette: &Palette, width: f32) -> Vec<Widget> {
 // Platforms
 // ---------------------------------------------------------------------------
 
-const PLATFORMS: &[(&str, &str)] = &[
-    ("Windows", "x86-64 and ARM"),
-    ("macOS", "Apple silicon and Intel"),
-    ("Linux", "X11 and Wayland"),
-    ("Android", "API 21 and up"),
-    ("iOS", "13 and up"),
-    ("Web", "WebAssembly"),
+const PLATFORMS: &[(&str, &str, IconData)] = &[
+    ("Windows", "x86-64 and ARM", marks::DESKTOP),
+    ("macOS", "Apple silicon and Intel", marks::APPLE),
+    ("Linux", "X11 and Wayland", marks::LINUX),
+    ("Android", "API 21 and up", marks::ANDROID),
+    ("iOS", "13 and up", marks::PHONE),
+    ("Web", "WebAssembly", marks::WEB),
 ];
 
 pub fn platforms(palette: &Palette, width: f32) -> Widget {
@@ -405,18 +412,26 @@ pub fn platforms(palette: &Palette, width: f32) -> Widget {
     let cards: Vec<Widget> = PLATFORMS
         .iter()
         .enumerate()
-        .map(|(i, (name, detail))| {
+        .map(|(i, (name, detail, mark))| {
             let card = SizedBox::new().width(card_width).child(Hoverable::new(
                 palette,
                 Padding::new(
                     EdgeInsets::symmetric(18.0, 20.0),
-                    Column::new(children![
-                        Text::new(name.to_string())
-                            .style(palette.body().font_weight(FontWeight::W600).height(1.3)),
-                        Text::new(detail.to_string()).style(palette.muted_text().font_size(Type::SMALL)),
+                    Row::new(children![
+                        Icon::new(*mark).size(24.0).color(palette.accent),
+                        SizedBox::new().width(14.0),
+                        Expanded::new(
+                            Column::new(children![
+                                Text::new(name.to_string())
+                                    .style(palette.body().font_weight(FontWeight::W600).height(1.3)),
+                                Text::new(detail.to_string())
+                                    .style(palette.muted_text().font_size(Type::SMALL)),
+                            ])
+                            .cross_axis_alignment(CrossAxisAlignment::Start)
+                            .main_axis_size(MainAxisSize::Min),
+                        ),
                     ])
-                    .cross_axis_alignment(CrossAxisAlignment::Start)
-                    .main_axis_size(MainAxisSize::Min),
+                    .cross_axis_alignment(CrossAxisAlignment::Center),
                 ),
             ));
             let _ = i;
@@ -501,15 +516,15 @@ pub fn numbers(palette: &Palette, width: f32) -> Widget {
 const HONEST: &[(&str, &str)] = &[
     (
         "It draws everything itself",
-        "There is no webview, no DOM and no native control set underneath. That is why a button          looks the same on six platforms — and why anything the engine has not drawn yet simply          is not there.",
+        "There is no webview, no DOM and no native control set underneath. That is why a button looks the same on six platforms — and why anything the engine has not drawn yet simply is not there.",
     ),
     (
         "It is young",
-        "Hot reload is missing. So is rich text, and a popover that hangs off the thing that          opened it. iOS has no HTTP or pickers yet. These are written down rather than glossed          over, because finding them yourself at midnight is worse.",
+        "Hot reload is missing. So is rich text, and a popover that hangs off the thing that opened it. iOS has no HTTP or pickers yet. These are written down rather than glossed over, because finding them yourself at midnight is worse.",
     ),
     (
         "It is one person's work",
-        "There is one package on crustpack.store so far. If you need an ecosystem today, this is          not that. If you want to read the whole framework in an afternoon, it is 48,000 lines          and you can.",
+        "There is one package on crustpack.store so far. If you need an ecosystem today, this is not that. If you want to read the whole framework in an afternoon, it is 48,000 lines and you can.",
     ),
 ];
 
@@ -546,7 +561,7 @@ pub fn honest(palette: &Palette, width: f32) -> Widget {
         heading("What it is not", Type::SECTION, palette),
         gap(14.0),
         body(
-            "The parts a page like this usually leaves out. None of it is a secret — it is all in              the repository's own notes — and you should know it before you spend an afternoon.",
+            "The parts a page like this usually leaves out. None of it is a secret — it is all in the repository's own notes — and you should know it before you spend an afternoon.",
             palette,
         ),
         gap(30.0),

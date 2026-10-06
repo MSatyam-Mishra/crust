@@ -273,6 +273,19 @@ screen is half a second of heavier frames and then nothing. See
 pixel ratio of 3 is nine times the rasterising of 1, all of it on the CPU, for
 the whole surface, every frame.
 
+**`Shadcn` paints a background, so it is wrong for a preview.** It wraps its
+child in `ColoredBox(theme.colors.background)` so a page looks right. Put it
+round a component sitting on a lighter card and you get a dark rectangle the
+size of that component. A preview wants the theme without the chrome:
+`Provider::new(theme, DefaultTextStyle::new(theme.body(), child))`.
+
+**Icons are vectors, not a font.** `IconData::custom` hands you a canvas and a
+24x24 grid and you draw — so an icon scales, takes the colour it is given,
+costs nothing to download, and cannot go missing from a deploy. The website's
+platform marks are in [`website/lib/marks.rs`](website/lib/marks.rs) and a test
+renders each one and counts lit pixels, because an icon that draws nothing is
+an empty square that nothing in the code complains about.
+
 **A web app cannot read its own URL.** This is why signing in from the site
 uses the device flow rather than a "Sign in with GitHub" redirect: a redirect
 comes back with `?code=` in the URL, and there would be nothing to read it out

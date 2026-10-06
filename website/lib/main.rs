@@ -16,6 +16,7 @@
 
 mod code;
 mod docs;
+mod marks;
 mod preview;
 mod motion;
 mod sections;
