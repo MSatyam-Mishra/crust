@@ -1483,18 +1483,27 @@ impl<'a> CharIndex<'a> {
     }
 }
 
-/// Adds one wrapped line, trimmed of the spaces the break ate, and remembering
-/// where in the text it started.
-fn push_line(text: &str, at: usize, style: &TextStyle, index: &mut CharIndex, out: &mut Vec<TextLine>) {
-    let trimmed = text.trim_end();
-    let glyphs = shape(trimmed, style);
-    out.push(TextLine { start: index.at(at), text: trimmed.to_string(), width: glyphs.width, glyphs });
+/// Adds one line, remembering where in the text it started.
+///
+/// `trim` drops the trailing spaces, which is what a line that was *broken*
+/// wants: the space the break ate should not be drawn, or it pushes the text
+/// away from the edge it broke at and shows up under a right or centre
+/// alignment.
+///
+/// A line that was not broken keeps every character it was given. That matters
+/// more than it sounds: `Text::new(" ")` is a space wide rather than nothing,
+/// which is what lets a line of syntax-highlighted code be built out of one
+/// widget per token — the gaps between them are tokens too.
+fn push_line(text: &str, at: usize, style: &TextStyle, index: &mut CharIndex, out: &mut Vec<TextLine>, trim: bool) {
+    let text = if trim { text.trim_end() } else { text };
+    let glyphs = shape(text, style);
+    out.push(TextLine { start: index.at(at), text: text.to_string(), width: glyphs.width, glyphs });
 }
 
 fn wrap_paragraph(paragraph: &str, style: &TextStyle, max_width: f32, base: usize, out: &mut Vec<TextLine>) {
     let mut index = CharIndex::new(paragraph, base);
     if !max_width.is_finite() || paragraph.is_empty() {
-        push_line(paragraph, 0, style, &mut index, out);
+        push_line(paragraph, 0, style, &mut index, out, false);
         return;
     }
 
@@ -1509,7 +1518,7 @@ fn wrap_paragraph(paragraph: &str, style: &TextStyle, max_width: f32, base: usiz
         match last_fit {
             // Break at the last opportunity that fitted.
             Some(fit) if fit > line_start => {
-                push_line(&paragraph[line_start..fit], line_start, style, &mut index, out);
+                push_line(&paragraph[line_start..fit], line_start, style, &mut index, out, true);
                 line_start = fit;
                 // The piece that did not fit may still be too wide on its own.
                 if measure_text(paragraph[line_start..end].trim_end(), style) <= max_width {
@@ -1529,7 +1538,7 @@ fn wrap_paragraph(paragraph: &str, style: &TextStyle, max_width: f32, base: usiz
         }
     }
     if line_start < paragraph.len() {
-        push_line(&paragraph[line_start..], line_start, style, &mut index, out);
+        push_line(&paragraph[line_start..], line_start, style, &mut index, out, false);
     }
 }
 

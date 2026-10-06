@@ -210,3 +210,48 @@ fn repeated_layouts_are_reused_but_never_confused() {
     assert!(clipped.lines[1].text.ends_with('…'), "{:?}", clipped.lines[1].text);
     assert!(TextLayout::new(text, &style, 120.0, None).lines.len() > 2, "the limit must not leak");
 }
+
+/// A `Text` that is only a space is a space wide, not nothing.
+///
+/// Trailing whitespace used to be trimmed from every line, including one that
+/// was never wrapped. That is right for a line the wrapper *broke* — the space
+/// the break consumed should not be drawn — and wrong for everything else.
+///
+/// It showed up building a syntax-highlighted code block out of one widget per
+/// token: the gaps between tokens are tokens too, so `fn main()` was drawn as
+/// `fnmain()`.
+#[test]
+fn a_text_of_only_spaces_takes_up_room() {
+    let style = TextStyle::new().font_size(16.0);
+    let none = crust::text::measure_text("", &style);
+    let one = crust::text::measure_text(" ", &style);
+    let three = crust::text::measure_text("   ", &style);
+
+    assert!(one > none, "a space is wider than nothing: {one} vs {none}");
+    assert!(three > one, "three spaces are wider than one: {three} vs {one}");
+}
+
+#[test]
+fn trailing_spaces_survive_a_line_that_did_not_wrap() {
+    let style = TextStyle::new().font_size(16.0);
+    let bare = crust::text::measure_text("fn", &style);
+    let trailing = crust::text::measure_text("fn ", &style);
+    assert!(trailing > bare, "`fn ` is wider than `fn`: {trailing} vs {bare}");
+}
+
+/// The other half: where a line really was broken, the space that was broken
+/// at is still dropped, or the text would sit away from the edge it broke at.
+#[test]
+fn a_line_broken_at_a_space_does_not_keep_it() {
+    let style = TextStyle::new().font_size(16.0);
+    // Narrow enough that this has to break at the space.
+    let layout = crust::text::TextLayout::new("aaaa bbbb", &style, 60.0, None);
+    assert!(layout.lines.len() >= 2, "it should have wrapped: {:?}", layout.lines.len());
+    assert!(
+        !layout.lines[0].text.ends_with(' '),
+        "the broken line kept the space it broke at: {:?}",
+        layout.lines[0].text
+    );
+    // And the last line, which was not broken, is untouched.
+    assert_eq!(layout.lines[1].text, "bbbb");
+}

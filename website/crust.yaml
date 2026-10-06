@@ -1,0 +1,29 @@
+name: website
+description: "crust.dev: the Crust framework's website, built with Crust."
+
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  rust: '>=1.80'
+
+dependencies:
+  crust:
+    sdk: crust
+
+dev_dependencies:
+
+crust:
+  # A browser lends a page no fonts, and this app draws its own text, so it
+  # brings its own. Inter for the prose, JetBrains Mono for the code — both
+  # OFL, with their licences beside them.
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Regular.ttf
+        - asset: assets/fonts/Inter-SemiBold.ttf
+          weight: 600
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf

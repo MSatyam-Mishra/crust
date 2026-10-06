@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="crust.dev: the Crust framework's website, built with Crust." />
+    <title>website</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #fff; }
+      canvas { display: block; touch-action: none; }
+      /* Shown until the app has loaded and drawn its first frame. */
+      #loading {
+        position: fixed; inset: 0; display: grid; place-items: center;
+        font: 16px system-ui, sans-serif; color: #555;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="loading">Loading website…</div>
+    <!-- `crust build web` puts app.js and app_bg.wasm next to this file. -->
+    <script type="module">
+      import init from './app.js';
+      init().then(() => document.getElementById('loading')?.remove());
+    </script>
+  </body>
+</html>

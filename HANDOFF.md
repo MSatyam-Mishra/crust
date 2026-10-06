@@ -30,6 +30,7 @@ And two things built on top:
 |---|---|---|
 | shadcn/ui | [`packages/ui/shadcn`](packages/ui/shadcn) | a design system the SDK ships |
 | crustpack.store | [`crustpack.store`](crustpack.store) | the package index, and its site |
+| crust.dev | [`website`](website) | the framework's own site |
 
 ---
 
@@ -115,34 +116,32 @@ Each of these is finished and tested unless it says otherwise.
 12. **Signing in, and submitting a package in one command.** `crust pkg login`
     signs in through GitHub's device flow; `crust pkg publish --submit` forks
     the index, commits the entry on a branch and opens the pull request. The
-    site's publish page does the same behind "Sign in with GitHub". See
-    *uncommitted* below.
+    site's publish page does the same behind "Sign in with GitHub".
+13. **[`website/`](website) — crust.dev**, the framework's own site, built with
+    Crust and shaped like [swift.org](https://www.swift.org). The palette was
+    taken off swift.org's stylesheet rather than guessed. Building it turned up
+    two framework gaps and one real bug — see below. All of this is
+    *uncommitted*.
 
 ---
 
 ## Uncommitted right now
 
 ```
- M crates/crust_cli/src/main.rs          pkg login/logout/whoami, publish --submit
-?? crates/crust_cli/src/github.rs        the device flow and the submission
- M crustpack.store/app/crust.yaml        serde_json
- M crustpack.store/app/lib/main.rs       one page width for the header and the body
- M crustpack.store/app/lib/publish.rs    the submit card on step 4
- M crustpack.store/app/test/widget_test.rs
-?? crustpack.store/app/lib/github.rs     the same flow, from the browser
-?? crustpack.store/app/lib/submit.rs     the sign-in and submit card
-?? crustpack.store/api/github.mjs        the sign-in proxy (the only server code)
-?? crustpack.store/tools/test_api.mjs    its tests
- M crustpack.store/tools/build_site.py   copies api/ into what gets deployed
- M crustpack.store/README.md
- M crustpack.store/PUBLISHING.md
- M skills/crust/references/cli.md
- M .github/workflows/crustpack-deploy.yml
+ M crates/crust/src/text.rs               a Text keeps the spaces at its ends
+ M crates/crust/tests/text_style_test.rs  three tests for that
+ M HANDOFF.md
+?? website/                               crust.dev, built with Crust (15 tests)
 ```
 
-All of it passes: 31 workspace test binaries (34 in `crust_cli`, one of them
-ignored because it needs the network), 39 in the store app, 19 shadcn doc
-tests, 26 index-validator tests, 10 for the serverless function.
+Everything before it — the GitHub sign-in, the submission, the crustpack.store
+restructure, `web/` shipping with a build, the wasm-bindgen version pin — is in
+`560b850`, `19e36c6` and `15cbf49`.
+
+All of it passes: 31 workspace test binaries, 15 in the website, 39 in the
+store app, 19 shadcn doc tests, 26 index-validator tests, 10 for the
+serverless function. Clippy is clean apart from two known `type_complexity`
+warnings in `animated.rs`.
 
 **None of the signing in works until an OAuth app exists**, and creating one is
 an account-level thing nobody else can do for you:
@@ -203,6 +202,25 @@ by one test is seen by the next. The sign-in tests take a mutex first — see
 `exclusive()` in [`crates/crust_cli/src/github.rs`](crates/crust_cli/src/github.rs).
 They passed one at a time and failed together, which is the confusing way
 round.
+
+**A `Text` used to lose the whitespace at its ends**, including on a line that
+never wrapped — so `Text::new(" ")` drew nothing. Trimming is right at a wrap
+point (the space the break ate should not be drawn) and wrong everywhere else.
+Fixed in `push_line` in `crates/crust/src/text.rs`. It surfaced building the
+site's code blocks, where a line is one widget per token and the gaps between
+tokens are tokens too: `fn main()` came out as `fnmain()`.
+
+**The framework has no gradients and no one-sided borders.** `BoxDecoration`
+takes a colour, not a shader, and `Border::all` is the only constructor. The
+site works around both — see its [README](website/README.md). Adding a real
+`LinearGradient` means teaching the canvas's record/replay path and the Vello
+backend about it, which is why it has not been done yet.
+
+**Headless Chrome will not make a window narrower than 500px on Windows.**
+`--window-size=420` gives a 500px viewport and then crops the screenshot to
+420, which looks exactly like a layout overflowing. Check `window.innerWidth`
+on a plain page before believing a narrow screenshot; a `WidgetTester` at the
+real width is the honest test.
 
 **A web app cannot read its own URL.** This is why signing in from the site
 uses the device flow rather than a "Sign in with GitHub" redirect: a redirect
