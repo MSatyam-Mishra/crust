@@ -67,10 +67,10 @@ impl State for UsersPageState {
                         ElevatedButton(
                             onPressed: () async {
                                 setState(() { self.loading = true; });
-                                final dio = Dio(BaseOptions(baseUrl: widget.baseUrl));
+                                final http = Http(BaseOptions(baseUrl: widget.baseUrl));
                                 try {
                                     await Future.delayed(Duration(milliseconds: 10));
-                                    final response = await dio.get(widget.path, queryParameters: {"page": 1});
+                                    final response = await http.get(widget.path, queryParameters: {"page": 1});
                                     final name = response.data[0]["name"];
                                     setState(() {
                                         self.name = "${name}";
@@ -117,7 +117,7 @@ fn errors_are_caught_by_the_dart_style_catch_block() {
 
     // The message wraps over several lines, so check the whole screen.
     let texts = tester.texts().join(" ");
-    assert!(texts.contains("Error: DioException") && texts.contains("404"), "texts: {texts:?}");
+    assert!(texts.contains("Error: HttpException") && texts.contains("404"), "texts: {texts:?}");
     assert!(!tester.has_text("Hello, Ada"));
 }
 

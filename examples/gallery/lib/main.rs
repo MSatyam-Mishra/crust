@@ -54,7 +54,7 @@ impl StatelessWidget for GalleryApp {
 pub struct GalleryPage;
 
 pub struct GalleryPageState {
-    /// Users fetched with Dio.
+    /// Users fetched with Http.
     users: Vec<Json>,
     loading: bool,
     error: String,
@@ -143,10 +143,10 @@ impl State for GalleryPageState {
                         ),
 
                         // ---------------------------------------------------------
-                        // An HTTP request with Dio, shown in a DataTable.
+                        // An HTTP request with Http, shown in a DataTable.
                         // ---------------------------------------------------------
                         const SizedBox(height: 24),
-                        const Text("Dio + DataTable", style: TextStyle(fontSize: 20)),
+                        const Text("Http + DataTable", style: TextStyle(fontSize: 20)),
                         const SizedBox(height: 8),
                         Row(
                             children: <Widget>[
@@ -156,12 +156,12 @@ impl State for GalleryPageState {
                                             self.loading = true;
                                             self.error = String::new();
                                         });
-                                        final dio = Dio(BaseOptions(
+                                        final http = Http(BaseOptions(
                                             baseUrl: "https://jsonplaceholder.typicode.com",
                                             connectTimeout: Duration(seconds: 10),
                                         ));
                                         try {
-                                            final response = await dio.get("/users", queryParameters: {"_limit": 5});
+                                            final response = await http.get("/users", queryParameters: {"_limit": 5});
                                             final users = response.data.as_array().cloned().unwrap_or_default();
                                             setState(() {
                                                 self.users = users;
@@ -286,9 +286,9 @@ impl State for GalleryPageState {
                             onPressed: () async {
                                 final target = temp_file("crust-download.jpg");
                                 setState(() { self.download = Some(0.0); self.saved_to = String::new(); });
-                                final dio = Dio();
+                                final http = Http();
                                 try {
-                                    await dio.download(
+                                    await http.download(
                                         "https://picsum.photos/seed/download/1200/800",
                                         target.clone(),
                                         onReceiveProgress: (count, total) {

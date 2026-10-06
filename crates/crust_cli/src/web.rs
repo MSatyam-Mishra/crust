@@ -247,6 +247,17 @@ fn ensure_wasm_bindgen(root: &Path) -> Result<()> {
         _ => println!("Installing wasm-bindgen, which turns the build into something a page can load..."),
     }
 
+    // The project publishes a built binary for every platform it supports, and
+    // taking it turns this from a five-minute compile into a download. That
+    // matters most where it hurts most: a hosting provider's build, which pays
+    // the cost on every deploy and may give up before `cargo install` finishes.
+    if let Some(required) = &required {
+        match fetch_wasm_bindgen(required) {
+            Ok(()) => return Ok(()),
+            Err(error) => println!("  could not fetch a built one ({error}); compiling it instead"),
+        }
+    }
+
     let mut cargo = crate::toolchain::cargo();
     cargo.args(["install", "wasm-bindgen-cli", "--locked"]);
     if let Some(required) = &required {
@@ -259,6 +270,44 @@ fn ensure_wasm_bindgen(root: &Path) -> Result<()> {
             required.map(|v| format!(" {v}")).unwrap_or_default()
         );
     }
+    Ok(())
+}
+
+/// Downloads the published `wasm-bindgen` for this platform and puts it where
+/// [`crate::toolchain::tool`] will find it.
+fn fetch_wasm_bindgen(version: &str) -> Result<()> {
+    let triple = crate::toolchain::release_triple();
+    let stem = format!("wasm-bindgen-{version}-{triple}");
+    let url = format!("https://github.com/wasm-bindgen/wasm-bindgen/releases/download/{version}/{stem}.tar.gz");
+    let into = crate::toolchain::tool_dir().context("nowhere to put it: this SDK has no toolchain cache")?;
+
+    let work = into.join(".wasm-bindgen-download");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work)?;
+    let archive = work.join("wasm-bindgen.tar.gz");
+    crate::toolchain::download(&url, &archive)?;
+
+    // `tar` is on Windows 10 and later as well as every Unix, and unpacking a
+    // .tar.gz in process would mean another dependency for one file.
+    let status = Command::new("tar")
+        .arg("xzf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&work)
+        .status()
+        .context("failed to run tar")?;
+    if !status.success() {
+        bail!("tar could not unpack {}", archive.display());
+    }
+
+    let name = crate::toolchain::exe_name("wasm-bindgen");
+    let from = work.join(&stem).join(&name);
+    let from = if from.is_file() { from } else { work.join(&name) };
+    if !from.is_file() {
+        bail!("the archive did not contain {name}");
+    }
+    std::fs::copy(&from, into.join(&name)).with_context(|| format!("installing {name}"))?;
+    let _ = std::fs::remove_dir_all(&work);
     Ok(())
 }
 

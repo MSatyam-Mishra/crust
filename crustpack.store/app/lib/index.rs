@@ -87,7 +87,7 @@ impl Package {
 /// Reads the index. The error is the one to show, not one to log.
 pub fn load() -> Task<Result<Index, String>> {
     Task::new(async {
-        let response = Dio::new().get(INDEX_URL).await.map_err(|e: DioException| e.to_string())?;
+        let response = Http::new().get(INDEX_URL).await.map_err(|e: HttpException| e.to_string())?;
         response.data_as::<Index>().map_err(|e| format!("the index could not be read: {e}"))
     })
 }
@@ -95,11 +95,11 @@ pub fn load() -> Task<Result<Index, String>> {
 /// Reads one package's README, straight from its repository.
 pub fn readme(url: String) -> Task<Result<String, String>> {
     Task::new(async move {
-        let response = Dio::new()
+        let response = Http::new()
             .get(url)
             .response_type(ResponseType::Plain)
             .await
-            .map_err(|e: DioException| e.to_string())?;
+            .map_err(|e: HttpException| e.to_string())?;
         if response.status_code >= 400 {
             return Err(format!("its repository answered {}", response.status_code));
         }

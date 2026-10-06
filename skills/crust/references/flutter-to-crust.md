@@ -23,7 +23,7 @@ instead of exceptions, and closures that have to say what they capture.
 | `Navigator.of(context).push(MaterialPageRoute(builder: ...))` | `Navigator::of(context).push(MaterialPageRoute::new(...))` |
 | `Future<T>` | `Task<T>`, or any `async` block |
 | `FutureBuilder` | `FutureBuilder::new(task, \|context, snapshot\| ...)` |
-| `Dio()` | `Dio::new()` |
+| `Http()` | `Http::new()` |
 | `Timer`, `Future.delayed` | `delayed(Duration::from_millis(300)).await` |
 | `compute()` | `compute(\|\| heavy())` |
 | `debugPrint` | `crust::debug_print!` |
@@ -46,7 +46,7 @@ Cloning a `String` or an `Rc` per callback is cheap; do it and move on.
 returns `Result`, and `?` passes it up:
 
 ```rust
-let response = Dio::new().get(url).await.map_err(|e: DioException| e.to_string())?;
+let response = Http::new().get(url).await.map_err(|e: HttpException| e.to_string())?;
 ```
 
 **Is this shared?** State that two widgets change is `Rc<RefCell<T>>`, or —
@@ -62,7 +62,7 @@ down, which is the Flutter answer too.
 4. Turn each `StatefulWidget` into the pair (widget struct, state struct),
    moving `initState` into `init_state` and every `setState` into
    `context.set_state`.
-5. Replace `Future`s with `Task`, `http`/`dio` calls with `Dio`, and
+5. Replace `Future`s with `Task`, `http`/`http` calls with `Http`, and
    `SharedPreferences` with a file under `crust::paths`.
 6. Port the tests: `WidgetTester` takes the same shape as Flutter's.
 7. `crust analyze` and `crust test` after each screen, not at the end.

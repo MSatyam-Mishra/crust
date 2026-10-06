@@ -10,7 +10,7 @@
 //!     move || {
 //!         let state = state.clone();
 //!         crust::spawn(async move {
-//!             let users = Dio::new().get("https://example.com/users").await;
+//!             let users = Http::new().get("https://example.com/users").await;
 //!             state.set_state(|s| s.users = users.ok().map(|r| r.data));
 //!         });
 //!     }

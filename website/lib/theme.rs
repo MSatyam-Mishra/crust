@@ -157,9 +157,11 @@ impl Palette {
 
 /// The fonts the app draws with.
 ///
-/// `#[crust::main]` does this for a real run. A widget test never calls
+/// `#[crust::main]` does this for a real run, which is why this is only
+/// compiled for tests. A widget test never calls
 /// `main`, so a test that wants the bundled fonts rather than the system's
 /// calls this itself.
+#[cfg(test)]
 pub fn load_fonts() {
     FontLoader::new("Inter")
         .add_font(include_bytes!("../assets/fonts/Inter-Regular.ttf").to_vec())

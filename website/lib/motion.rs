@@ -30,10 +30,15 @@ thread_local! {
 /// every glyph on roughly a thousand frames — fine on a screen at sixty a
 /// second, slow enough in a debug build to look like a hang.
 ///
+/// It is `#[cfg(test)]` for now because nothing else calls it: the framework
+/// cannot yet report whether the system has asked for reduced motion. When it
+/// can, this is where that hooks in, and the attribute comes off.
+///
 /// And anybody who has asked their system not to animate things. The page
 /// should be read the same either way; movement here is decoration, and
 /// decoration is the first thing to drop when somebody says it makes them
 /// unwell.
+#[cfg(test)]
 pub fn set_enabled(on: bool) {
     ENABLED.with(|e| e.set(on));
 }
@@ -102,8 +107,6 @@ pub fn ease_out_cubic(t: f32) -> f32 {
 pub struct Hoverable {
     child: Widget,
     palette: Palette,
-    /// A tap target, if it has one.
-    on_tap: Option<VoidCallback>,
 }
 
 pub struct HoverableState {
@@ -112,12 +115,7 @@ pub struct HoverableState {
 
 impl Hoverable {
     pub fn new<M>(palette: &Palette, child: impl IntoWidget<M>) -> Hoverable {
-        Hoverable { child: child.into_widget(), palette: *palette, on_tap: None }
-    }
-
-    pub fn on_tap(mut self, f: impl Fn() + 'static) -> Hoverable {
-        self.on_tap = Some(std::rc::Rc::new(f));
-        self
+        Hoverable { child: child.into_widget(), palette: *palette }
     }
 }
 
@@ -160,69 +158,10 @@ impl State for HoverableState {
         let enter = context.set_state_with(|s, _: ()| s.hovered = true);
         let leave = context.set_state_with(|s, _: ()| s.hovered = false);
 
-        let region = MouseRegion::new(card)
-            .cursor(if widget.on_tap.is_some() { MouseCursor::Click } else { MouseCursor::Defer })
-            .on_enter(move || enter(()))
-            .on_exit(move || leave(()));
-
-        match &widget.on_tap {
-            Some(on_tap) => {
-                let on_tap = on_tap.clone();
-                GestureDetector::new(region).on_tap(move || on_tap()).into_widget()
-            }
-            None => region.into_widget(),
-        }
+        MouseRegion::new(card).on_enter(move || enter(())).on_exit(move || leave(())).into_widget()
     }
 }
 
-/// Reveals its child the first time it is scrolled into view, and leaves it
-/// alone afterwards.
-///
-/// The framework has nothing that reports "this widget is on screen", so this
-/// does it the only way available: it is told where it sits on the page and
-/// watches the scroll offset. Crude, and it is the difference between a page
-/// that unfolds and one that is simply already there.
-pub struct Reveal {
-    child: Widget,
-    /// How far down the page this sits, in pixels from the top.
-    at: f32,
-    rise: f32,
-    delay: Duration,
-}
-
-pub struct RevealState {
-    shown: bool,
-}
-
-impl Reveal {
-    pub fn new<M>(at: f32, child: impl IntoWidget<M>) -> Reveal {
-        Reveal { child: child.into_widget(), at, rise: 24.0, delay: Duration::ZERO }
-    }
-
-    pub fn delay(mut self, delay: Duration) -> Reveal {
-        self.delay = delay;
-        self
-    }
-}
-
-impl StatefulWidget for Reveal {
-    type State = RevealState;
-    fn create_state(&self) -> RevealState {
-        RevealState { shown: false }
-    }
-}
-
-impl State for RevealState {
-    type Widget = Reveal;
-
-    fn build(&self, context: &mut StateContext<'_, Self>) -> Widget {
-        let widget = context.widget();
-        if self.shown {
-            return widget.child.clone();
-        }
-        enter(widget.rise, widget.delay, widget.child.clone())
-    }
-}
 
 #[cfg(test)]
 mod tests {

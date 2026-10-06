@@ -1,15 +1,16 @@
-//! HTTP networking with a [Dio](https://pub.dev/packages/dio)-style API.
+//! HTTP, with the shape a Flutter app expects: a client you configure once,
+//! requests built by chaining, and interceptors in between.
 //!
 //! ```ignore
 //! use crust::http::*;
 //!
-//! let dio = Dio::with_options(
+//! let http = Http::with_options(
 //!     BaseOptions::new()
 //!         .base_url("https://jsonplaceholder.typicode.com")
 //!         .connect_timeout(Duration::from_secs(5)),
 //! );
 //! crust::spawn(async move {
-//!     match dio.get("/users").query_parameters(json!({"_limit": 3})).await {
+//!     match http.get("/users").query_parameters(json!({"_limit": 3})).await {
 //!         Ok(response) => println!("{} users", response.data.as_array().map_or(0, |a| a.len())),
 //!         Err(e) => println!("{e}"),
 //!     }
@@ -20,7 +21,7 @@
 //!
 //! ```ignore
 //! onPressed: () async {
-//!     final response = await dio.get("/users", queryParameters: {"_limit": 3});
+//!     final response = await http.get("/users", queryParameters: {"_limit": 3});
 //!     setState(() { self.users = response.data; });
 //! }
 //! ```
@@ -29,7 +30,7 @@
 //! parse JSON into [`serde_json::Value`] (`response.data["name"]`), or into your
 //! own types with [`Response::data_as`].
 
-// A `DioException` carries the failed `Response` (like Dio does), so it is a
+// A `HttpException` carries the failed `Response` (like Http does), so it is a
 // large error type on purpose; boxing it would make `e.response` awkward.
 #![allow(clippy::result_large_err)]
 
@@ -128,9 +129,9 @@ impl Response {
 
     /// Deserializes `data` into your own type:
     /// `let users: Vec<User> = response.data_as()?;`.
-    pub fn data_as<T: serde::de::DeserializeOwned>(&self) -> Result<T, DioException> {
+    pub fn data_as<T: serde::de::DeserializeOwned>(&self) -> Result<T, HttpException> {
         serde_json::from_value(self.data.clone()).map_err(|e| {
-            DioException::new(DioExceptionType::Unknown, self.request_options.clone(), format!("unexpected response data: {e}"))
+            HttpException::new(HttpExceptionType::Unknown, self.request_options.clone(), format!("unexpected response data: {e}"))
                 .with_response(self.clone())
         })
     }
@@ -171,9 +172,9 @@ impl Response {
 // Errors
 // ---------------------------------------------------------------------------
 
-/// Why a request failed, like Dio's `DioExceptionType`.
+/// Why a request failed, like Http's `HttpExceptionType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DioExceptionType {
+pub enum HttpExceptionType {
     ConnectionTimeout,
     SendTimeout,
     ReceiveTimeout,
@@ -185,7 +186,7 @@ pub enum DioExceptionType {
     Unknown,
 }
 
-impl DioExceptionType {
+impl HttpExceptionType {
     pub const CONNECTION_TIMEOUT: Self = Self::ConnectionTimeout;
     pub const SEND_TIMEOUT: Self = Self::SendTimeout;
     pub const RECEIVE_TIMEOUT: Self = Self::ReceiveTimeout;
@@ -209,12 +210,12 @@ impl DioExceptionType {
     }
 }
 
-/// A failed request, like Dio's `DioException`. `response` is set for bad
+/// A failed request, like Http's `HttpException`. `response` is set for bad
 /// status codes, so `e.response` holds the server's error body.
 #[derive(Clone)]
-pub struct DioException {
-    /// Dart's `e.type` (`type` is a keyword in Rust; see also [`DioException::kind`]).
-    pub r#type: DioExceptionType,
+pub struct HttpException {
+    /// Dart's `e.type` (`type` is a keyword in Rust; see also [`HttpException::kind`]).
+    pub r#type: HttpExceptionType,
     pub message: Option<String>,
     /// The underlying error, as text.
     pub error: Option<String>,
@@ -222,44 +223,44 @@ pub struct DioException {
     pub request_options: RequestOptions,
 }
 
-impl DioException {
-    pub fn new(kind: DioExceptionType, request_options: RequestOptions, message: impl Into<String>) -> DioException {
-        DioException { r#type: kind, message: Some(message.into()), error: None, response: None, request_options }
+impl HttpException {
+    pub fn new(kind: HttpExceptionType, request_options: RequestOptions, message: impl Into<String>) -> HttpException {
+        HttpException { r#type: kind, message: Some(message.into()), error: None, response: None, request_options }
     }
 
-    pub fn with_response(mut self, response: Response) -> DioException {
+    pub fn with_response(mut self, response: Response) -> HttpException {
         self.response = Some(response);
         self
     }
 
-    pub fn with_error(mut self, error: impl Into<String>) -> DioException {
+    pub fn with_error(mut self, error: impl Into<String>) -> HttpException {
         self.error = Some(error.into());
         self
     }
 
-    pub fn bad_response(request_options: RequestOptions, response: Response) -> DioException {
+    pub fn bad_response(request_options: RequestOptions, response: Response) -> HttpException {
         let message = format!(
             "This exception was thrown because the response has a status code of {} and RequestOptions.validateStatus was configured to throw for this status code.",
             response.status_code
         );
-        DioException::new(DioExceptionType::BadResponse, request_options, message).with_response(response)
+        HttpException::new(HttpExceptionType::BadResponse, request_options, message).with_response(response)
     }
 
-    pub fn request_cancelled(request_options: RequestOptions, reason: Option<String>) -> DioException {
-        let mut e = DioException::new(DioExceptionType::Cancel, request_options, "The request was manually cancelled by the user.");
+    pub fn request_cancelled(request_options: RequestOptions, reason: Option<String>) -> HttpException {
+        let mut e = HttpException::new(HttpExceptionType::Cancel, request_options, "The request was manually cancelled by the user.");
         e.error = reason;
         e
     }
 
     /// The error type (`e.type` in Dart).
-    pub fn kind(&self) -> DioExceptionType {
+    pub fn kind(&self) -> HttpExceptionType {
         self.r#type
     }
 }
 
-impl fmt::Display for DioException {
+impl fmt::Display for HttpException {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "DioException [{}]: ", self.r#type.describe())?;
+        write!(f, "HttpException [{}]: ", self.r#type.describe())?;
         match (&self.message, &self.error) {
             (Some(m), Some(e)) => write!(f, "{m}\nError: {e}"),
             (Some(m), None) => write!(f, "{m}"),
@@ -269,13 +270,13 @@ impl fmt::Display for DioException {
     }
 }
 
-impl fmt::Debug for DioException {
+impl fmt::Debug for HttpException {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
     }
 }
 
-impl std::error::Error for DioException {}
+impl std::error::Error for HttpException {}
 
 // ---------------------------------------------------------------------------
 // CancelToken
@@ -357,7 +358,7 @@ impl CancelToken {
 enum Decision<T> {
     Next(T),
     Resolve(Response),
-    Reject(DioException),
+    Reject(HttpException),
 }
 
 type Slot<T> = Rc<RefCell<(Option<Decision<T>>, Option<Waker>)>>;
@@ -404,7 +405,7 @@ macro_rules! handler {
                 decide(&self.slot, Decision::Resolve(response));
             }
             /// Fails the request with this error.
-            pub fn reject(self, error: DioException) {
+            pub fn reject(self, error: HttpException) {
                 decide(&self.slot, Decision::Reject(error));
             }
         }
@@ -421,10 +422,10 @@ handler!(
 );
 handler!(
     /// Passed to [`Interceptor::on_error`]: `resolve` turns an error into a response (e.g. a cached one).
-    ErrorInterceptorHandler, DioException
+    ErrorInterceptorHandler, HttpException
 );
 
-/// Hooks into every request, response and error, like Dio's `Interceptor`.
+/// Hooks into every request, response and error, like Http's `Interceptor`.
 pub trait Interceptor {
     fn on_request(&self, options: RequestOptions, handler: RequestInterceptorHandler) {
         handler.next(options);
@@ -432,16 +433,16 @@ pub trait Interceptor {
     fn on_response(&self, response: Response, handler: ResponseInterceptorHandler) {
         handler.next(response);
     }
-    fn on_error(&self, error: DioException, handler: ErrorInterceptorHandler) {
+    fn on_error(&self, error: HttpException, handler: ErrorInterceptorHandler) {
         handler.next(error);
     }
 }
 
 type OnRequest = Rc<dyn Fn(RequestOptions, RequestInterceptorHandler)>;
 type OnResponse = Rc<dyn Fn(Response, ResponseInterceptorHandler)>;
-type OnError = Rc<dyn Fn(DioException, ErrorInterceptorHandler)>;
+type OnError = Rc<dyn Fn(HttpException, ErrorInterceptorHandler)>;
 
-/// An interceptor made of closures, like Dio's `InterceptorsWrapper`.
+/// An interceptor made of closures, like Http's `InterceptorsWrapper`.
 #[derive(Default, Clone)]
 pub struct InterceptorsWrapper {
     on_request: Option<OnRequest>,
@@ -461,7 +462,7 @@ impl InterceptorsWrapper {
         self.on_response = Some(Rc::new(f));
         self
     }
-    pub fn on_error(mut self, f: impl Fn(DioException, ErrorInterceptorHandler) + 'static) -> Self {
+    pub fn on_error(mut self, f: impl Fn(HttpException, ErrorInterceptorHandler) + 'static) -> Self {
         self.on_error = Some(Rc::new(f));
         self
     }
@@ -480,7 +481,7 @@ impl Interceptor for InterceptorsWrapper {
             None => handler.next(response),
         }
     }
-    fn on_error(&self, error: DioException, handler: ErrorInterceptorHandler) {
+    fn on_error(&self, error: HttpException, handler: ErrorInterceptorHandler) {
         match &self.on_error {
             Some(f) => f(error, handler),
             None => handler.next(error),
@@ -488,7 +489,7 @@ impl Interceptor for InterceptorsWrapper {
     }
 }
 
-/// Prints requests, responses and errors, like Dio's `LogInterceptor`.
+/// Prints requests, responses and errors, like Http's `LogInterceptor`.
 #[derive(Clone)]
 pub struct LogInterceptor {
     pub request: bool,
@@ -573,15 +574,15 @@ impl Interceptor for LogInterceptor {
         (self.log_print)(&s);
         handler.next(response);
     }
-    fn on_error(&self, error: DioException, handler: ErrorInterceptorHandler) {
+    fn on_error(&self, error: HttpException, handler: ErrorInterceptorHandler) {
         if self.error {
-            (self.log_print)(&format!("*** DioException ***:\nuri: {}\n{error}", error.request_options.uri()));
+            (self.log_print)(&format!("*** HttpException ***:\nuri: {}\n{error}", error.request_options.uri()));
         }
         handler.next(error);
     }
 }
 
-/// The interceptors of a [`Dio`] instance: `dio.interceptors().add(LogInterceptor::new())`.
+/// The interceptors of a [`Http`] instance: `http.interceptors().add(LogInterceptor::new())`.
 #[derive(Clone, Default)]
 pub struct Interceptors(Rc<RefCell<Vec<Rc<dyn Interceptor>>>>);
 
@@ -607,43 +608,43 @@ impl Interceptors {
 }
 
 // ---------------------------------------------------------------------------
-// Dio
+// Http
 // ---------------------------------------------------------------------------
 
-struct DioInner {
+struct HttpInner {
     options: RefCell<BaseOptions>,
     interceptors: Interceptors,
 }
 
-/// An HTTP client, like Dio: holds [`BaseOptions`] and [`Interceptors`].
+/// An HTTP client, like Http: holds [`BaseOptions`] and [`Interceptors`].
 /// Cloning is cheap and clones share configuration.
 #[derive(Clone)]
-pub struct Dio {
-    inner: Rc<DioInner>,
+pub struct Http {
+    inner: Rc<HttpInner>,
 }
 
-impl Default for Dio {
+impl Default for Http {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl fmt::Debug for Dio {
+impl fmt::Debug for Http {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Dio({:?})", self.inner.options.borrow())
+        write!(f, "Http({:?})", self.inner.options.borrow())
     }
 }
 
-impl Dio {
-    pub fn new() -> Dio {
+impl Http {
+    pub fn new() -> Http {
         Self::with_options(BaseOptions::new())
     }
 
-    pub fn with_options(options: BaseOptions) -> Dio {
-        Dio { inner: Rc::new(DioInner { options: RefCell::new(options), interceptors: Interceptors::default() }) }
+    pub fn with_options(options: BaseOptions) -> Http {
+        Http { inner: Rc::new(HttpInner { options: RefCell::new(options), interceptors: Interceptors::default() }) }
     }
 
-    /// The base options; change them in place: `dio.options().base_url = "...".into()`.
+    /// The base options; change them in place: `http.options().base_url = "...".into()`.
     pub fn options(&self) -> std::cell::RefMut<'_, BaseOptions> {
         self.inner.options.borrow_mut()
     }
@@ -658,7 +659,7 @@ impl Dio {
 
     fn start(&self, method: &str, path: impl Into<String>) -> Request {
         Request {
-            dio: self.clone(),
+            http: self.clone(),
             method: method.to_string(),
             path: path.into(),
             query: Vec::new(),
@@ -705,12 +706,12 @@ impl Dio {
 
     /// Sends a fully-built request through the interceptors (useful for retrying
     /// `error.request_options` after refreshing a token).
-    pub async fn fetch(&self, options: RequestOptions) -> Result<Response, DioException> {
+    pub async fn fetch(&self, options: RequestOptions) -> Result<Response, HttpException> {
         let interceptors = self.inner.interceptors.snapshot();
         let mut options = options;
 
         // 1. Request interceptors.
-        let mut outcome: Option<Result<Response, DioException>> = None;
+        let mut outcome: Option<Result<Response, HttpException>> = None;
         for i in &interceptors {
             let slot: Slot<RequestOptions> = Rc::new(RefCell::new((None, None)));
             i.on_request(options.clone(), RequestInterceptorHandler { slot: slot.clone() });
@@ -750,7 +751,7 @@ impl Dio {
             Err(e) => e,
         };
         for i in &interceptors {
-            let slot: Slot<DioException> = Rc::new(RefCell::new((None, None)));
+            let slot: Slot<HttpException> = Rc::new(RefCell::new((None, None)));
             i.on_error(error.clone(), ErrorInterceptorHandler { slot: slot.clone() });
             match wait(slot).await {
                 Decision::Next(e) => error = e,
@@ -763,11 +764,11 @@ impl Dio {
 }
 
 /// Sends one request on a background thread and turns the result into a
-/// `Response` or `DioException`.
-async fn dispatch(options: RequestOptions) -> Result<Response, DioException> {
+/// `Response` or `HttpException`.
+async fn dispatch(options: RequestOptions) -> Result<Response, HttpException> {
     if let Some(token) = &options.cancel_token {
         if let Some(reason) = token.reason() {
-            return Err(DioException::request_cancelled(options, reason));
+            return Err(HttpException::request_cancelled(options, reason));
         }
     }
 
@@ -809,7 +810,7 @@ async fn dispatch(options: RequestOptions) -> Result<Response, DioException> {
     std::thread::Builder::new()
         .name("crust-http".into())
         .spawn(move || transport::execute(wire, tx, flag))
-        .map_err(|e| DioException::new(DioExceptionType::Unknown, options.clone(), e.to_string()))?;
+        .map_err(|e| HttpException::new(HttpExceptionType::Unknown, options.clone(), e.to_string()))?;
 
     enum Step<P, T> {
         Cancelled(Option<String>),
@@ -834,7 +835,7 @@ async fn dispatch(options: RequestOptions) -> Result<Response, DioException> {
         match step {
             Step::Cancelled(reason) => {
                 cancelled.store(true, Ordering::Relaxed);
-                return Err(DioException::request_cancelled(options, reason));
+                return Err(HttpException::request_cancelled(options, reason));
             }
             Step::Event(ProgressEvent::Progress(events)) => {
                 // Only the latest event of each kind matters.
@@ -854,31 +855,31 @@ async fn dispatch(options: RequestOptions) -> Result<Response, DioException> {
                 }
             }
             Step::Event(ProgressEvent::Done(None)) => {
-                return Err(DioException::new(DioExceptionType::Unknown, options, "the network thread stopped unexpectedly"));
+                return Err(HttpException::new(HttpExceptionType::Unknown, options, "the network thread stopped unexpectedly"));
             }
             Step::Event(ProgressEvent::Done(Some(Err(e)))) => {
-                if e.kind == DioExceptionType::Cancel {
+                if e.kind == HttpExceptionType::Cancel {
                     let reason = options.cancel_token.as_ref().and_then(|t| t.reason()).flatten();
-                    return Err(DioException::request_cancelled(options, reason));
+                    return Err(HttpException::request_cancelled(options, reason));
                 }
                 let message = match e.kind {
-                    DioExceptionType::ConnectionTimeout => format!(
+                    HttpExceptionType::ConnectionTimeout => format!(
                         "The request connection took longer than {:?} and it was aborted.",
                         options.connect_timeout.unwrap_or_default()
                     ),
-                    DioExceptionType::ReceiveTimeout => format!(
+                    HttpExceptionType::ReceiveTimeout => format!(
                         "The request took longer than {:?} to receive data and it was aborted.",
                         options.receive_timeout.unwrap_or_default()
                     ),
-                    DioExceptionType::SendTimeout => format!(
+                    HttpExceptionType::SendTimeout => format!(
                         "The request took longer than {:?} to send data and it was aborted.",
                         options.send_timeout.unwrap_or_default()
                     ),
-                    DioExceptionType::ConnectionError => "The connection errored.".to_string(),
-                    DioExceptionType::BadCertificate => "The certificate of the response is not approved.".to_string(),
+                    HttpExceptionType::ConnectionError => "The connection errored.".to_string(),
+                    HttpExceptionType::BadCertificate => "The certificate of the response is not approved.".to_string(),
                     _ => "An unknown error occurred.".to_string(),
                 };
-                return Err(DioException::new(e.kind, options, message).with_error(e.message));
+                return Err(HttpException::new(e.kind, options, message).with_error(e.message));
             }
             Step::Event(ProgressEvent::Done(Some(Ok(wire)))) => {
                 let mut response = Response::from_wire(wire, options.clone());
@@ -888,7 +889,7 @@ async fn dispatch(options: RequestOptions) -> Result<Response, DioException> {
                 if !options.receive_data_when_status_error {
                     response.data = Value::Null;
                 }
-                return Err(DioException::bad_response(options, response));
+                return Err(HttpException::bad_response(options, response));
             }
         }
     }
@@ -899,11 +900,11 @@ async fn dispatch(options: RequestOptions) -> Result<Response, DioException> {
 // ---------------------------------------------------------------------------
 
 /// A request being configured. `.await` it (or call [`Request::send`]) to send it.
-/// Builder methods mirror Dio's named parameters:
-/// `dio.post("/users").data(json!({"name": "Ada"})).options(Options::new().header("x", "1"))`.
+/// Builder methods mirror Http's named parameters:
+/// `http.post("/users").data(json!({"name": "Ada"})).options(Options::new().header("x", "1"))`.
 #[must_use = "a request does nothing until it is awaited"]
 pub struct Request {
-    dio: Dio,
+    http: Http,
     method: String,
     path: String,
     query: Vec<(String, String)>,
@@ -981,7 +982,7 @@ impl Request {
 
     /// The resolved options this request will be sent with.
     pub fn request_options(&self) -> RequestOptions {
-        let base = self.dio.inner.options.borrow();
+        let base = self.http.inner.options.borrow();
         let mut o = RequestOptions::compose(&base, &self.method, &self.path, self.options.clone());
         o.query_parameters.extend(self.query.iter().cloned());
         o.data = self.data.clone();
@@ -992,14 +993,14 @@ impl Request {
         o
     }
 
-    pub async fn send(self) -> Result<Response, DioException> {
+    pub async fn send(self) -> Result<Response, HttpException> {
         let options = self.request_options();
-        self.dio.fetch(options).await
+        self.http.fetch(options).await
     }
 }
 
 impl IntoFuture for Request {
-    type Output = Result<Response, DioException>;
+    type Output = Result<Response, HttpException>;
     type IntoFuture = Pin<Box<dyn Future<Output = Self::Output>>>;
 
     fn into_future(self) -> Self::IntoFuture {
@@ -1009,10 +1010,10 @@ impl IntoFuture for Request {
 
 /// `crust::http::get(url)`: a one-off GET with default options.
 pub fn get(url: impl Into<String>) -> Request {
-    Dio::new().get(url)
+    Http::new().get(url)
 }
 
 /// `crust::http::post(url)`: a one-off POST with default options.
 pub fn post(url: impl Into<String>) -> Request {
-    Dio::new().post(url)
+    Http::new().post(url)
 }

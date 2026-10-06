@@ -1,4 +1,4 @@
-//! The Dio-style HTTP client against a local test server.
+//! The HTTP client, against a local test server.
 
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -102,8 +102,8 @@ fn server() -> String {
 fn get_json_with_query_parameters() {
     let base = server();
     block_on(async move {
-        let dio = Dio::with_options(BaseOptions::new().base_url(&base));
-        let r = dio.get("/users").query_parameters(json!({"page": 2, "q": "a b"})).await.unwrap();
+        let http = Http::with_options(BaseOptions::new().base_url(&base));
+        let r = http.get("/users").query_parameters(json!({"page": 2, "q": "a b"})).await.unwrap();
         assert_eq!(r.status_code, 200);
         assert_eq!(r.data[0]["name"], "Ada");
         assert_eq!(r.data[2]["query"], "page=2&q=a%20b");
@@ -116,8 +116,8 @@ fn get_json_with_query_parameters() {
 fn post_json_and_base_headers() {
     let base = server();
     block_on(async move {
-        let dio = Dio::with_options(BaseOptions::new().base_url(&base).headers(json!({"x-app": "crust"})));
-        let r = dio.post("/echo").data(json!({"name": "Ada"})).await.unwrap();
+        let http = Http::with_options(BaseOptions::new().base_url(&base).headers(json!({"x-app": "crust"})));
+        let r = http.post("/echo").data(json!({"name": "Ada"})).await.unwrap();
         assert_eq!(r.data["method"], "POST");
         assert_eq!(r.data["body"], r#"{"name":"Ada"}"#);
         assert_eq!(r.data["content_type"], "application/json");
@@ -129,15 +129,15 @@ fn post_json_and_base_headers() {
 fn url_encoded_and_text_bodies() {
     let base = server();
     block_on(async move {
-        let dio = Dio::new();
-        let r = dio
+        let http = Http::new();
+        let r = http
             .put(format!("{base}/echo"))
             .data(json!({"a": 1, "b": "x y"}))
             .options(Options::new().content_type(Headers::FORM_URL_ENCODED_CONTENT_TYPE))
             .await
             .unwrap();
         assert_eq!(r.data["body"], "a=1&b=x%20y");
-        let r = dio.patch(format!("{base}/echo")).data("plain").await.unwrap();
+        let r = http.patch(format!("{base}/echo")).data("plain").await.unwrap();
         assert_eq!(r.data["content_type"], "text/plain; charset=utf-8");
         assert_eq!(r.data["method"], "PATCH");
     });
@@ -147,14 +147,14 @@ fn url_encoded_and_text_bodies() {
 fn bad_status_is_a_dio_exception_with_the_response() {
     let base = server();
     block_on(async move {
-        let e = Dio::new().get(format!("{base}/missing")).await.unwrap_err();
-        assert_eq!(e.kind(), DioExceptionType::BadResponse);
+        let e = Http::new().get(format!("{base}/missing")).await.unwrap_err();
+        assert_eq!(e.kind(), HttpExceptionType::BadResponse);
         let response = e.response.as_ref().unwrap();
         assert_eq!(response.status_code, 404);
         assert_eq!(response.data["error"], "not found");
-        assert!(e.to_string().starts_with("DioException [bad response]"));
+        assert!(e.to_string().starts_with("HttpException [bad response]"));
         // validate_status can accept it.
-        let r = Dio::new()
+        let r = Http::new()
             .get(format!("{base}/missing"))
             .options(Options::new().validate_status(|s| s < 500))
             .await
@@ -167,9 +167,9 @@ fn bad_status_is_a_dio_exception_with_the_response() {
 fn receive_timeout() {
     let base = server();
     block_on(async move {
-        let dio = Dio::with_options(BaseOptions::new().receive_timeout(Duration::from_millis(200)));
-        let e = dio.get(format!("{base}/slow")).await.unwrap_err();
-        assert_eq!(e.kind(), DioExceptionType::ReceiveTimeout, "{e}");
+        let http = Http::with_options(BaseOptions::new().receive_timeout(Duration::from_millis(200)));
+        let e = http.get(format!("{base}/slow")).await.unwrap_err();
+        assert_eq!(e.kind(), HttpExceptionType::ReceiveTimeout, "{e}");
     });
 }
 
@@ -184,12 +184,12 @@ fn cancel_token_cancels() {
             t.cancel();
         });
         let started = std::time::Instant::now();
-        let e = Dio::new().get(format!("{base}/slow")).cancel_token(token.clone()).await.unwrap_err();
-        assert_eq!(e.kind(), DioExceptionType::Cancel);
+        let e = Http::new().get(format!("{base}/slow")).cancel_token(token.clone()).await.unwrap_err();
+        assert_eq!(e.kind(), HttpExceptionType::Cancel);
         assert!(started.elapsed() < Duration::from_millis(1200), "cancel should not wait for the server");
         // A cancelled token fails new requests immediately.
-        let e = Dio::new().get(format!("{base}/users")).cancel_token(token).await.unwrap_err();
-        assert_eq!(e.kind(), DioExceptionType::Cancel);
+        let e = Http::new().get(format!("{base}/users")).cancel_token(token).await.unwrap_err();
+        assert_eq!(e.kind(), HttpExceptionType::Cancel);
     });
 }
 
@@ -198,8 +198,8 @@ fn connection_error() {
     // Bind and drop a listener to get a port nobody listens on.
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     block_on(async move {
-        let e = Dio::new().get(format!("http://127.0.0.1:{port}/")).await.unwrap_err();
-        assert_eq!(e.kind(), DioExceptionType::ConnectionError, "{e}");
+        let e = Http::new().get(format!("http://127.0.0.1:{port}/")).await.unwrap_err();
+        assert_eq!(e.kind(), HttpExceptionType::ConnectionError, "{e}");
     });
 }
 
@@ -207,10 +207,10 @@ fn connection_error() {
 fn interceptors_modify_requests_and_recover_errors() {
     let base = server();
     block_on(async move {
-        let dio = Dio::with_options(BaseOptions::new().base_url(&base));
+        let http = Http::with_options(BaseOptions::new().base_url(&base));
         let seen = Rc::new(Cell::new(0));
         let s = seen.clone();
-        dio.interceptors().add(
+        http.interceptors().add(
             InterceptorsWrapper::new()
                 .on_request(|mut options, handler| {
                     options.headers.set("authorization", "Bearer 123");
@@ -230,12 +230,12 @@ fn interceptors_modify_requests_and_recover_errors() {
         );
         let logs = Rc::new(RefCell::new(Vec::new()));
         let l = logs.clone();
-        dio.interceptors().add(LogInterceptor::new().log_print(move |s| l.borrow_mut().push(s.to_string())));
+        http.interceptors().add(LogInterceptor::new().log_print(move |s| l.borrow_mut().push(s.to_string())));
 
-        let r = dio.get("/echo").await.unwrap();
+        let r = http.get("/echo").await.unwrap();
         assert_eq!(r.data["token"], "Bearer 123");
         assert_eq!(seen.get(), 1);
-        let r = dio.get("/missing").await.unwrap();
+        let r = http.get("/missing").await.unwrap();
         assert_eq!(r.data["cached"], true);
         assert!(logs.borrow().iter().any(|l| l.contains("*** Request ***") && l.contains("/echo")));
         assert!(logs.borrow().iter().any(|l| l.contains("statusCode: 200")));
@@ -245,12 +245,12 @@ fn interceptors_modify_requests_and_recover_errors() {
 #[test]
 fn request_interceptor_can_short_circuit() {
     block_on(async {
-        let dio = Dio::new();
-        dio.interceptors().add(InterceptorsWrapper::new().on_request(|options, handler| {
+        let http = Http::new();
+        http.interceptors().add(InterceptorsWrapper::new().on_request(|options, handler| {
             handler.resolve(Response::new(options, 200, json!("from cache")));
         }));
         // Never reaches the network (the host doesn't exist).
-        let r = dio.get("http://nonexistent.invalid/").await.unwrap();
+        let r = http.get("http://nonexistent.invalid/").await.unwrap();
         assert_eq!(r.data, "from cache");
     });
 }
@@ -264,7 +264,7 @@ fn download_with_progress() {
     block_on(async move {
         let progress = Rc::new(RefCell::new(Vec::new()));
         let p = progress.clone();
-        let r = Dio::new()
+        let r = Http::new()
             .download(format!("{base}/big"), &f)
             .on_receive_progress(move |count, total| p.borrow_mut().push((count, total)))
             .await
@@ -287,7 +287,7 @@ fn multipart_upload_with_send_progress() {
         }));
         let sent = Rc::new(Cell::new(0));
         let s = sent.clone();
-        let r = Dio::new().post(format!("{base}/echo")).data(form).on_send_progress(move |c, _| s.set(c)).await.unwrap();
+        let r = Http::new().post(format!("{base}/echo")).data(form).on_send_progress(move |c, _| s.set(c)).await.unwrap();
         let ct = r.data["content_type"].as_str().unwrap();
         assert!(ct.starts_with("multipart/form-data; boundary="));
         let body = r.data["body"].as_str().unwrap();
@@ -301,15 +301,15 @@ fn multipart_upload_with_send_progress() {
 fn redirects_plain_text_and_typed_data() {
     let base = server();
     block_on(async move {
-        let dio = Dio::new();
-        let r = dio.get(format!("{base}/redirect")).await.unwrap();
+        let http = Http::new();
+        let r = http.get(format!("{base}/redirect")).await.unwrap();
         assert!(r.real_uri.ends_with("/users"), "{}", r.real_uri);
         assert!(r.is_redirect);
 
-        let r = dio.get(format!("{base}/redirect")).options(Options::new().follow_redirects(false).validate_status(|_| true)).await.unwrap();
+        let r = http.get(format!("{base}/redirect")).options(Options::new().follow_redirects(false).validate_status(|_| true)).await.unwrap();
         assert_eq!(r.status_code, 302);
 
-        let r = dio.get(format!("{base}/text")).await.unwrap();
+        let r = http.get(format!("{base}/text")).await.unwrap();
         assert_eq!(r.data, "hello");
         assert_eq!(r.to_string(), "hello");
 
@@ -318,7 +318,7 @@ fn redirects_plain_text_and_typed_data() {
             id: u32,
             name: String,
         }
-        let r = dio.get(format!("{base}/users")).await.unwrap();
+        let r = http.get(format!("{base}/users")).await.unwrap();
         let first: User = serde_json::from_value(r.data[0].clone()).unwrap();
         assert_eq!((first.id, first.name.as_str()), (1, "Ada"));
         assert!(r.data_as::<Vec<User>>().is_err(), "the third item has no id");
@@ -330,7 +330,7 @@ fn redirects_plain_text_and_typed_data() {
 #[ignore]
 fn https_smoke() {
     block_on(async {
-        let r = Dio::new().get("https://jsonplaceholder.typicode.com/todos/1").await.unwrap();
+        let r = Http::new().get("https://jsonplaceholder.typicode.com/todos/1").await.unwrap();
         assert_eq!(r.status_code, 200);
         assert_eq!(r.data["id"], 1);
     });

@@ -11,6 +11,10 @@ environment:
 dependencies:
   crust:
     sdk: crust
+  # The docs show live components, not screenshots of them — so the page
+  # depends on the same design system a reader would install.
+  shadcn_ui:
+    sdk: crust
 
 dev_dependencies:
 

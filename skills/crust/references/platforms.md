@@ -97,8 +97,8 @@ everywhere:
 * `println!` goes nowhere. Use `crust::debug_print!`, which reaches a terminal
   on desktop, logcat on Android and the console in a browser.
 
-HTTP works in a browser: a request becomes the page's `fetch()`, so `Dio` and
-`FutureBuilder` are the same code there as anywhere. `Dio::download` to a file
+HTTP works in a browser: a request becomes the page's `fetch()`, so `Http` and
+`FutureBuilder` are the same code there as anywhere. `Http::download` to a file
 is the exception — a page has no filesystem.
 
 ### Shipping other files with the build

@@ -145,6 +145,33 @@ pub fn rustup_or_name() -> Command {
     rustup().unwrap_or_else(|| Command::new("rustup"))
 }
 
+/// Where a tool this command downloaded itself should go, so [`tool`] finds it.
+///
+/// The SDK's own cargo bin directory when there is one, because that is the
+/// first place [`tool`] looks and it travels with the SDK rather than leaking
+/// into the machine.
+pub(crate) fn tool_dir() -> Option<PathBuf> {
+    let dir = cache()?.join("cargo").join("bin");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// The host triple as the wasm-bindgen releases name it. They are built
+/// against musl on Linux, so a glibc triple would not match an asset.
+pub(crate) fn release_triple() -> &'static str {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", _) => "x86_64-pc-windows-msvc",
+        ("macos", "aarch64") => "aarch64-apple-darwin",
+        ("macos", _) => "x86_64-apple-darwin",
+        ("linux", "aarch64") => "aarch64-unknown-linux-musl",
+        _ => "x86_64-unknown-linux-musl",
+    }
+}
+
+pub(crate) fn exe_name(name: &str) -> String {
+    exe(name)
+}
+
 /// A tool `cargo install` put somewhere: in the SDK when the toolchain is the
 /// SDK's, otherwise wherever the machine keeps them.
 pub fn tool(name: &str) -> Command {
@@ -279,7 +306,7 @@ fn host_triple() -> &'static str {
 }
 
 /// Fetches a file, using whatever the machine already has to fetch with.
-fn download(url: &str, to: &Path) -> Result<()> {
+pub(crate) fn download(url: &str, to: &Path) -> Result<()> {
     let temporary = to.with_extension("part");
     let _ = std::fs::remove_file(&temporary);
     let curl = Command::new("curl").args(["-fsSL", url, "-o"]).arg(&temporary).status();

@@ -81,10 +81,10 @@ impl StatefulWidget for TourPage {
 
 fn fetch() -> Task<Result<Json, String>> {
     Task::new(async {
-        let response = Dio::new()
+        let response = Http::new()
             .get("https://example.com/users")
             .await
-            .map_err(|e: DioException| e.to_string())?;
+            .map_err(|e: HttpException| e.to_string())?;
         Ok(response.data)
     })
 }

@@ -1,6 +1,6 @@
 //! Fetching over HTTP, and showing the three states a request has.
 //!
-//! `Dio` is the HTTP client — the same shape as Dart's. `FutureBuilder` takes
+//! `Http` is the HTTP client — the same shape as Dart's. `FutureBuilder` takes
 //! a task and rebuilds as it goes from pending, to a value, to an error, so
 //! the screen never has to track that by hand.
 
@@ -38,10 +38,10 @@ impl StatefulWidget for UsersPage {
 /// immediately and schedules a rebuild when it finishes.
 fn fetch_users() -> Task<Result<Json, String>> {
     Task::new(async {
-        let response = Dio::new()
+        let response = Http::new()
             .get("https://jsonplaceholder.typicode.com/users")
             .await
-            .map_err(|e: DioException| e.to_string())?;
+            .map_err(|e: HttpException| e.to_string())?;
         Ok(response.data)
     })
 }

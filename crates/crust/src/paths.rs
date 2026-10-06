@@ -2,7 +2,7 @@
 //!
 //! ```ignore
 //! let target = crust::paths::temporary_directory().join("photo.jpg");
-//! dio.download(url, &target).await?;
+//! http.download(url, &target).await?;
 //! ```
 
 use std::path::PathBuf;

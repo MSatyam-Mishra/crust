@@ -3,7 +3,7 @@
 //! In a browser there is no thread to block and no socket to open, so a
 //! request there becomes the page's own `fetch()` and its answer comes back
 //! through the same channel a threaded one would use. Everything above this
-//! module — `Dio`, `json`, `FormData` — is the same code on both.
+//! module — `Http`, `json`, `FormData` — is the same code on both.
 
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ use std::time::Duration;
 use ureq::http;
 
 use super::multipart::FormData;
-use super::DioExceptionType;
+use super::HttpExceptionType;
 use crate::runtime::ProgressSender;
 
 pub(crate) enum WireBody {
@@ -56,7 +56,7 @@ pub(crate) struct WireResponse {
 
 #[derive(Debug)]
 pub(crate) struct WireError {
-    pub kind: DioExceptionType,
+    pub kind: HttpExceptionType,
     pub message: String,
 }
 
@@ -67,7 +67,7 @@ pub(crate) enum WireProgress {
 
 pub(crate) type WireResult = Result<WireResponse, WireError>;
 
-fn err(kind: DioExceptionType, message: impl Into<String>) -> WireError {
+fn err(kind: HttpExceptionType, message: impl Into<String>) -> WireError {
     WireError { kind, message: message.into() }
 }
 
@@ -131,7 +131,7 @@ mod native {
     }
 
     fn map_error(e: ureq::Error) -> WireError {
-        use DioExceptionType as T;
+        use HttpExceptionType as T;
         match e {
             ureq::Error::Timeout(t) => {
                 let kind = match t {
@@ -183,7 +183,7 @@ mod native {
             WireBody::Empty => None,
             WireBody::Bytes(b) => Some(b),
             WireBody::Multipart(form) => {
-                Some(form.encode().map_err(|e| err(DioExceptionType::Unknown, format!("reading a form file: {e}")))?)
+                Some(form.encode().map_err(|e| err(HttpExceptionType::Unknown, format!("reading a form file: {e}")))?)
             }
         };
 
@@ -193,7 +193,7 @@ mod native {
         }
         let response = match body {
             None => {
-                let request = builder.body(()).map_err(|e| err(DioExceptionType::Unknown, e.to_string()))?;
+                let request = builder.body(()).map_err(|e| err(HttpExceptionType::Unknown, e.to_string()))?;
                 agent.run(request)
             }
             Some(bytes) => {
@@ -205,12 +205,12 @@ mod native {
                 let mut reader = ProgressReader { inner: std::io::Cursor::new(bytes), total, sent: 0, tx, cancelled };
                 let request = builder
                     .body(ureq::SendBody::from_reader(&mut reader))
-                    .map_err(|e| err(DioExceptionType::Unknown, e.to_string()))?;
+                    .map_err(|e| err(HttpExceptionType::Unknown, e.to_string()))?;
                 agent.run(request)
             }
         };
         if cancelled.load(Ordering::Relaxed) {
-            return Err(err(DioExceptionType::Cancel, "cancelled"));
+            return Err(err(HttpExceptionType::Cancel, "cancelled"));
         }
         let response = response.map_err(map_error)?;
 
@@ -233,7 +233,7 @@ mod native {
                 if let Some(dir) = path.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
-                Some(std::fs::File::create(path).map_err(|e| err(DioExceptionType::Unknown, format!("{}: {e}", path.display())))?)
+                Some(std::fs::File::create(path).map_err(|e| err(HttpExceptionType::Unknown, format!("{}: {e}", path.display())))?)
             }
             None => None,
         };
@@ -246,22 +246,22 @@ mod native {
                     drop(file.take());
                     let _ = std::fs::remove_file(path);
                 }
-                return Err(err(DioExceptionType::Cancel, "cancelled"));
+                return Err(err(HttpExceptionType::Cancel, "cancelled"));
             }
             let n = match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => n,
                 Err(e) => {
                     let kind = if e.kind() == std::io::ErrorKind::TimedOut || e.to_string().to_lowercase().contains("timeout") {
-                        DioExceptionType::ReceiveTimeout
+                        HttpExceptionType::ReceiveTimeout
                     } else {
-                        DioExceptionType::ConnectionError
+                        HttpExceptionType::ConnectionError
                     };
                     return Err(err(kind, e.to_string()));
                 }
             };
             match file.as_mut() {
-                Some(f) => f.write_all(&buf[..n]).map_err(|e| err(DioExceptionType::Unknown, e.to_string()))?,
+                Some(f) => f.write_all(&buf[..n]).map_err(|e| err(HttpExceptionType::Unknown, e.to_string()))?,
                 None => body.extend_from_slice(&buf[..n]),
             }
             received += n as i64;
@@ -344,7 +344,7 @@ mod browser {
     /// does not say which, on purpose.
     fn failed(value: JsValue) -> WireError {
         err(
-            DioExceptionType::ConnectionError,
+            HttpExceptionType::ConnectionError,
             format!(
                 "{} (in a browser this is usually the network, or the server not allowing the request \
                  from this page)",
@@ -364,7 +364,7 @@ mod browser {
             // A request cancelled while it was in flight answers the way one
             // cancelled anywhere else does.
             if cancelled.load(Ordering::Relaxed) {
-                tx.finish(Err(err(DioExceptionType::Cancel, "cancelled")));
+                tx.finish(Err(err(HttpExceptionType::Cancel, "cancelled")));
             } else {
                 tx.finish(result);
             }
@@ -374,11 +374,11 @@ mod browser {
     async fn perform(req: WireRequest, tx: &ProgressSender<WireProgress, WireResult>) -> WireResult {
         if req.save_path.is_some() {
             return Err(err(
-                DioExceptionType::Unknown,
+                HttpExceptionType::Unknown,
                 "saving a download to a file needs a filesystem, which a page does not have",
             ));
         }
-        let window = web_sys::window().ok_or_else(|| err(DioExceptionType::Unknown, "there is no window"))?;
+        let window = web_sys::window().ok_or_else(|| err(HttpExceptionType::Unknown, "there is no window"))?;
 
         let init = web_sys::RequestInit::new();
         init.set_method(&req.method);
@@ -401,7 +401,7 @@ mod browser {
             WireBody::Empty => None,
             WireBody::Bytes(bytes) => Some(bytes),
             WireBody::Multipart(form) => {
-                Some(form.encode().map_err(|e| err(DioExceptionType::Unknown, format!("building the form: {e}")))?)
+                Some(form.encode().map_err(|e| err(HttpExceptionType::Unknown, format!("building the form: {e}")))?)
             }
         };
         if let Some(bytes) = &body {
@@ -417,7 +417,7 @@ mod browser {
         let request = web_sys::Request::new_with_str_and_init(&req.url, &init).map_err(failed)?;
         let response = JsFuture::from(window.fetch_with_request(&request)).await.map_err(failed)?;
         let response: web_sys::Response =
-            response.dyn_into().map_err(|_| err(DioExceptionType::Unknown, "fetch did not answer with a response"))?;
+            response.dyn_into().map_err(|_| err(HttpExceptionType::Unknown, "fetch did not answer with a response"))?;
 
         let status = response.status();
         let reason = response.status_text();
@@ -453,11 +453,11 @@ pub(crate) use browser::execute;
 
 #[cfg(target_os = "ios")]
 pub(crate) fn execute(_req: WireRequest, tx: ProgressSender<WireProgress, WireResult>, _cancelled: Arc<AtomicBool>) {
-    tx.finish(Err(err(DioExceptionType::Unknown, NOT_HERE)));
+    tx.finish(Err(err(HttpExceptionType::Unknown, NOT_HERE)));
 }
 
 /// Reading a whole body without a future to wait on. A page can only fetch
-/// asynchronously, so this one stays unavailable there — [`crate::Dio`] and
+/// asynchronously, so this one stays unavailable there — [`crate::Http`] and
 /// anything built on it work.
 #[cfg(any(target_family = "wasm", target_os = "ios"))]
 pub(crate) fn fetch_bytes(

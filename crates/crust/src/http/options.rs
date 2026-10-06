@@ -1,5 +1,5 @@
 //! Request configuration: `BaseOptions`, `Options`, `RequestOptions`, headers and
-//! request data, mirroring Dio's API.
+//! request data, mirroring Http's API.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -67,7 +67,7 @@ impl IntoPairs for Value {
         let mut out = Vec::new();
         for (k, v) in map {
             match v {
-                // Lists repeat the key: `ids=1&ids=2` (Dio's `ListFormat.multi`).
+                // Lists repeat the key: `ids=1&ids=2` (Http's `ListFormat.multi`).
                 Value::Array(items) => out.extend(items.iter().map(|i| (k.clone(), json_to_string(i)))),
                 other => out.push((k, json_to_string(&other))),
             }
@@ -110,7 +110,7 @@ impl IntoPairs for Headers {
 // Headers
 // ---------------------------------------------------------------------------
 
-/// HTTP headers with case-insensitive lookup, like Dio's `Headers`.
+/// HTTP headers with case-insensitive lookup, like Http's `Headers`.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Headers {
     entries: Vec<(String, String)>,
@@ -184,7 +184,7 @@ impl Headers {
         self.entries.is_empty()
     }
 
-    /// Lower-case names to their values (Dio's `headers.map`).
+    /// Lower-case names to their values (Http's `headers.map`).
     pub fn map(&self) -> BTreeMap<String, Vec<String>> {
         let mut m: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (k, v) in &self.entries {
@@ -276,7 +276,7 @@ impl RequestData {
 // BaseOptions
 // ---------------------------------------------------------------------------
 
-/// Defaults for every request made by a [`Dio`](super::Dio) instance.
+/// Defaults for every request made by a [`Http`](super::Http) instance.
 #[derive(Clone)]
 pub struct BaseOptions {
     pub method: String,
@@ -401,7 +401,7 @@ impl BaseOptions {
 // Options (per request)
 // ---------------------------------------------------------------------------
 
-/// Per-request overrides of [`BaseOptions`], like Dio's `Options`.
+/// Per-request overrides of [`BaseOptions`], like Http's `Options`.
 #[derive(Clone, Default)]
 pub struct Options {
     pub method: Option<String>,
@@ -502,7 +502,7 @@ pub struct RequestOptions {
     pub cancel_token: Option<CancelToken>,
     pub on_send_progress: Option<ProgressCallback>,
     pub on_receive_progress: Option<ProgressCallback>,
-    /// Set by `dio.download(...)`: the body is written to this file.
+    /// Set by `http.download(...)`: the body is written to this file.
     pub save_path: Option<PathBuf>,
 }
 

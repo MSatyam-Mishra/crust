@@ -47,8 +47,8 @@ fn build(&self, context: &mut StateContext<Self>) -> Widget {
 | `ListView.builder(itemCount:, itemBuilder:)` | a virtualized list; the builder can use `self` and `context` |
 | `Navigator.of(context).push(...)` inside a callback | works — `context` is captured as a `ContextHandle` |
 | `onPressed: () async { ... }` | the body runs as a task |
-| `await dio.get("/users")` | `.await`, a failed `Result` thrown to `catch` |
-| `try { } on DioException catch (e) { } finally { }` | error handling inside `async` callbacks |
+| `await http.get("/users")` | `.await`, a failed `Result` thrown to `catch` |
+| `try { } on HttpException catch (e) { } finally { }` | error handling inside `async` callbacks |
 | `{"page": 1, "tags": ["a"]}` | a JSON value, for query parameters and bodies |
 | `snapshot.data!` | `…clone().unwrap()` |
 

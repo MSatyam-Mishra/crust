@@ -55,23 +55,23 @@ fn any_status() -> Options {
 }
 
 async fn post_json(url: &str, body: serde_json::Value) -> Result<(u16, serde_json::Value), String> {
-    let response = Dio::new()
+    let response = Http::new()
         .post(url.to_string())
         .options(any_status())
         .header("Accept", "application/json")
         .json(&body)
         .await
-        .map_err(|e: DioException| e.to_string())?;
+        .map_err(|e: HttpException| e.to_string())?;
     Ok((response.status_code, response.data.clone()))
 }
 
 async fn api(token: &str, method: &str, path: &str, body: Option<serde_json::Value>) -> Result<(u16, serde_json::Value), String> {
-    let dio = Dio::new();
+    let http = Http::new();
     let url = format!("{API}{path}");
     let request = match method {
-        "GET" => dio.get(url),
-        "POST" => dio.post(url),
-        "PUT" => dio.put(url),
+        "GET" => http.get(url),
+        "POST" => http.post(url),
+        "PUT" => http.put(url),
         other => return Err(format!("unsupported method {other}")),
     };
     let request = request
@@ -83,7 +83,7 @@ async fn api(token: &str, method: &str, path: &str, body: Option<serde_json::Val
         Some(body) => request.json(&body),
         None => request,
     };
-    let response = request.await.map_err(|e: DioException| e.to_string())?;
+    let response = request.await.map_err(|e: HttpException| e.to_string())?;
     Ok((response.status_code, response.data.clone()))
 }
 

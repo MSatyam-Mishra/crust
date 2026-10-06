@@ -15,6 +15,8 @@
 //! numbers came off its stylesheet — see [`theme`].
 
 mod code;
+mod docs;
+mod preview;
 mod motion;
 mod sections;
 mod theme;
@@ -34,7 +36,17 @@ fn main() {
 
 struct Site;
 
+/// Which page is showing. The site is small enough that this is the whole of
+/// its routing — a browser tab cannot be deep-linked into it yet, because a
+/// Crust web app cannot read or set the page's URL.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Route {
+    Home,
+    Docs(docs::Section),
+}
+
 struct SiteState {
+    route: Route,
     dark: bool,
     /// Scrolled to the top of "Start in about a minute" when the hero's
     /// button is pressed.
@@ -46,7 +58,7 @@ impl StatefulWidget for Site {
     fn create_state(&self) -> SiteState {
         // Dark is the one that looks like swift.org, so it is the one people
         // see first.
-        SiteState { dark: true, scroll: ScrollController::new() }
+        SiteState { route: Route::Home, dark: true, scroll: ScrollController::new() }
     }
 }
 
@@ -63,20 +75,41 @@ impl State for SiteState {
         // leaving the page: everything it would send someone to is here.
         let to_start = move || scroll.animate_to(scroll.max_scroll_extent(), std::time::Duration::from_millis(500), Curves::EASE_IN_OUT);
 
-        let mut page: Vec<Widget> = vec![sections::hero(&palette, width, to_start)];
-        page.push(sections::pillars(&palette, width));
-        page.extend(sections::features(&palette, width));
-        page.push(sections::numbers(&palette, width));
-        page.push(sections::platforms(&palette, width));
-        page.push(sections::honest(&palette, width));
-        page.push(sections::get_started(&palette, width));
-        page.push(sections::footer(&palette));
+        // Changing page scrolls back to the top; arriving at a new page
+        // already halfway down it is disorienting.
+        let scroll_home = self.scroll.clone();
+        let go = context.set_state_with(move |s, section: docs::Section| {
+            s.route = Route::Docs(section);
+            scroll_home.jump_to(0.0);
+        });
+        let home_scroll = self.scroll.clone();
+        let home = context.set_state_with(move |s, _: ()| {
+            s.route = Route::Home;
+            home_scroll.jump_to(0.0);
+        });
+
+        let page: Vec<Widget> = match self.route {
+            Route::Home => {
+                let mut page = vec![sections::hero(&palette, width, to_start)];
+                page.push(sections::pillars(&palette, width));
+                page.extend(sections::features(&palette, width));
+                page.push(sections::numbers(&palette, width));
+                page.push(sections::platforms(&palette, width));
+                page.push(sections::honest(&palette, width));
+                page.push(sections::get_started(&palette, width));
+                page.push(sections::footer(&palette));
+                page
+            }
+            Route::Docs(section) => {
+                vec![docs::page(section, &palette, width, go.clone()), sections::footer(&palette)]
+            }
+        };
 
         Container::new()
             .color(palette.background)
             .child(
                 Column::new(children![
-                    self.nav(&palette, width, toggle),
+                    self.nav(&palette, width, toggle, go.clone(), home),
                     // A ListView rather than a scroll view around a column:
                     // it is the one that takes a controller, which is what
                     // lets the hero's button bring the install steps up.
@@ -91,37 +124,36 @@ impl State for SiteState {
 /// What the nav bar links to. Everything is a real destination; a nav item
 /// that goes nowhere is worse than one that is not there.
 const NAV: &[(&str, &str)] = &[
-    ("Docs", "https://github.com/MSatyam-Mishra/crust/blob/master/skills/crust/SKILL.md"),
     ("Packages", "https://crustpack.store"),
     ("GitHub", "https://github.com/MSatyam-Mishra/crust"),
 ];
 
 impl SiteState {
-    fn nav(&self, palette: &Palette, width: f32, toggle: impl Fn(()) + Clone + 'static) -> Widget {
+    fn nav(
+        &self,
+        palette: &Palette,
+        width: f32,
+        toggle: impl Fn(()) + Clone + 'static,
+        go: impl Fn(docs::Section) + Clone + 'static,
+        home: impl Fn(()) + Clone + 'static,
+    ) -> Widget {
         let narrow = width < NARROW;
+        let on_docs = matches!(self.route, Route::Docs(_));
 
-        let mut row: Vec<Widget> = vec![logo(palette), Spacer::new().into_widget()];
+        let mut row: Vec<Widget> = vec![logo(palette, home), Spacer::new().into_widget()];
+        // Docs is a page here, not a link away — so it is a button that knows
+        // whether it is the page you are already on.
+        if !narrow {
+            row.push(nav_item("Docs", on_docs, palette, move || go(docs::Section::Install)));
+        }
         // On a phone the links would wrap under the logo and push the bar to
         // two lines, so they fold away and the source link carries the rest.
         if !narrow {
             for (label, url) in NAV {
                 let url = url.to_string();
-                row.push(
-                    MouseRegion::new(
-                        GestureDetector::new(
-                            Padding::new(
-                                EdgeInsets::symmetric(0.0, 12.0),
-                                Text::new(label.to_string())
-                                    .style(palette.body().font_size(Type::SMALL).height(1.2)),
-                            ),
-                        )
-                        .on_tap(move || {
-                            crust::services::launch_url(&url);
-                        }),
-                    )
-                    .cursor(MouseCursor::Click)
-                    .into_widget(),
-                );
+                row.push(nav_item(label, false, palette, move || {
+                    crust::services::launch_url(&url);
+                }));
             }
             row.push(SizedBox::new().width(8.0).into_widget());
         }
@@ -140,8 +172,36 @@ impl SiteState {
     }
 }
 
-fn logo(palette: &Palette) -> Widget {
-    Row::new(children![
+/// One item in the nav bar. `active` fills it, so the page you are on is
+/// never a guess.
+fn nav_item(label: &str, active: bool, palette: &Palette, on_tap: impl Fn() + 'static) -> Widget {
+    MouseRegion::new(
+        GestureDetector::new(
+            AnimatedContainer::new()
+                .duration(std::time::Duration::from_millis(140))
+                .curve(Curves::EASE_OUT)
+                .padding(EdgeInsets::symmetric(6.0, 12.0))
+                .decoration(
+                    BoxDecoration::new()
+                        .color(if active { palette.card } else { Color(0x0000_0000) })
+                        .border_radius(BorderRadius::circular(8.0)),
+                )
+                .child(Text::new(label.to_string()).style(
+                    palette
+                        .body()
+                        .font_size(Type::SMALL)
+                        .color(if active { palette.accent } else { palette.text })
+                        .height(1.2),
+                )),
+        )
+        .on_tap(on_tap),
+    )
+    .cursor(MouseCursor::Click)
+    .into_widget()
+}
+
+fn logo(palette: &Palette, home: impl Fn(()) + Clone + 'static) -> Widget {
+    let tree = Row::new(children![
         Container::new()
             .width(26.0)
             .height(26.0)
@@ -163,8 +223,11 @@ fn logo(palette: &Palette) -> Widget {
         ),
     ])
     .main_axis_size(MainAxisSize::Min)
-    .cross_axis_alignment(CrossAxisAlignment::Center)
-    .into_widget()
+    .cross_axis_alignment(CrossAxisAlignment::Center);
+
+    MouseRegion::new(GestureDetector::new(tree).on_tap(move || home(())))
+        .cursor(MouseCursor::Click)
+        .into_widget()
 }
 
 /// Light or dark, as a word rather than an icon — there is no icon font here

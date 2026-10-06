@@ -174,7 +174,7 @@ fn spec(ty: &str, member: Option<&str>) -> Option<Spec> {
             ],
         ),
         ("Future", Some("delayed")) => s("::crust::delayed", &[("duration", None, A)]),
-        ("Dio", None) => s("::crust::http::Dio::with_options", &[("options", Some("::crust::http::BaseOptions::new()"), A)]),
+        ("Http", None) => s("::crust::http::Http::with_options", &[("options", Some("::crust::http::BaseOptions::new()"), A)]),
         ("BaseOptions", None) => s("::crust::http::BaseOptions::new", &[]),
         ("Options", None) => s("::crust::http::Options::new", &[]),
         ("Headers", None) => s("::crust::http::Headers::new", &[]),

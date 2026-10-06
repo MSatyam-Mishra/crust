@@ -1,4 +1,4 @@
-//! `multipart/form-data` bodies: `FormData` and `MultipartFile`, like Dio's.
+//! `multipart/form-data` bodies: `FormData` and `MultipartFile`, like Http's.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -130,7 +130,7 @@ impl FormData {
     }
 
     /// Builds form data from a JSON object; lists repeat the key and
-    /// `MultipartFile` values become file parts (Dio's `FormData.fromMap`).
+    /// `MultipartFile` values become file parts (Http's `FormData.fromMap`).
     pub fn from_map(map: Value) -> Self {
         let mut form = FormData::new();
         let Value::Object(entries) = map else { return form };

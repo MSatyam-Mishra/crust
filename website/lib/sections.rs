@@ -324,7 +324,7 @@ impl State for CounterState {
 const ASYNC: &str = r#"// An HTTP request is the same code on a phone,
 // a desktop and in a browser — there it becomes fetch().
 let packages = Task::new(async {
-    Dio::new().get("https://crustpack.store/index.json")
+    Http::new().get("https://crustpack.store/index.json")
         .await?
         .data_as::<Index>()
 });

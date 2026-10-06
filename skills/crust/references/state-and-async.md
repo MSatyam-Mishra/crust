@@ -59,7 +59,7 @@ struct PageState {
 
 fn fetch() -> Task<Result<Json, String>> {
     Task::new(async {
-        let response = Dio::new().get("https://example.com/users").await.map_err(|e: DioException| e.to_string())?;
+        let response = Http::new().get("https://example.com/users").await.map_err(|e: HttpException| e.to_string())?;
         Ok(response.data)
     })
 }
@@ -85,19 +85,19 @@ of anything large, no busy loops. `compute` is for the heavy work.
 
 ## HTTP
 
-`Dio` is the client, shaped like Dart's:
+`Http` is the client, shaped like Dart's:
 
 ```rust
-let dio = Dio::new();
-let response = dio.get("https://example.com/users").await?;
-let one = dio.post("https://example.com/users").data(json!({"name": "Ada"})).await?;
+let http = Http::new();
+let response = http.get("https://example.com/users").await?;
+let one = http.post("https://example.com/users").data(json!({"name": "Ada"})).await?;
 response.data["name"].as_str();            // the body, parsed as JSON
 response.status_code;
 ```
 
 `BaseOptions` for a client with a base URL, headers and timeouts;
 `Options` per request; `CancelToken` to abandon one; `FormData` and
-`MultipartFile` for uploads; `DioException` (with `DioExceptionType`) for what
+`MultipartFile` for uploads; `HttpException` (with `HttpExceptionType`) for what
 went wrong. The browser build has no HTTP yet.
 
 ## Animation

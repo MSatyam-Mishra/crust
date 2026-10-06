@@ -50,7 +50,7 @@ pub use self::scroll_controller::ScrollController;
 pub use crate::app::{run_app, run_app_with};
 pub use crate::window::{WindowChannel, WindowController, WindowId, WindowOptions};
 pub use crate::http::{
-    json, BaseOptions, CancelToken, Dio, DioException, DioExceptionType, FormData, Headers, IntoPairs, Json,
+    json, BaseOptions, CancelToken, Http, HttpException, HttpExceptionType, FormData, Headers, IntoPairs, Json,
     MultipartFile, Options, RequestOptions, Response, ResponseType,
 };
 pub use crate::paths;
